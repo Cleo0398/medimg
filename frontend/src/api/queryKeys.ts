@@ -31,6 +31,7 @@ export const queryKeys = {
     detail: (jobId: Uuid) => ['predictions', jobId] as const,
   },
   dashboard: (from: IsoDate, to: IsoDate) => ['dashboard', from, to] as const,
+  settings: ['settings'] as const,
   admin: {
     users: {
       all: ['admin', 'users'] as const,

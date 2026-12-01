@@ -231,3 +231,27 @@ describe('AuditPage', () => {
     expect(await screen.findByText('Range longer than 93 days')).toBeInTheDocument();
   });
 });
+
+describe('AuditPage period and the server time zone', () => {
+  // 17:22 UTC on 1 December: still the 1st for a browser in UTC or Honolulu, already the 2nd in Vietnam.
+  const NOW = new Date('2026-12-01T17:22:00Z');
+
+  it.each([
+    ['Asia/Ho_Chi_Minh', '2026-11-26', '2026-12-02'],
+    ['Pacific/Honolulu', '2026-11-25', '2026-12-01'],
+  ])('ends the default period on today in the server zone %s', async (zone, from, to) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      server.use(mock.get(`${API}/settings`, () => HttpResponse.json({ zone })));
+      const { lists } = auditBackend();
+      renderAudit();
+
+      await waitFor(() => expect(lists.length).toBeGreaterThan(0));
+      // Never asked with the browser's own date first.
+      expect(lists.map((p) => [p.get('from'), p.get('to')])).toEqual(lists.map(() => [from, to]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

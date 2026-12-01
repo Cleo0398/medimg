@@ -215,6 +215,9 @@ async function mockBackend(page: Page): Promise<Backend> {
     if (!me) return reply(problem(401, 'Unauthorized'));
 
     if (method === 'GET' && p === '/api/v1/me') return reply(json(200, sessionUser(me)));
+    // The zone the server counts days in: the browser's own here, so dates match the fixtures.
+    if (method === 'GET' && p === '/api/v1/settings')
+      return reply(json(200, { zone: Intl.DateTimeFormat().resolvedOptions().timeZone }));
     if (method === 'POST' && p === '/api/v1/me/password') {
       b.passwordChanges.push({ username: me.username, ...body });
       if (body.currentPassword !== me.password) {

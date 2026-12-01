@@ -13,7 +13,7 @@ import {
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import dayjs, { type Dayjs } from 'dayjs';
+import type { Dayjs } from 'dayjs';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
@@ -29,6 +29,7 @@ import type {
 import { PredictionStatusTag } from '@/features/ai/PredictionStatusTag';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { parseDay, toDay } from '@/shared/lib/dateRange';
+import { useAppToday } from '@/shared/lib/appToday';
 import {
   formatDateTime,
   formatDay,
@@ -92,7 +93,9 @@ export default function DashboardPage() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const [params, setParams] = useSearchParams();
-  const period = periodFromParams(params);
+  // "Today" in the server's zone: the dashboard counts whole days there (see useAppToday).
+  const { today: appToday, ready } = useAppToday();
+  const period = periodFromParams(params, appToday);
   const { range } = period;
   // "Custom" stays selected while the user picks the dates, before the address changes.
   const [customOpen, setCustomOpen] = useState(false);
@@ -103,6 +106,7 @@ export default function DashboardPage() {
   const query = useQuery({
     queryKey: queryKeys.dashboard(range.from, range.to),
     queryFn: () => dashboardApi.get(range.from, range.to),
+    enabled: ready,
     placeholderData: keepPreviousData,
   });
   const data = query.data;
@@ -129,7 +133,7 @@ export default function DashboardPage() {
     setParams(new URLSearchParams({ from: toDay(from), to: toDay(to) }));
   };
 
-  const today = dayjs().endOf('day');
+  const today = appToday.endOf('day');
 
   return (
     <div className="page dashboard">

@@ -64,6 +64,9 @@ springdoc:
     path: /v3/api-docs
 
 app:
+  # Days (of the dashboard, of date-only bounds of audit queries, and "today" in the browser through GET /settings)
+  # begin and end at midnight in this time zone.
+  zone: ${APP_ZONE:Asia/Ho_Chi_Minh}
   security:
     jwt:
       issuer: medimg-core
@@ -126,11 +129,10 @@ app:
       max-deliveries: 5
       reclaim-idle: 30s
       reclaim-interval: 15s
-  # Days of the dashboard (and date-only bounds of audit queries) begin and end at midnight in this time zone.
   dashboard:
-    zone: ${APP_ZONE:Asia/Ho_Chi_Minh}
+    zone: ${app.zone}
   audit:
-    zone: ${app.dashboard.zone}
+    zone: ${app.zone}
   # Job and ingest dispatches are written to the outbox_message table with the state change that causes them and
   # relayed to the Redis streams.
   outbox:

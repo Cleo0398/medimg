@@ -2,6 +2,7 @@ import axios from 'axios';
 import { authHttp, http } from './http';
 import type {
   ResourcesDto,
+  SettingsDto,
   AdminModelDto,
   AdminUserDto,
   AdminUserQuery,
@@ -267,6 +268,10 @@ export const adminUsersApi = {
 
 export const adminResourcesApi = {
   get: () => http.get<ResourcesDto>('/admin/resources').then((r) => r.data),
+};
+
+export const settingsApi = {
+  get: () => http.get<SettingsDto>('/settings').then((r) => r.data),
 };
 
 export const adminModelsApi = {
