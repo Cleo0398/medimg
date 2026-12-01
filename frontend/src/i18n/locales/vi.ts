@@ -27,6 +27,7 @@ export const vi = {
     users: 'Người dùng',
     models: 'Mô hình AI',
     audit: 'Nhật ký audit',
+    resources: 'Tài nguyên',
   },
   header: {
     language: 'Ngôn ngữ',
@@ -757,6 +758,54 @@ export const vi = {
     chartsLoading: 'Đang tải biểu đồ…',
   },
   admin: {
+    resources: {
+      title: 'Tài nguyên',
+      intro:
+        'Worker AI và worker xử lý ảnh đang làm gì, cùng CPU và bộ nhớ so với giới hạn của container. Cập nhật mỗi 5 giây.',
+      updatedAt: 'Cập nhật lúc {{time}}',
+      loadError: 'Không tải được thông tin tài nguyên',
+      queues: {
+        title: 'Hàng đợi',
+        ai: 'Job AI',
+        ingest: 'Ảnh tải lên chờ xử lý (CT, DICOM, ZIP)',
+        waiting: 'Đang chờ',
+        running: 'Đang chạy',
+        oldest: 'Chờ lâu nhất: {{duration}}',
+        none: 'Không có gì đang chờ',
+      },
+      workers: {
+        title: 'Worker',
+        ai: 'Worker AI ({{kind}})',
+        ingest: 'Worker xử lý ảnh',
+        other: 'Worker',
+      },
+      states: {
+        idle: 'Rảnh',
+        busy: 'Đang chạy',
+        stopping: 'Đang dừng',
+        unknown: 'Không rõ',
+      },
+      cpu: 'CPU',
+      memory: 'Bộ nhớ',
+      threads: 'Số luồng mỗi job: {{count}}',
+      coresOf: '{{used}} / {{limit}} nhân',
+      coresNoLimit: '{{used}} nhân (không giới hạn)',
+      measuring: 'Đang đo…',
+      memoryOf: '{{used}} / {{limit}}',
+      memoryNoLimit: '{{used}} (không giới hạn)',
+      peak: 'Cao nhất {{peak}}',
+      notReported: 'Worker này không báo số liệu',
+      job: {
+        model: 'Đang chạy mô hình {{model}}',
+        input: 'Đang xử lý {{type}}',
+        elapsed: 'được {{duration}}',
+        none: 'Không có job',
+      },
+      stale: 'Không có báo cáo trong {{duration}}: worker có thể bị treo hoặc quá tải',
+      noAiWorker: 'Không có worker AI nào chạy: job AI sẽ chờ tới khi có worker.',
+      noIngestWorker:
+        'Không có worker xử lý ảnh nào chạy: ảnh CT, DICOM và ZIP sẽ chờ tới khi có worker.',
+    },
     users: {
       title: 'Người dùng',
       search: 'Tìm theo tên đăng nhập, họ tên hoặc e-mail',

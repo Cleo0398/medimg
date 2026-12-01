@@ -1611,3 +1611,30 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Admin resources page: queue and worker cards. */
+.resources__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.resources__usage {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  column-gap: 8px;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.resources__usage .ant-progress {
+  grid-column: 2;
+  margin: 0;
+}
+
+.resources__job {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ant-color-split, rgba(5, 5, 5, 0.06));
+}

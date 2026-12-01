@@ -119,7 +119,8 @@ src/
     account/    `/account/password` and the client copy of the password policy
     dashboard/  `/dashboard`: period (dashboardRange.ts, pure), cards, tables, lazy Recharts charts
     admin/      `/admin/users` (lock / reset rules in userRules.ts, pure), `/admin/models`,
-                `/admin/audit` (filters from the address in auditFilters.ts, pure)
+                `/admin/audit` (filters from the address in auditFilters.ts, pure),
+                `/admin/resources` (worker figures in resources.ts, pure)
     layout/     shell: sidebar, header, demo banner, language switch
     cases/      case list, new-case modal, case detail (studies + AI history)
     samples/    sample gallery (`/samples`), admin "sample case" section of the case page
@@ -389,6 +390,18 @@ DICOM X-ray, normalised by the worker to an 8-bit PNG) get the canvas viewer; `N
   `GET /admin/audit/export.csv` with the applied filters through the authenticated client as a
   blob (file name from `Content-Disposition`, else `audit-<from>-<to>.csv`); a failure shows the
   server's reason (blob error bodies are parsed as ProblemDetail).
+- **Resources.** `/admin/resources` asks `GET /admin/resources` every 5 s (not while the tab is
+  hidden). It shows each AI and ingest worker as it reports itself in its heartbeat:
+  - state (idle, busy, stopping, unknown for a worker that only says it is alive);
+  - the running model or input type, with its progress and how long it has run;
+  - CPU in cores and memory against the limits of its container, with the peak. A bar turns
+    orange from 75 % and red from 90 % of a limit.
+  - the threads per job.
+
+  Times are measured against the server's `generatedAt`, so a wrong client clock does not skew
+  them. A worker that has not reported for 20 s gets a warning. Two cards count the AI jobs and
+  the CT / DICOM / ZIP uploads waiting and running, with the longest wait. An alert says when no
+  AI or ingest worker runs; it is red when work is waiting.
 - **Bundle.** The initial load is about 1.49 MB minified, 481 kB gzip (slice 4a added 36 kB / 16 kB
   gzip, mostly its vi/en messages and the password page). The dashboard page is a lazy chunk of
   13 kB (5 kB gzip) and its Recharts charts one more of 420 kB (114 kB gzip), fetched with the

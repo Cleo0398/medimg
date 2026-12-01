@@ -39,6 +39,7 @@ export const queryKeys = {
       activeAdmins: ['admin', 'users', 'activeAdmins'] as const,
     },
     models: ['admin', 'models'] as const,
+    resources: ['admin', 'resources'] as const,
     audit: {
       list: (q: AuditQuery & { page: number; size: number }) =>
         ['admin', 'audit', 'list', q] as const,

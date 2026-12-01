@@ -867,3 +867,53 @@ export interface AuditQuery {
   from: IsoDate;
   to: IsoDate;
 }
+
+// --- Resources (admin) ---------------------------------------------------------------------------
+
+export type WorkerState = 'idle' | 'busy' | 'stopping' | 'unknown';
+
+/** The job a worker runs now: an AI job (with its model) or an upload being ingested. */
+export interface RunningJobDto {
+  id: string | null;
+  startedAt: string | null;
+  /** 0–100, as last reported by the worker. */
+  progress: number | null;
+  modelCode: string | null;
+  inputType: string | null;
+}
+
+/**
+ * A worker as it reports itself in its heartbeat (every 5 s). Figures are null when the worker
+ * cannot read them (outside a container) or only reports that it is alive (state `unknown`).
+ */
+export interface WorkerDto {
+  workerId: string;
+  /** `ai` or `ingest`. */
+  role: string;
+  /** `cpu` or `gpu` for an AI worker, null for the ingest worker. */
+  kind: string | null;
+  stream: string | null;
+  /** A {@link WorkerState}; an unknown value is shown as `unknown`. */
+  state: string;
+  job: RunningJobDto | null;
+  cpu: { usedCores: number | null; limitCores: number | null };
+  memory: { usedBytes: number | null; limitBytes: number | null; peakBytes: number | null };
+  threads: number | null;
+  startedAt: string | null;
+  reportedAt: string | null;
+}
+
+export interface QueueDto {
+  waiting: number;
+  running: number;
+  /** When the longest-waiting job was queued; null when none waits. */
+  oldestWaitingSince: string | null;
+}
+
+/** `GET /admin/resources`. */
+export interface ResourcesDto {
+  generatedAt: string;
+  workers: WorkerDto[];
+  aiJobs: QueueDto;
+  ingestJobs: QueueDto;
+}

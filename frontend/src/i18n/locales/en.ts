@@ -28,6 +28,7 @@ export const en: Messages = {
     users: 'Users',
     models: 'AI models',
     audit: 'Audit log',
+    resources: 'Resources',
   },
   header: {
     language: 'Language',
@@ -762,6 +763,54 @@ export const en: Messages = {
     chartsLoading: 'Loading charts…',
   },
   admin: {
+    resources: {
+      title: 'Resources',
+      intro:
+        'What the AI and ingest workers are doing, with their CPU and memory against the limits of their containers. Updated every 5 seconds.',
+      updatedAt: 'Updated {{time}}',
+      loadError: 'Could not load the resources',
+      queues: {
+        title: 'Queues',
+        ai: 'AI jobs',
+        ingest: 'Uploads to process (CT, DICOM, ZIP)',
+        waiting: 'Waiting',
+        running: 'Running',
+        oldest: 'Longest wait: {{duration}}',
+        none: 'Nothing waits',
+      },
+      workers: {
+        title: 'Workers',
+        ai: 'AI worker ({{kind}})',
+        ingest: 'Ingest worker',
+        other: 'Worker',
+      },
+      states: {
+        idle: 'Idle',
+        busy: 'Busy',
+        stopping: 'Stopping',
+        unknown: 'Unknown',
+      },
+      cpu: 'CPU',
+      memory: 'Memory',
+      threads: 'Threads per job: {{count}}',
+      coresOf: '{{used}} of {{limit}} cores',
+      coresNoLimit: '{{used}} cores (no limit)',
+      measuring: 'Measuring…',
+      memoryOf: '{{used}} of {{limit}}',
+      memoryNoLimit: '{{used}} (no limit)',
+      peak: 'Peak {{peak}}',
+      notReported: 'Not reported by this worker',
+      job: {
+        model: 'Running model {{model}}',
+        input: 'Processing {{type}}',
+        elapsed: 'for {{duration}}',
+        none: 'No job',
+      },
+      stale: 'No report for {{duration}}: the worker may be stuck or overloaded',
+      noAiWorker: 'No AI worker is running: AI jobs wait until one starts.',
+      noIngestWorker:
+        'No ingest worker is running: CT, DICOM and ZIP uploads wait until one starts.',
+    },
     users: {
       title: 'Users',
       search: 'Search by username, name or e-mail',

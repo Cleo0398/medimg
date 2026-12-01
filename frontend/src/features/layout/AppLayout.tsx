@@ -5,6 +5,7 @@ import {
   DashboardOutlined,
   DownOutlined,
   ExperimentOutlined,
+  FundProjectionScreenOutlined,
   FolderOpenOutlined,
   KeyOutlined,
   LogoutOutlined,
@@ -54,6 +55,7 @@ const ADMIN_ITEMS: NavItem[] = [
   { path: '/admin/users', icon: <TeamOutlined />, labelKey: 'nav.users' },
   { path: '/admin/models', icon: <ExperimentOutlined />, labelKey: 'nav.models' },
   { path: '/admin/audit', icon: <AuditOutlined />, labelKey: 'nav.audit' },
+  { path: '/admin/resources', icon: <FundProjectionScreenOutlined />, labelKey: 'nav.resources' },
 ];
 
 export function DemoBanner() {

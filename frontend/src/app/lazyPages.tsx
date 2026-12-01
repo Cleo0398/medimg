@@ -13,6 +13,7 @@ const ReportPage = lazy(() => import('@/features/reports/ReportPage'));
 // Administration (admins only): its chunks are only fetched once the permission check passed.
 const UsersPage = lazy(() => import('@/features/admin/users/UsersPage'));
 const ModelsPage = lazy(() => import('@/features/admin/models/ModelsPage'));
+const ResourcesPage = lazy(() => import('@/features/admin/resources/ResourcesPage'));
 const AuditPage = lazy(() => import('@/features/admin/audit/AuditPage'));
 
 function Lazy({ children }: { children: ReactNode }) {
@@ -91,6 +92,14 @@ export function AdminAuditRoute() {
   return (
     <RequireAdmin>
       <AuditPage />
+    </RequireAdmin>
+  );
+}
+
+export function AdminResourcesRoute() {
+  return (
+    <RequireAdmin>
+      <ResourcesPage />
     </RequireAdmin>
   );
 }

@@ -71,6 +71,19 @@ export function formatNumber(value: number, language: string, maximumFractionDig
   return new Intl.NumberFormat(numberLocale(language), { maximumFractionDigits }).format(value);
 }
 
+/** Bytes in binary units: "512 MB", "4.7 GB" ("4,7 GB" in Vietnamese); null gives a dash. */
+export function formatBytes(bytes: number | null | undefined, language: string): string {
+  if (bytes === null || bytes === undefined || Number.isNaN(bytes)) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${formatNumber(value, language, unit >= 3 ? 1 : 0)} ${units[unit]}`;
+}
+
 /** 0..1 → "87.3%" / "87,3%"; null → "—". */
 export function formatRate(fraction: number | null | undefined, language: string): string {
   if (fraction === null || fraction === undefined || Number.isNaN(fraction)) return '—';

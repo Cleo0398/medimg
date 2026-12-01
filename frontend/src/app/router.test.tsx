@@ -42,6 +42,7 @@ describe('app routes', () => {
     [doctor, '/admin/users'],
     [technician, '/admin/models'],
     [researcher, '/admin/audit'],
+    [doctor, '/admin/resources'],
   ])('refuses %s on %s without asking the API', async (user, path) => {
     useAuthStore.getState().setSession(tokens('acc', 'ref', user));
     let adminCalls = 0;
