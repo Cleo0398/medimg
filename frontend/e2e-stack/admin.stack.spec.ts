@@ -88,3 +88,24 @@ test('an admin disables and enables a model, and finds both in the exported audi
   expect(csv).toContain('MODEL_ENABLED');
   expect(problems).toEqual([]);
 });
+
+test('an admin sees each worker with the CPU and memory limits of its container', async ({
+  page,
+}) => {
+  const problems = watchForErrors(page);
+  await signInToDashboard(page, 'admin');
+  await page.getByRole('menuitem', { name: /Resources/ }).click();
+  await expect(page).toHaveURL(/\/admin\/resources$/);
+
+  // The limits of deploy/docker-compose.yml, read by each worker from its own cgroup.
+  const ai = page.getByRole('region', { name: /AI worker \(CPU\)/ });
+  await expect(ai.getByText(/ of 3 cores$/)).toBeVisible({ timeout: 30_000 });
+  await expect(ai.getByText(/ of 6 GB/)).toBeVisible();
+  const ingest = page.getByRole('region', { name: /Ingest worker/ });
+  await expect(ingest.getByText(/ of 2 cores$/)).toBeVisible();
+  await expect(ingest.getByText(/ of 2 GB/)).toBeVisible();
+  await expect(page.getByText(/No AI worker is running|No ingest worker is running/)).toHaveCount(
+    0,
+  );
+  expect(problems).toEqual([]);
+});
