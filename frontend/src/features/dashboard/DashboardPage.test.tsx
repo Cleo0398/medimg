@@ -313,3 +313,25 @@ describe('DashboardPage', () => {
     expect(await screen.findByText('from must not be after to')).toBeInTheDocument();
   });
 });
+
+describe('DashboardPage period and the server time zone', () => {
+  // 17:22 UTC on 1 December: already the 2nd in Vietnam, still the 1st in Honolulu.
+  it.each([
+    ['Asia/Ho_Chi_Minh', '2026-11-03', '2026-12-02'],
+    ['Pacific/Honolulu', '2026-11-02', '2026-12-01'],
+  ])('ends the default 30 days on today in the server zone %s', async (zone, from, to) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T17:22:00Z'));
+    try {
+      server.use(mock.get(`${API}/settings`, () => HttpResponse.json({ zone })));
+      const asked = dashboardEndpoint();
+      renderDashboard();
+
+      await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+      // Never asked with the browser's own date first.
+      expect(asked).toEqual(asked.map(() => ({ from, to })));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -261,7 +261,8 @@ and its total, or every query of the dashboard).
 ## Administration and security
 
 - The dashboard is the landing page for every role. It shows totals only: no patient data. Days are counted in the
-  zone set by `APP_ZONE` (default `Asia/Ho_Chi_Minh`).
+  zone set by `APP_ZONE` (default `Asia/Ho_Chi_Minh`). The browser takes "today" in that zone too
+  (`GET /settings`), so a browser in another time zone gets the same default periods.
 - Admins create users and reset passwords. Both give a temporary password, shown once, that must be changed at the
   next sign-in.
 - Passwords need at least 10 characters (at most 72 bytes), a letter and a digit, must not contain the username, and

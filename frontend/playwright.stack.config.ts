@@ -22,6 +22,9 @@ export default defineConfig({
     actionTimeout: 30_000,
     viewport: { width: 1600, height: 900 },
     locale: 'en-US',
+    // Far from the server's zone (Asia/Ho_Chi_Minh, 17 h ahead), so that for most of the day the
+    // browser's date is not the server's and the pages must take "today" from GET /settings.
+    timezoneId: 'Pacific/Honolulu',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',

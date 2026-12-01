@@ -12,6 +12,10 @@ const defaults = [
   mock.get(`${API}/studies/:id/findings`, () => HttpResponse.json([])),
   mock.get(`${API}/studies/:id/annotations`, () => HttpResponse.json([])),
   mock.get(`${API}/studies/:id/reports`, () => HttpResponse.json([])),
+  // The zone of the test process, so that "today" is the same for the page and the test.
+  mock.get(`${API}/settings`, () =>
+    HttpResponse.json({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  ),
 ];
 
 /** Shared MSW server. Each test registers its own handlers with `server.use(...)`. */
