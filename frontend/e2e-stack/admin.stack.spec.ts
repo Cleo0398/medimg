@@ -77,7 +77,14 @@ test('an admin disables and enables a model, and finds both in the exported audi
     .click();
   await expect(row.getByRole('button', { name: 'Disable' })).toBeVisible();
 
-  await page.goto('/admin/audit');
+  // The audit log is written asynchronously from domain events: wait until both entries are listed.
+  await expect(async () => {
+    await page.goto('/admin/audit');
+    await expect(page.getByRole('cell', { name: 'MODEL_ENABLED' }).first()).toBeVisible({
+      timeout: 2_000,
+    });
+    await expect(page.getByRole('cell', { name: 'MODEL_DISABLED' }).first()).toBeVisible();
+  }).toPass({ timeout: 30_000 });
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: /Export CSV/ }).click(),
