@@ -20,7 +20,10 @@ import com.tngtech.archunit.lang.CompositeArchRule;
 class ModuleBoundariesTest {
 
     private static final List<String> MODULES = List.of("identity", "patient", "imaging", "annotation", "prediction",
-            "report", "sample", "audit", "dashboard");
+            "report", "sample", "audit", "dashboard", "operations");
+
+    /** Read models: they read the tables (and Redis keys) of other modules, never their classes. */
+    private static final List<String> READ_MODELS = List.of("dashboard", "operations");
 
     /** Other modules may only use a module's {@code application} package (services, ports, DTOs). */
     @ArchTest
@@ -57,19 +60,25 @@ class ModuleBoundariesTest {
             .should().dependOnClassesThat().areAssignableTo(StreamPublisher.class);
 
     /**
-     * The dashboard is a read model: it aggregates the tables of the other modules in SQL and uses none of their
-     * classes, so that no module depends on it nor it on them.
+     * The dashboard and the operations (resources) page are read models: they aggregate the tables of the other
+     * modules in SQL and use none of their classes, so that no module depends on them nor they on it.
      */
     @ArchTest
-    static final ArchRule dashboardUsesNoOtherModule = noClasses()
-            .that().resideInAPackage("com.medimg.dashboard..")
-            .should().dependOnClassesThat().resideInAnyPackage(MODULES.stream().filter(m -> !m.equals("dashboard"))
-                    .map(m -> "com.medimg." + m + "..").toArray(String[]::new));
+    static final ArchRule readModelsUseNoOtherModule = CompositeArchRule.of(READ_MODELS.stream()
+            .map(r -> noClasses()
+                    .that().resideInAPackage("com.medimg." + r + "..")
+                    .should().dependOnClassesThat().resideInAnyPackage(MODULES.stream().filter(m -> !m.equals(r))
+                            .map(m -> "com.medimg." + m + "..").toArray(String[]::new))
+                    .as("read model '" + r + "' uses no other module"))
+            .map(ArchRule.class::cast).toList());
 
     @ArchTest
-    static final ArchRule nobodyDependsOnTheDashboard = noClasses()
-            .that().resideOutsideOfPackage("com.medimg.dashboard..")
-            .should().dependOnClassesThat().resideInAPackage("com.medimg.dashboard..");
+    static final ArchRule nobodyDependsOnAReadModel = CompositeArchRule.of(READ_MODELS.stream()
+            .map(r -> noClasses()
+                    .that().resideOutsideOfPackage("com.medimg." + r + "..")
+                    .should().dependOnClassesThat().resideInAPackage("com.medimg." + r + "..")
+                    .as("no module depends on read model '" + r + "'"))
+            .map(ArchRule.class::cast).toList());
 
     @ArchTest
     static final ArchRule noCyclesBetweenModules = slices().matching("com.medimg.(*)..").should().beFreeOfCycles();
