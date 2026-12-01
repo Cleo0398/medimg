@@ -26,6 +26,7 @@ import type { AuditEntryDto, AuditOutcome, AuditQuery } from '@/api/types';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { checkRange, parseDay, toDay } from '@/shared/lib/dateRange';
 import { downloadBlob, formatDateTime } from '@/shared/lib/format';
+import { useAppToday } from '@/shared/lib/appToday';
 import {
   AUDIT_DEFAULT_PAGE_SIZE,
   AUDIT_ENTITY_TYPES,
@@ -90,25 +91,31 @@ export default function AuditPage() {
   const lang = i18n.language;
   const { message } = App.useApp();
   const [params, setParams] = useSearchParams();
-  const state = auditStateFromParams(params);
+  // "Today" in the server's zone: periods are whole days there (see useAppToday).
+  const { today: appToday, ready } = useAppToday();
+  const todayKey = toDay(appToday);
+  const state = auditStateFromParams(params, appToday);
   const { filters, page, size } = state;
   const [form] = Form.useForm<FilterForm>();
 
   // The form follows the address (back / forward, reset).
   const paramsKey = params.toString();
   useEffect(() => {
-    form.setFieldsValue(formValues(auditStateFromParams(new URLSearchParams(paramsKey)).filters));
-  }, [form, paramsKey]);
+    form.setFieldsValue(
+      formValues(auditStateFromParams(new URLSearchParams(paramsKey), dayjs(todayKey)).filters),
+    );
+  }, [form, paramsKey, todayKey]);
 
   // Actions recorded in the period being edited, for the dropdown.
   const draftPeriod = Form.useWatch('period', form);
   const draftFrom = draftPeriod?.[0] ? toDay(draftPeriod[0]) : filters.from;
   const draftTo = draftPeriod?.[1] ? toDay(draftPeriod[1]) : filters.to;
-  const draftValid = checkRange({ from: draftFrom, to: draftTo }, AUDIT_MAX_DAYS) === null;
+  const draftValid =
+    checkRange({ from: draftFrom, to: draftTo }, AUDIT_MAX_DAYS, appToday) === null;
   const actions = useQuery({
     queryKey: queryKeys.admin.audit.actions(draftFrom, draftTo),
     queryFn: () => auditApi.actions(draftFrom, draftTo),
-    enabled: draftValid,
+    enabled: ready && draftValid,
     placeholderData: keepPreviousData,
   });
 
@@ -116,6 +123,7 @@ export default function AuditPage() {
   const list = useQuery({
     queryKey: queryKeys.admin.audit.list(listQuery),
     queryFn: () => auditApi.list(listQuery),
+    enabled: ready,
     placeholderData: keepPreviousData,
   });
 
@@ -150,7 +158,7 @@ export default function AuditPage() {
     setParams(next);
   };
 
-  const today = dayjs().endOf('day');
+  const today = appToday.endOf('day');
 
   const columns: ColumnsType<AuditEntryDto> = [
     {
@@ -246,7 +254,11 @@ export default function AuditPage() {
               validator: (_rule, value: FilterForm['period']) => {
                 const [from, to] = value ?? [null, null];
                 if (!from || !to) return Promise.reject(new Error(t('admin.audit.rangeRequired')));
-                const problem = checkRange({ from: toDay(from), to: toDay(to) }, AUDIT_MAX_DAYS);
+                const problem = checkRange(
+                  { from: toDay(from), to: toDay(to) },
+                  AUDIT_MAX_DAYS,
+                  appToday,
+                );
                 return problem === 'tooLong'
                   ? Promise.reject(
                       new Error(t('admin.audit.rangeTooLong', { max: AUDIT_MAX_DAYS })),

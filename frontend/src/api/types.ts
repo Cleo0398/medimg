@@ -867,3 +867,9 @@ export interface AuditQuery {
   from: IsoDate;
   to: IsoDate;
 }
+
+/** `GET /settings`: what the browser needs to agree with the server. */
+export interface SettingsDto {
+  /** IANA zone in which the server counts days (dashboard, audit log). */
+  zone: string;
+}
