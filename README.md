@@ -271,6 +271,11 @@ and its total, or every query of the dashboard).
 - An admin cannot lock, demote or reset their own account, and the last active admin can be neither locked nor
   demoted.
 - A disabled AI model takes no new jobs and no manual retries; jobs already queued or running finish.
+- The Resources page shows admins what each AI and ingest worker is doing and its CPU and memory
+  against the limits of its container, with the queues. It refreshes every 5 s.
+  - Workers report this in their heartbeat, reading their own cgroup. The app never touches Docker
+    or the host.
+  - The limits themselves are set in `deploy/docker-compose.yml`.
 - The audit log can be searched over at most 93 days. The CSV export is limited to 100 000 rows (larger exports are
   refused), neutralises spreadsheet formulas, and is itself audited.
 
