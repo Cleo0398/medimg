@@ -23,6 +23,7 @@ from worker.heartbeat import Heartbeat
 from worker.logging_setup import configure_logging
 from worker.messages import heartbeat_key, imaging_heartbeat_key
 from worker.pipelines.registry import PipelineRegistry, default_registry
+from worker.status import WorkerStatus
 from worker.storage import ObjectStorage, make_s3_client
 from worker.stream_consumer import BLOCK_MS, StreamConsumer
 
@@ -122,7 +123,9 @@ def main() -> int:
 
     role.warmup()
 
-    heartbeat = Heartbeat(client, role.heartbeat_key)
+    kind = None if settings.worker_role == "ingest" else settings.worker_kind
+    status = WorkerStatus(consumer, settings.worker_id, settings.worker_role, kind)
+    heartbeat = Heartbeat(client, role.heartbeat_key, status=status)
     heartbeat.start()
     try:
         consumer.run()

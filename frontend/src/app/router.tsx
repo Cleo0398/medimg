@@ -12,6 +12,7 @@ import RouteErrorPage from '@/shared/components/RouteErrorPage';
 import {
   AdminAuditRoute,
   AdminModelsRoute,
+  AdminResourcesRoute,
   AdminUsersRoute,
   DashboardRoute,
   ReportRoute,
@@ -52,6 +53,7 @@ export const routes: RouteObject[] = [
       { path: 'admin/users', element: <AdminUsersRoute /> },
       { path: 'admin/models', element: <AdminModelsRoute /> },
       { path: 'admin/audit', element: <AdminAuditRoute /> },
+      { path: 'admin/resources', element: <AdminResourcesRoute /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

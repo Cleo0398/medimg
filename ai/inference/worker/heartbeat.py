@@ -1,17 +1,23 @@
 """Worker liveness key read by core-service: `ai:worker:{kind}:{workerId}` (routes AI jobs to
-the GPU queue when a GPU worker is alive) or `imaging:worker:{workerId}` (ingest)."""
+the GPU queue when a GPU worker is alive) or `imaging:worker:{workerId}` (ingest).
+
+The key exists while the worker is alive. Its value is the worker's JSON status (what it runs,
+its CPU and memory), shown on the admin resources page; "1" when no status is given."""
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
+from collections.abc import Callable
+from typing import Any
 
 import redis
 
 log = logging.getLogger(__name__)
 
 HEARTBEAT_TTL_SECONDS = 30
-HEARTBEAT_INTERVAL_SECONDS = 10.0
+HEARTBEAT_INTERVAL_SECONDS = 5.0
 
 
 class Heartbeat(threading.Thread):
@@ -21,16 +27,27 @@ class Heartbeat(threading.Thread):
         key: str,
         interval: float = HEARTBEAT_INTERVAL_SECONDS,
         ttl: int = HEARTBEAT_TTL_SECONDS,
+        status: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         super().__init__(name="heartbeat", daemon=True)
         self._client = client
         self.key = key
         self._interval = interval
         self._ttl = ttl
+        self._status = status
         self._stop_event = threading.Event()
 
+    def value(self) -> str:
+        if self._status is None:
+            return "1"
+        try:
+            return json.dumps(self._status(), separators=(",", ":"))
+        except Exception:  # a broken status must not stop the liveness beat
+            log.exception("could not build the worker status")
+            return "1"
+
     def beat(self) -> None:
-        self._client.set(self.key, "1", ex=self._ttl)
+        self._client.set(self.key, self.value(), ex=self._ttl)
 
     def run(self) -> None:
         while not self._stop_event.is_set():

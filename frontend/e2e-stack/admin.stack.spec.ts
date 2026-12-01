@@ -77,7 +77,14 @@ test('an admin disables and enables a model, and finds both in the exported audi
     .click();
   await expect(row.getByRole('button', { name: 'Disable' })).toBeVisible();
 
-  await page.goto('/admin/audit');
+  // The audit log is written asynchronously from domain events: wait until both entries are listed.
+  await expect(async () => {
+    await page.goto('/admin/audit');
+    await expect(page.getByRole('cell', { name: 'MODEL_ENABLED' }).first()).toBeVisible({
+      timeout: 2_000,
+    });
+    await expect(page.getByRole('cell', { name: 'MODEL_DISABLED' }).first()).toBeVisible();
+  }).toPass({ timeout: 30_000 });
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: /Export CSV/ }).click(),
@@ -86,5 +93,26 @@ test('an admin disables and enables a model, and finds both in the exported audi
   expect(csv.charCodeAt(0)).toBe(0xfeff); // BOM, so that Excel reads UTF-8
   expect(csv).toContain('MODEL_DISABLED');
   expect(csv).toContain('MODEL_ENABLED');
+  expect(problems).toEqual([]);
+});
+
+test('an admin sees each worker with the CPU and memory limits of its container', async ({
+  page,
+}) => {
+  const problems = watchForErrors(page);
+  await signInToDashboard(page, 'admin');
+  await page.getByRole('menuitem', { name: /Resources/ }).click();
+  await expect(page).toHaveURL(/\/admin\/resources$/);
+
+  // The limits of deploy/docker-compose.yml, read by each worker from its own cgroup.
+  const ai = page.getByRole('region', { name: /AI worker \(CPU\)/ });
+  await expect(ai.getByText(/ of 3 cores$/)).toBeVisible({ timeout: 30_000 });
+  await expect(ai.getByText(/ of 6 GB/)).toBeVisible();
+  const ingest = page.getByRole('region', { name: /Ingest worker/ });
+  await expect(ingest.getByText(/ of 2 cores$/)).toBeVisible();
+  await expect(ingest.getByText(/ of 2 GB/)).toBeVisible();
+  await expect(page.getByText(/No AI worker is running|No ingest worker is running/)).toHaveCount(
+    0,
+  );
   expect(problems).toEqual([]);
 });

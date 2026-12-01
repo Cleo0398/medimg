@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDay, formatDurationMs, formatNumber, formatRate } from './format';
+import { formatDay, formatBytes, formatDurationMs, formatNumber, formatRate } from './format';
 
 describe('locale formatting', () => {
   it('groups thousands per language', () => {
@@ -29,5 +29,16 @@ describe('locale formatting', () => {
     expect(formatDay('2026-11-01', 'en', 'medium')).toBe('01/11/2026');
     expect(formatDay('2026-11-01', 'vi', 'medium')).toBe('01/11/2026');
     expect(formatDay('not-a-day', 'en')).toBe('not-a-day');
+  });
+});
+
+describe('formatBytes', () => {
+  it('uses binary units, one decimal from GB up', () => {
+    expect(formatBytes(512, 'en')).toBe('512 B');
+    expect(formatBytes(300 * 1024 * 1024, 'en')).toBe('300 MB');
+    expect(formatBytes(6 * 1024 ** 3, 'en')).toBe('6 GB');
+    expect(formatBytes(4.75 * 1024 ** 3, 'en')).toBe('4.8 GB');
+    expect(formatBytes(4.75 * 1024 ** 3, 'vi')).toBe('4,8 GB');
+    expect(formatBytes(null, 'en')).toBe('—');
   });
 });

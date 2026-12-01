@@ -24,8 +24,10 @@ here without changing core-service too.
 2. Per job: `STARTED`, `PROGRESS`..., then `DONE` (with `payload`) or `FAILED` (`error`,
    `retryable`), and only then `XACK`. A crash in between leaves the job pending; it is
    reprocessed on restart and core ignores duplicates and stale attempts.
-3. Heartbeat every 10 s with a 30 s TTL: `ai:worker:{kind}:{workerId}` or
-   `imaging:worker:{workerId}` (key deleted on shutdown).
+3. Heartbeat every 5 s with a 30 s TTL: `ai:worker:{kind}:{workerId}` or
+   `imaging:worker:{workerId}` (key deleted on shutdown). Its value is the worker's JSON status:
+   state, current job and progress, and CPU and memory used against the container's limits, read
+   from cgroup v2 (`worker/resources.py`; unknown outside a container).
 4. `GET /health` on `HEALTH_PORT` (used by the image's `HEALTHCHECK`): `{status, workerId, kind,
    modelLoaded, models}` for `ai`, `{status, workerId, role}` for `ingest`.
 5. SIGTERM: finishes the current job, then exits.

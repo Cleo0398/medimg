@@ -101,7 +101,7 @@ The OpenAPI document is served by core-service at `/v3/api-docs` (Swagger UI: `/
 | --- | --- | --- |
 | `ai.jobs.gpu`, `ai.jobs.cpu` | core → worker (group `ai-workers`, created by the worker) | `jobId`, `attempt`, `modelCode`, `modelVersion`, `task`, `inputType`, `inputUri`, `outputPrefix`, `params` (JSON) |
 | `ai.results` | worker → core (group `core`) | `jobId`, `attempt`, `workerId`, `type` (`STARTED`/`PROGRESS`/`DONE`/`FAILED`), `progress`, `payload` (DONE, JSON), `error` + `retryable` (FAILED) |
-| `ai:worker:{kind}:{workerId}` | worker heartbeat, TTL 30 s | core routes to `gpu` only while a GPU worker is alive |
+| `ai:worker:{kind}:{workerId}`, `imaging:worker:{workerId}` | worker heartbeat every 5 s, TTL 30 s | JSON status: `workerId`, `role`, `kind`, `stream`, `state` (`idle`/`busy`/`stopping`), `job` (`id`, `startedAt`, `progress`, model or input type), `cpu` (`usedCores`, `limitCores`), `memory` (`usedBytes`, `limitBytes`, `peakBytes`) from the container's cgroup, `threads`, `startedAt`, `reportedAt`. Core routes to `gpu` only while a GPU worker is alive, and shows the statuses to admins |
 | `ai:job:{jobId}:cancelled` | core → worker | worker skips the job and ACKs it without a result |
 | `imaging.jobs` | core → ingest-worker (group `ingest-workers`, created by the worker) | `uploadId`, `attempt`, `inputType` (`DICOM_2D`/`ZIP`/`NIFTI`), `inputUri`, `outputPrefix`, `modalityHint`, `bodyPartHint`, `sliceSpacingMm` (JSON `[x,y,z]` or empty) |
 | `imaging.results` | ingest-worker → core (group `core-imaging`) | `uploadId`, `attempt`, `workerId`, `type`, `progress`, `payload` (DONE: the final `inputType` – `DICOM_2D`, `DICOM_SERIES`, `IMAGE_STACK` or `NIFTI` – with `imageUri` for 2D or `volumeUri` and `spacingAssumed` for volumes, plus `thumbnailUri`, `modality`, `dims`, `spacing`), `error` + `retryable` |
@@ -272,6 +272,11 @@ and its total, or every query of the dashboard).
 - An admin cannot lock, demote or reset their own account, and the last active admin can be neither locked nor
   demoted.
 - A disabled AI model takes no new jobs and no manual retries; jobs already queued or running finish.
+- The Resources page shows admins what each AI and ingest worker is doing and its CPU and memory
+  against the limits of its container, with the queues. It refreshes every 5 s.
+  - Workers report this in their heartbeat, reading their own cgroup. The app never touches Docker
+    or the host.
+  - The limits themselves are set in `deploy/docker-compose.yml`.
 - The audit log can be searched over at most 93 days. The CSV export is limited to 100 000 rows (larger exports are
   refused), neutralises spreadsheet formulas, and is itself audited.
 

@@ -17,6 +17,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import redis
@@ -94,6 +95,24 @@ class _Progress:
         )
 
 
+@dataclass(frozen=True)
+class CurrentJob:
+    """The job a consumer is running, for the status it reports (no patient data)."""
+
+    id: str
+    started_at: datetime
+    details: dict[str, Any]
+    progress: _Progress
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "startedAt": self.started_at.isoformat(timespec="seconds"),
+            "progress": self.progress.last,
+            **self.details,
+        }
+
+
 class StreamConsumer[JobT: Job]:
     def __init__(
         self,
@@ -110,6 +129,8 @@ class StreamConsumer[JobT: Job]:
         self.results = workload.results
         self.block_ms = block_ms
         self._stop = threading.Event()
+        self.current: CurrentJob | None = None
+        """Read by the heartbeat thread; replaced as a whole, never changed in place."""
 
     # ------------------------------------------------------------------ lifecycle
     def ensure_group(self) -> None:
@@ -229,6 +250,13 @@ class StreamConsumer[JobT: Job]:
             extra={**self.workload.describe(job), "attempt": job.attempt, "entryId": entry_id},
         )
         self.emit(self.results.started(job.id, job.attempt, self.worker_id))
+        self.current = CurrentJob(job.id, datetime.now(UTC), self.workload.describe(job), progress)
+        try:
+            self._run(entry_id, job, progress, started_at)
+        finally:
+            self.current = None
+
+    def _run(self, entry_id: str, job: JobT, progress: _Progress, started_at: float) -> None:
         try:
             payload = self.workload.execute(job, progress)
             self.raise_if_cancelled(job)

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { authHttp, http } from './http';
 import type {
+  ResourcesDto,
   SettingsDto,
   AdminModelDto,
   AdminUserDto,
@@ -263,6 +264,10 @@ export const adminUsersApi = {
   unlock: (id: Uuid) => http.post<AdminUserDto>(`/admin/users/${id}/unlock`).then((r) => r.data),
   resetPassword: (id: Uuid) =>
     http.post<TemporaryPasswordResponse>(`/admin/users/${id}/reset-password`).then((r) => r.data),
+};
+
+export const adminResourcesApi = {
+  get: () => http.get<ResourcesDto>('/admin/resources').then((r) => r.data),
 };
 
 export const settingsApi = {
