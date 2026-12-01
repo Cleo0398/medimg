@@ -402,6 +402,7 @@ DICOM X-ray, normalised by the worker to an 8-bit PNG) get the canvas viewer; `N
   them. A worker that has not reported for 20 s gets a warning. Two cards count the AI jobs and
   the CT / DICOM / ZIP uploads waiting and running, with the longest wait. An alert says when no
   AI or ingest worker runs; it is red when work is waiting.
+
 - **Bundle.** The initial load is about 1.49 MB minified, 481 kB gzip (slice 4a added 36 kB / 16 kB
   gzip, mostly its vi/en messages and the password page). The dashboard page is a lazy chunk of
   13 kB (5 kB gzip) and its Recharts charts one more of 420 kB (114 kB gzip), fetched with the
