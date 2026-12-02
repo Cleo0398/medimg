@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { bytesToGb, GIB, gbToBytes, parseGb, workerState } from './resources';
+import type { WorkerDto } from '@/api/types';
+import {
+  bytesToGb,
+  GIB,
+  gbToBytes,
+  parseGb,
+  parseThreads,
+  threadsMax,
+  workerState,
+} from './resources';
 
 describe('parseGb', () => {
   it('accepts both decimal marks', () => {
@@ -58,5 +67,54 @@ describe('workerState', () => {
   it('knows the waiting state', () => {
     expect(workerState('waitingForMemory')).toBe('waitingForMemory');
     expect(workerState('nope')).toBe('unknown');
+  });
+});
+
+function worker(role: 'ai' | 'ingest', limitCores: number | null): WorkerDto {
+  return { role, cpu: { usedCores: null, limitCores } } as WorkerDto;
+}
+
+describe('threadsMax', () => {
+  it('takes the largest limit among AI workers, rounded up', () => {
+    expect(threadsMax([worker('ai', 3), worker('ai', 2.5)])).toEqual({ max: 3, known: true });
+    expect(threadsMax([worker('ai', 2.5)])).toEqual({ max: 3, known: true });
+  });
+
+  it('ignores ingest workers and workers without a limit', () => {
+    expect(threadsMax([worker('ingest', 8), worker('ai', 2), worker('ai', null)])).toEqual({
+      max: 2,
+      known: true,
+    });
+  });
+
+  it('falls back to 64 when no AI worker reports its cores', () => {
+    expect(threadsMax([])).toEqual({ max: 64, known: false });
+    expect(threadsMax([worker('ingest', 8), worker('ai', null)])).toEqual({
+      max: 64,
+      known: false,
+    });
+  });
+
+  it('never goes above 64', () => {
+    expect(threadsMax([worker('ai', 100)])).toEqual({ max: 64, known: true });
+  });
+});
+
+describe('parseThreads', () => {
+  it('reads whole numbers up to the max', () => {
+    expect(parseThreads('2', 3)).toBe(2);
+    expect(parseThreads(' 3 ', 3)).toBe(3);
+  });
+
+  it('reads an empty field as all cores', () => {
+    expect(parseThreads('', 3)).toBeNull();
+    expect(parseThreads('  ', 3)).toBeNull();
+  });
+
+  it('rejects anything else', () => {
+    for (const bad of ['0', '-1', '1.5', '1,5', 'abc', '1e1']) {
+      expect(parseThreads(bad, 3)).toBe('invalid');
+    }
+    expect(parseThreads('4', 3)).toBe('invalid');
   });
 });

@@ -1,4 +1,4 @@
-import type { WorkerState } from '@/api/types';
+import type { WorkerDto, WorkerState } from '@/api/types';
 import { formatNumber } from '@/shared/lib/format';
 
 /** How often the page asks again; the workers report every 5 s. */
@@ -58,4 +58,31 @@ export function gbToBytes(gb: number): number {
 /** Bytes as GB with at most one decimal, in the decimal mark of the language ("6", "0,5"). */
 export function bytesToGb(bytes: number, language: string): string {
   return formatNumber(bytes / GIB, language, 1);
+}
+
+/** The most threads per job the API accepts. */
+export const THREADS_API_MAX = 64;
+
+/**
+ * The upper bound of the threads field: the largest core limit (rounded up, as a worker does)
+ * among the AI workers that report one, at most 64. `known` is false when none does.
+ */
+export function threadsMax(workers: readonly WorkerDto[]): { max: number; known: boolean } {
+  const limits = workers.flatMap((w) =>
+    w.role === 'ai' && w.cpu.limitCores !== null ? [Math.ceil(w.cpu.limitCores)] : [],
+  );
+  if (limits.length === 0) return { max: THREADS_API_MAX, known: false };
+  return { max: Math.min(THREADS_API_MAX, Math.max(...limits)), known: true };
+}
+
+/**
+ * The text of the threads field: null for an empty field (all cores), `invalid` for anything
+ * that is not a whole number from 1 to `max`.
+ */
+export function parseThreads(text: string, max: number): number | null | 'invalid' {
+  const trimmed = text.trim();
+  if (trimmed === '') return null;
+  if (!/^\d+$/.test(trimmed)) return 'invalid';
+  const n = Number(trimmed);
+  return n >= 1 && n <= max ? n : 'invalid';
 }

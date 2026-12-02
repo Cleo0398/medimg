@@ -8,7 +8,14 @@ import type { WorkerDto, WorkerState } from '@/api/types';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatBytes, formatDurationMs, formatNumber } from '@/shared/lib/format';
 import { QueueCard } from './QueueCard';
-import { millisBetween, percentOf, REFRESH_MS, STALE_MS, workerState } from './resources';
+import {
+  millisBetween,
+  percentOf,
+  REFRESH_MS,
+  STALE_MS,
+  threadsMax,
+  workerState,
+} from './resources';
 
 const STATE_COLORS: Record<WorkerState, string> = {
   idle: 'green',
@@ -194,6 +201,7 @@ export default function ResourcesPage() {
   // The guard is judged against the largest AI machine: below it a CT job can start somewhere.
   const totals = aiWorkers.flatMap((w) => (w.machineMemory ? [w.machineMemory.totalBytes] : []));
   const aiTotalBytes = totals.length > 0 ? Math.max(...totals) : null;
+  const threadsLimit = threadsMax(aiWorkers);
   const time = data
     ? new Intl.DateTimeFormat(i18n.language === 'vi' ? 'vi-VN' : 'en-GB', {
         timeStyle: 'medium',
@@ -247,6 +255,7 @@ export default function ResourcesPage() {
               now={now}
               settings={settings}
               aiTotalBytes={aiTotalBytes}
+              threadsLimit={threadsLimit}
             />
             <QueueCard
               name="ingest"
