@@ -48,6 +48,7 @@ include = ["worker*"]
 testpaths = ["tests"]
 markers = [
     "slow: runs a real model (TorchXRayVision, TotalSegmentator; needs the weights baked into the image)",
+    "ct_isolation: CT isolation proofs (real models, run in their own container)",
 ]
 addopts = "-ra"
 filterwarnings = [
