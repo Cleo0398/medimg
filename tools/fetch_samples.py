@@ -7,7 +7,7 @@ the chosen members, so a run transfers a few hundred MB instead of the whole arc
 subject's row of the dataset's meta.csv is saved next to its CT as `meta.json` (seed_samples.py
 describes the sample with it).
 
-Four chest X-rays come the same way from the NIH ChestX-ray14 images, read from a Hugging Face
+Three chest X-rays come the same way from the NIH ChestX-ray14 images, read from a Hugging Face
 mirror pinned at one revision (no restrictions on use, attribution required). Only the chosen PNG
 files are read (under 10 MB in all), and each one is checked against a SHA-256 pinned below.
 
@@ -448,16 +448,6 @@ XRAY_SAMPLES = (
         "PA",
         412_810,
         "0b0292a56e824b1e1b0b3fb1ad77eebf76b615e2499a4e774f212d34021e4ab5",
-    ),
-    XraySample(
-        "00001075_024",
-        "Mass",
-        "mass",
-        59,
-        "F",
-        "PA",
-        454_180,
-        "fedd4d3237e173b26c311b6883f7bd66132dcb347332e2b8566d7642afd73ed6",
     ),
 )
 

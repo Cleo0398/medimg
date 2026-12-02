@@ -163,7 +163,7 @@ Without it core-service stops at V9 with `permission denied to create extension 
 ### Sample cases
 
 Two CT scans from the TotalSegmentator dataset (about 65 MB; only the needed files are downloaded from the 3.2 GB
-archive) and four chest X-rays from the NIH ChestX-ray14 set (under 10 MB) can be fetched and loaded into a running
+archive) and three chest X-rays from the NIH ChestX-ray14 set (under 10 MB) can be fetched and loaded into a running
 stack as sample cases:
 
 ```bash
