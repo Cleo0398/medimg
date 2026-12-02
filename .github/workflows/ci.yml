@@ -315,6 +315,33 @@ jobs:
       - name: End-to-end tests
         working-directory: frontend
         run: npm run e2e:stack
+      # The CT sequence three more times, one worker process serving X-ray and CT jobs in turn.
+      - name: CT sequence, repeated
+        working-directory: frontend
+        timeout-minutes: 30
+        run: npm run e2e:stack -- --grep @ct-sequence --repeat-each=3
+      # A real worker restart, with no hook in the worker: the AI worker gets a 60 s CT deadline,
+      # a CT run starts and its helper processes are frozen (SIGSTOP) from inside the container.
+      # The worker's own watchdog must end the job, restart the worker and let the next job run.
+      - name: Start the AI worker with a short CT deadline
+        timeout-minutes: 5
+        run: |
+          compose="docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.ct-restart.yml --profile full"
+          $compose up -d --no-build --no-deps ai-worker
+          keys=
+          for _ in $(seq 1 60); do
+            keys=$($compose exec -T redis redis-cli --scan --pattern 'ai:worker:*' || true)
+            [ -n "$keys" ] && break
+            sleep 2
+          done
+          [ -n "$keys" ]
+          $compose exec -T ai-worker printenv SEG_TIMEOUT_SECONDS SEG_RUNNING_LONG_SECONDS
+      - name: CT restart proof
+        working-directory: frontend
+        timeout-minutes: 15
+        env:
+          E2E_CT_RESTART: "1"
+        run: npm run e2e:stack -- ct-restart.stack.spec.ts
       - name: Service logs
         if: failure()
         run: |
