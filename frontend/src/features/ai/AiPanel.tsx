@@ -19,6 +19,7 @@ import { errorMessage } from '@/api/problem';
 import type { CreatePredictionResponse, InputType, PredictionDto, Uuid } from '@/api/types';
 import { useCan } from '@/features/auth/permissions';
 import { ManualFindings, type SelectedAnnotation } from '@/features/review/ManualFindings';
+import { PausedNote } from '@/features/workers/PausedNote';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
 import { FindingsTable } from './FindingsTable';
@@ -309,6 +310,7 @@ function RunDetails({
               </Button>
             )}
           </div>
+          <PausedNote queue="ai" waiting={p.status === 'QUEUED'} />
         </>
       )}
 
