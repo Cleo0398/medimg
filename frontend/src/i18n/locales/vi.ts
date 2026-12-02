@@ -373,6 +373,11 @@ export const vi = {
     toggleHeatmap: 'Bật/tắt heatmap',
     noHeatmap: 'Không có heatmap (chỉ tạo cho phát hiện đạt ngưỡng)',
     progressLabel: 'Tiến độ phân tích AI',
+    failure: {
+      segmentationTimeout:
+        'Phân đoạn CT không xong trong {{minutes}} phút nên đã bị dừng. Bạn có thể chạy lại; nếu vẫn lặp lại, hãy báo quản trị viên.',
+      jobTimeout: 'Job AI không xong trong {{minutes}} phút nên đã bị dừng. Bạn có thể chạy lại.',
+    },
     history: 'Các lần chạy trước',
     noRuns: 'Chưa có lần chạy nào',
     inference: 'Suy luận {{ms}} ms',

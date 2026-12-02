@@ -22,6 +22,7 @@ import { ManualFindings, type SelectedAnnotation } from '@/features/review/Manua
 import { PausedNote } from '@/features/workers/PausedNote';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
+import { failureText } from './failureReason';
 import { FindingsTable } from './FindingsTable';
 import {
   DEFAULT_THRESHOLD,
@@ -319,7 +320,7 @@ function RunDetails({
           type="error"
           showIcon
           title={t('ai.status.FAILED')}
-          description={p.error ?? undefined}
+          description={failureText(t, p)}
           action={
             canManage && (
               <Button

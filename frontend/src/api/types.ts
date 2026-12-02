@@ -366,6 +366,11 @@ export interface PredictionArtifacts {
   meshes: MeshArtifact[];
 }
 
+export interface PredictionErrorReason {
+  code: 'SEGMENTATION_TIMEOUT' | 'JOB_TIMEOUT';
+  minutes: number;
+}
+
 export interface PredictionDto {
   jobId: Uuid;
   studyId: Uuid;
@@ -377,6 +382,8 @@ export interface PredictionDto {
   model: { code: string; version: string };
   inferenceMs: number | null;
   error: string | null;
+  /** Set when the failure has a text of its own in the user's language; else show `error`. */
+  errorReason?: PredictionErrorReason | null;
   queuedAt: IsoDateTime;
   finishedAt: IsoDateTime | null;
   /** Parameters the job was started with (empty object when none were sent). */
