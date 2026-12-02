@@ -79,3 +79,38 @@ export function prettyDetail(detail: unknown): string | null {
   if (typeof value === 'object' && value !== null && Object.keys(value).length === 0) return null;
   return JSON.stringify(value, null, 2);
 }
+
+/** The fields of a worker settings change the audit page can show with a label. */
+export const SETTINGS_CHANGE_FIELDS = ['paused', 'minFreeMemoryBytes'] as const;
+export type SettingsChangeField = (typeof SETTINGS_CHANGE_FIELDS)[number];
+
+export interface SettingsChange {
+  field: SettingsChangeField;
+  from: unknown;
+  to: unknown;
+}
+
+/**
+ * The known fields of a `WORKER_SETTINGS_CHANGED` detail (`{ field: { from, to } }`, a JSON string
+ * is parsed first). Fields this page does not know are left out: the raw JSON still shows them.
+ */
+export function workerSettingsChanges(detail: unknown): SettingsChange[] {
+  let value: unknown = detail;
+  if (typeof detail === 'string') {
+    try {
+      value = JSON.parse(detail) as unknown;
+    } catch {
+      return [];
+    }
+  }
+  if (typeof value !== 'object' || value === null) return [];
+  const record = value as Record<string, unknown>;
+  const changes: SettingsChange[] = [];
+  for (const field of SETTINGS_CHANGE_FIELDS) {
+    const change = record[field];
+    if (typeof change === 'object' && change !== null && 'from' in change && 'to' in change) {
+      changes.push({ field, from: change.from, to: change.to });
+    }
+  }
+  return changes;
+}
