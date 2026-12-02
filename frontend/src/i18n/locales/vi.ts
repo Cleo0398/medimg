@@ -373,6 +373,10 @@ export const vi = {
     toggleHeatmap: 'Bật/tắt heatmap',
     noHeatmap: 'Không có heatmap (chỉ tạo cho phát hiện đạt ngưỡng)',
     progressLabel: 'Tiến độ phân tích AI',
+    failure: {
+      notEnoughMemory:
+        'Máy chủ AI không đủ bộ nhớ trống để bắt đầu trong {{minutes}} phút. Hãy thử lại sau hoặc báo quản trị viên.',
+    },
     history: 'Các lần chạy trước',
     noRuns: 'Chưa có lần chạy nào',
     inference: 'Suy luận {{ms}} ms',
@@ -783,6 +787,7 @@ export const vi = {
         idle: 'Rảnh',
         busy: 'Đang chạy',
         paused: 'Tạm dừng',
+        waitingForMemory: 'Đang chờ bộ nhớ trống',
         stopping: 'Đang dừng',
         unknown: 'Không rõ',
       },
@@ -796,6 +801,24 @@ export const vi = {
       memoryNoLimit: '{{used}} (không giới hạn)',
       peak: 'Cao nhất {{peak}}',
       notReported: 'Worker này không báo số liệu',
+      held: {
+        one: 'Đang giữ một job CT đến khi còn trống {{min}}',
+        many: 'Đang giữ {{count}} job CT đến khi còn trống {{min}}',
+      },
+      machineMemory: 'Bộ nhớ máy: còn trống {{free}} / {{total}}',
+      machineMemoryNone: 'Bộ nhớ máy: không có số liệu',
+      memoryGuard: {
+        label: 'Bộ nhớ trống tối thiểu để bắt đầu job CT (GB)',
+        placeholder: 'Tắt',
+        help: 'Worker chỉ bắt đầu job CT khi máy còn trống ít nhất ngần này bộ nhớ; trước đó job nằm chờ trong hàng đợi. Để trống để tắt.',
+        helpXray: 'Job X-quang không bị ảnh hưởng.',
+        save: 'Lưu',
+        toast: 'Đã lưu cài đặt AI',
+        saveError: 'Không lưu được cài đặt AI.',
+        fieldError: 'Nhập số từ 0,5 đến 64, hoặc để trống.',
+        aboveTotal:
+          'Lớn hơn tổng bộ nhớ của máy ({{total}}): job CT sẽ không bao giờ bắt đầu được.',
+      },
       job: {
         model: 'Đang chạy mô hình {{model}}',
         input: 'Đang xử lý {{type}}',
@@ -1002,6 +1025,14 @@ export const vi = {
         userAgent: 'Trình duyệt',
         detail: 'Chi tiết',
         none: 'Không có chi tiết',
+        changes: 'Thay đổi',
+        fields: {
+          paused: 'Tạm dừng',
+          minFreeMemoryBytes: 'Bộ nhớ trống tối thiểu cho job CT',
+        },
+        off: 'Tắt',
+        yes: 'Có',
+        no: 'Không',
       },
       total: '{{count}} dòng',
       empty: 'Không có dòng nào khớp bộ lọc',
@@ -1011,6 +1042,8 @@ export const vi = {
     },
   },
   workers: {
+    memoryNote:
+      'Đang chờ máy chủ AI có đủ bộ nhớ trống. Job sẽ tự bắt đầu; nếu sau {{minutes}} phút vẫn không đủ, job sẽ báo lỗi và bạn có thể chạy lại.',
     pausedNote: {
       ai: 'Quản trị viên đang tạm dừng xử lý AI. Job sẽ bắt đầu khi được tiếp tục.',
       ingest:

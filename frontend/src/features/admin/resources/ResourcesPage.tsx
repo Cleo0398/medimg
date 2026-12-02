@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { PauseCircleOutlined } from '@ant-design/icons';
+import { ClockCircleOutlined, PauseCircleOutlined } from '@ant-design/icons';
 import { Alert, Card, Progress, Skeleton, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { adminResourcesApi, adminWorkersApi } from '@/api/endpoints';
@@ -14,6 +14,7 @@ const STATE_COLORS: Record<WorkerState, string> = {
   idle: 'green',
   busy: 'blue',
   paused: 'orange',
+  waitingForMemory: 'blue',
   stopping: 'orange',
   unknown: 'default',
 };
@@ -47,6 +48,10 @@ function WorkerCard({ worker, now }: { worker: WorkerDto; now: number }) {
   const job = worker.job;
   const jobMs = job ? millisBetween(job.startedAt, now) : null;
   const cores = (v: number) => formatNumber(v, lang, 1);
+  const heldCount = worker.heldJobs?.length ?? 0;
+  const heldMin =
+    worker.minFreeMemoryBytes != null ? formatBytes(worker.minFreeMemoryBytes, lang) : '?';
+  const machine = worker.machineMemory ?? null;
 
   let cpuText: string;
   if (usedCores === null && limitCores === null) cpuText = t('admin.resources.notReported');
@@ -75,7 +80,13 @@ function WorkerCard({ worker, now }: { worker: WorkerDto; now: number }) {
           {title}
           <Tag
             color={STATE_COLORS[state]}
-            icon={state === 'paused' ? <PauseCircleOutlined /> : undefined}
+            icon={
+              state === 'paused' ? (
+                <PauseCircleOutlined />
+              ) : state === 'waitingForMemory' ? (
+                <ClockCircleOutlined />
+              ) : undefined
+            }
           >
             {t(`admin.resources.states.${state}`)}
           </Tag>
@@ -116,6 +127,23 @@ function WorkerCard({ worker, now }: { worker: WorkerDto; now: number }) {
       {worker.threads !== null && (
         <Typography.Paragraph type="secondary" style={{ margin: '4px 0' }}>
           {t('admin.resources.threads', { count: worker.threads })}
+        </Typography.Paragraph>
+      )}
+      {heldCount > 0 && (
+        <Typography.Paragraph type="secondary" style={{ margin: '4px 0' }}>
+          {heldCount === 1
+            ? t('admin.resources.held.one', { min: heldMin })
+            : t('admin.resources.held.many', { count: heldCount, min: heldMin })}
+        </Typography.Paragraph>
+      )}
+      {worker.role === 'ai' && (
+        <Typography.Paragraph type="secondary" style={{ margin: '4px 0' }}>
+          {machine
+            ? t('admin.resources.machineMemory', {
+                free: formatBytes(machine.availableBytes, lang),
+                total: formatBytes(machine.totalBytes, lang),
+              })
+            : t('admin.resources.machineMemoryNone')}
         </Typography.Paragraph>
       )}
       <div className="resources__job">
@@ -163,6 +191,9 @@ export default function ResourcesPage() {
   const now = data ? Date.parse(data.generatedAt) : 0;
   const aiWorkers = data?.workers.filter((w) => w.role === 'ai') ?? [];
   const ingestWorkers = data?.workers.filter((w) => w.role === 'ingest') ?? [];
+  // The guard is judged against the largest AI machine: below it a CT job can start somewhere.
+  const totals = aiWorkers.flatMap((w) => (w.machineMemory ? [w.machineMemory.totalBytes] : []));
+  const aiTotalBytes = totals.length > 0 ? Math.max(...totals) : null;
   const time = data
     ? new Intl.DateTimeFormat(i18n.language === 'vi' ? 'vi-VN' : 'en-GB', {
         timeStyle: 'medium',
@@ -215,6 +246,7 @@ export default function ResourcesPage() {
               queue={data.aiJobs}
               now={now}
               settings={settings}
+              aiTotalBytes={aiTotalBytes}
             />
             <QueueCard
               name="ingest"

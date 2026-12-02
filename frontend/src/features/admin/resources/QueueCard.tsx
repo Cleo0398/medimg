@@ -1,7 +1,12 @@
-import { CheckCircleOutlined, PauseCircleOutlined, PlayCircleOutlined } from '@ant-design/icons';
+import {
+  CheckCircleOutlined,
+  PauseCircleOutlined,
+  PlayCircleOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
 import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { Alert, App, Button, Card, Skeleton, Space, Statistic, Tag, Typography } from 'antd';
-import { useState } from 'react';
+import { Alert, App, Button, Card, Input, Skeleton, Space, Statistic, Tag, Typography } from 'antd';
+import { useId, useState, type SyntheticEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { adminWorkersApi } from '@/api/endpoints';
 import { toAppError } from '@/api/problem';
@@ -10,8 +15,13 @@ import type { QueueDto, QueueSettingsDto, WorkerQueueName, WorkerSettingsDto } f
 import { ConfirmDialog } from '@/shared/components/ConfirmDialog';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { useAppZone } from '@/shared/lib/appToday';
-import { formatDurationMs, formatNumber, formatSinceInZone } from '@/shared/lib/format';
-import { millisBetween } from './resources';
+import {
+  formatBytes,
+  formatDurationMs,
+  formatNumber,
+  formatSinceInZone,
+} from '@/shared/lib/format';
+import { bytesToGb, gbToBytes, millisBetween, parseGb } from './resources';
 
 interface QueueCardProps {
   /** Which queue: decides the PUT address and the words of the confirmation and the toasts. */
@@ -20,6 +30,8 @@ interface QueueCardProps {
   queue: QueueDto;
   now: number;
   settings: UseQueryResult<WorkerSettingsDto>;
+  /** The largest total memory an AI worker reports, for the warning; null when none reports it. */
+  aiTotalBytes?: number | null;
 }
 
 /**
@@ -27,21 +39,32 @@ interface QueueCardProps {
  * shown is always the stored one (from the server): a pause that is still being sent, or that
  * failed, never shows as done.
  */
-export function QueueCard({ name, title, queue, now, settings }: QueueCardProps) {
+export function QueueCard({ name, title, queue, now, settings, aiTotalBytes }: QueueCardProps) {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const zone = useAppZone();
   const lang = i18n.language;
   const [confirming, setConfirming] = useState(false);
+  // What the admin typed in the memory field; null = not touched, the saved value shows.
+  const [typed, setTyped] = useState<string | null>(null);
+  const fieldId = useId();
   const waitedMs = millisBetween(queue.oldestWaitingSince, now);
   const current: QueueSettingsDto | undefined = settings.data?.[name];
   const toastKey = name === 'ai' ? 'Ai' : 'Ingest';
 
+  const store = async (row: QueueSettingsDto) => {
+    // A poll started before the PUT would land later with the old row: drop it first.
+    await queryClient.cancelQueries({ queryKey: queryKeys.admin.workerSettings });
+    queryClient.setQueryData<WorkerSettingsDto>(queryKeys.admin.workerSettings, (old) =>
+      old ? { ...old, [name]: row } : old,
+    );
+  };
+
   const update = useMutation({
     mutationFn: (paused: boolean) => {
       if (!current) throw new Error('The queue settings are not loaded');
-      // The full setting of the queue: only `paused` changes in this version.
+      // The full setting of the queue: only `paused` changes here; the guard stays as stored.
       return adminWorkersApi.update(name, {
         paused,
         threads: current.threads,
@@ -50,11 +73,7 @@ export function QueueCard({ name, title, queue, now, settings }: QueueCardProps)
       });
     },
     onSuccess: async (row) => {
-      // A poll started before the PUT would land later with the old row: drop it first.
-      await queryClient.cancelQueries({ queryKey: queryKeys.admin.workerSettings });
-      queryClient.setQueryData<WorkerSettingsDto>(queryKeys.admin.workerSettings, (old) =>
-        old ? { ...old, [name]: row } : old,
-      );
+      await store(row);
       setConfirming(false);
       void message.success(
         t(`admin.resources.pause.toast${toastKey}${row.paused ? 'Paused' : 'Resumed'}`),
@@ -63,7 +82,45 @@ export function QueueCard({ name, title, queue, now, settings }: QueueCardProps)
     onError: () => setConfirming(false),
   });
 
-  const conflict = update.isError && toAppError(update.error).status === 409;
+  const save = useMutation({
+    mutationFn: (minFreeMemoryBytes: number | null) => {
+      if (!current) throw new Error('The queue settings are not loaded');
+      // The full setting of the queue: the pause stays as stored, only the guard changes.
+      return adminWorkersApi.update(name, {
+        paused: current.paused,
+        threads: current.threads,
+        minFreeMemoryBytes,
+        version: current.version,
+      });
+    },
+    onSuccess: async (row) => {
+      await store(row);
+      setTyped(null);
+      void message.success(t('admin.resources.memoryGuard.toast'));
+    },
+  });
+
+  const savedText =
+    current?.minFreeMemoryBytes != null ? bytesToGb(current.minFreeMemoryBytes, lang) : '';
+  const fieldText = typed ?? savedText;
+  const parsed = parseGb(fieldText);
+  const fieldInvalid = parsed === 'invalid';
+  const wantedBytes = parsed === null || fieldInvalid ? null : gbToBytes(parsed);
+  const dirty =
+    !fieldInvalid && current !== undefined && wantedBytes !== (current.minFreeMemoryBytes ?? null);
+  const aboveTotal =
+    !fieldInvalid &&
+    wantedBytes !== null &&
+    aiTotalBytes !== null &&
+    aiTotalBytes !== undefined &&
+    wantedBytes > aiTotalBytes;
+  const onSave = (e: SyntheticEvent) => {
+    e.preventDefault();
+    if (dirty && !save.isPending) save.mutate(wantedBytes);
+  };
+
+  const failed = update.isError ? update : save.isError ? save : null;
+  const conflict = failed !== null && toAppError(failed.error).status === 409;
   const paused = current?.paused ?? false;
   const pausedBy = current?.pausedBy?.fullName;
   const since = current?.pausedAt ? formatSinceInZone(current.pausedAt, zone, lang) : null;
@@ -71,6 +128,7 @@ export function QueueCard({ name, title, queue, now, settings }: QueueCardProps)
   const reload = async () => {
     await settings.refetch();
     update.reset();
+    save.reset();
   };
 
   return (
@@ -135,10 +193,14 @@ export function QueueCard({ name, title, queue, now, settings }: QueueCardProps)
             }
           />
         )}
-        {update.isError && !conflict && (
+        {failed && !conflict && (
           <ProblemAlert
-            error={update.error}
-            title={t('admin.resources.pause.saveError')}
+            error={failed.error}
+            title={t(
+              failed === save
+                ? 'admin.resources.memoryGuard.saveError'
+                : 'admin.resources.pause.saveError',
+            )}
             style={{ marginBottom: 12 }}
           />
         )}
@@ -175,6 +237,61 @@ export function QueueCard({ name, title, queue, now, settings }: QueueCardProps)
           </Button>
         )}
       </div>
+
+      {name === 'ai' && current && (
+        <form
+          onSubmit={onSave}
+          noValidate
+          style={{
+            marginTop: 16,
+            paddingTop: 12,
+            borderTop: '1px solid var(--ant-color-border-secondary)',
+          }}
+        >
+          <label htmlFor={fieldId}>
+            <Typography.Text strong>{t('admin.resources.memoryGuard.label')}</Typography.Text>
+          </label>
+          <Space align="start" style={{ display: 'flex', marginTop: 4 }}>
+            <Input
+              id={fieldId}
+              value={fieldText}
+              onChange={(e) => setTyped(e.target.value)}
+              placeholder={t('admin.resources.memoryGuard.placeholder')}
+              inputMode="decimal"
+              suffix="GB"
+              status={fieldInvalid ? 'error' : aboveTotal ? 'warning' : undefined}
+              aria-invalid={fieldInvalid}
+              aria-describedby={`${fieldId}-help ${fieldId}-note`}
+              style={{ width: 160 }}
+            />
+            <Button type="primary" htmlType="submit" loading={save.isPending} disabled={!dirty}>
+              {t('admin.resources.memoryGuard.save')}
+            </Button>
+          </Space>
+          <Typography.Paragraph
+            id={`${fieldId}-help`}
+            type="secondary"
+            style={{ margin: '4px 0 0', fontSize: 12 }}
+          >
+            {t('admin.resources.memoryGuard.help')} {t('admin.resources.memoryGuard.helpXray')}
+          </Typography.Paragraph>
+          <div id={`${fieldId}-note`} aria-live="polite">
+            {fieldInvalid && (
+              <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                {t('admin.resources.memoryGuard.fieldError')}
+              </Typography.Text>
+            )}
+            {aboveTotal && aiTotalBytes != null && (
+              <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                <WarningOutlined />{' '}
+                {t('admin.resources.memoryGuard.aboveTotal', {
+                  total: formatBytes(aiTotalBytes, lang),
+                })}
+              </Typography.Text>
+            )}
+          </div>
+        </form>
+      )}
 
       <ConfirmDialog
         open={confirming}
