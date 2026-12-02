@@ -40,7 +40,7 @@ here without changing core-service too.
 image/volume, missing input object); `true` for storage, Redis, network and unexpected errors
 (core caps attempts). A message whose `attempt` is missing or not a positive integer is reported
 with `attempt=0` and `retryable=false`. Entries without an id (`jobId` / `uploadId`) are ACKed
-and dropped. AI jobs flagged `ai:job:{jobId}:cancelled` are ACKed without a result.
+and dropped. AI jobs flagged `ai:job:{jobId}:{attempt}:cancelled` (per attempt) are ACKed without a result.
 
 ## Ingest role
 
@@ -247,6 +247,29 @@ the 3 mm grid; volumes whose grid exceeds `SEG_MAX_GRID_VOXELS` (default 6.5 M, 
 500 x 500 x 700 mm) are refused with a clear error instead of getting the worker OOM-killed.
 TotalSegmentator's `force_split` (three z-chunks) was measured worse (5.9 GB, slower), and
 cropping to the body only shrinks the grid by ~25 %, so neither is used.
+
+### Memory guard (CT jobs)
+
+Before a CT job (a file pipeline such as `ct-totalseg`) starts, the worker reads `MemAvailable` from
+`/proc/meminfo` (`worker/memory.py`) and compares it with `minFreeMemoryBytes` from `control:ai`. The
+minimum is set by an admin on the Resources page; `null` means the guard is off. While the machine has
+less free memory than the minimum, the worker holds the job (`worker/stream_consumer.py`):
+
+- The entry stays un-ACKed and no `STARTED` is sent, so the job stays queued and core's 30-minute
+  queued timeout still applies.
+- Held jobs keep their order, and a newer CT job waits behind them. The worker re-checks every 5 s and
+  starts the oldest held job when memory allows.
+- X-ray jobs are not held. The check runs between jobs, so a running X-ray job delays the start of a
+  held CT job by up to its own run time (seconds).
+- A paused queue starts nothing, held jobs included.
+- A held job that core has cancelled is dropped and ACKed without a result.
+- While a job is held, the heartbeat refreshes `ai:job:{jobId}:{attempt}:held` (TTL 30 s), so core can
+  show that the job is waiting for memory. The marker is deleted when the job starts or is dropped.
+- A memory value that cannot be read does not hold a job (the guard fails open).
+
+The guard is best effort and per worker: each worker checks only the memory it sees (in Docker, the
+Docker VM's), so two workers can each see enough free memory and start CT jobs at the same time. A CT
+job that has already started still blocks X-ray jobs on that worker, as before.
 
 ## Configuration
 
