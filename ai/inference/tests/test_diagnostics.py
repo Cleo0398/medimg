@@ -202,3 +202,24 @@ def test_sigusr1_dumps_stacks_and_the_process_lives_on(tmp_path):
             faulthandler.unregister(signal.SIGUSR1)
     # One thread prints "Current thread 0x...", several print "Thread 0x...".
     assert re.search(r"(Current thread|Thread) 0x", out.read_text())
+
+
+def write_sigcgt(root, pid, mask):
+    d = root / str(pid)
+    d.mkdir(parents=True, exist_ok=True)
+    text = f"Name:\tpython\nSigBlk:\t0000000000000000\nSigCgt:\t{mask}\n"
+    (d / "status").write_text(text)
+
+
+def test_only_processes_that_catch_sigusr1_are_listed(tmp_path, monkeypatch):
+    monkeypatch.setattr(signal, "SIGUSR1", 10, raising=False)  # Linux value; absent on Windows
+    write_sigcgt(tmp_path, 1, "0000000180004a00")  # bit 9 (SIGUSR1) set: the worker
+    write_sigcgt(tmp_path, 7, "0000000180004800")  # SIGUSR1 clear: a fresh interpreter
+    write_sigcgt(tmp_path, 9, "0000000000000000")  # a shell
+    (tmp_path / "12").mkdir()  # no status file (exited)
+    (tmp_path / "self").mkdir()
+
+    assert diagnostics.catches_sigusr1(1, tmp_path)
+    assert not diagnostics.catches_sigusr1(7, tmp_path)
+    assert not diagnostics.catches_sigusr1(12, tmp_path)
+    assert diagnostics.stack_dump_pids(tmp_path) == [1]

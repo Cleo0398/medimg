@@ -142,6 +142,26 @@ def pids(proc_root: Path = Path("/proc")) -> list[int]:
         return []
 
 
+def catches_sigusr1(pid: int, proc_root: Path = Path("/proc")) -> bool:
+    """True when the process has a SIGUSR1 handler (the `SigCgt` mask of its `/proc` status).
+    SIGUSR1's default action ends a process, so only these may be signalled."""
+    sigusr1 = getattr(signal, "SIGUSR1", None)
+    if sigusr1 is None:
+        return False
+    try:
+        for line in (proc_root / str(pid) / "status").read_text().splitlines():
+            if line.startswith("SigCgt:"):
+                return bool(int(line.split(":", 1)[1].strip(), 16) & (1 << (sigusr1 - 1)))
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def stack_dump_pids(proc_root: Path = Path("/proc")) -> list[int]:
+    """The processes that dump their stacks on SIGUSR1."""
+    return [pid for pid in pids(proc_root) if catches_sigusr1(pid, proc_root)]
+
+
 class LongJobWatch(threading.Thread):
     """Logs `job running long` once per job that passes its per-model limit."""
 

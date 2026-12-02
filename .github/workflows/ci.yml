@@ -146,9 +146,8 @@ jobs:
             set +o pipefail
             set -e
             if [ "$rc" = 124 ]; then
-              echo "::warning::$t hit the 20 min backstop; asking every Python process for its stacks"
-              docker exec "ct-isolation-$t" sh -c \
-                'for d in /proc/[0-9]*; do grep -qa python "$d/cmdline" 2>/dev/null && kill -USR1 "${d#/proc/}"; done' || true
+              echo "::warning::$t hit the 20 min backstop; asking every Python process that handles SIGUSR1 for its stacks"
+              docker exec "ct-isolation-$t" python -m worker.dump_stacks || true
               sleep 2
               docker logs "ct-isolation-$t" > "$log.container" 2>&1 || true
             fi
@@ -347,9 +346,8 @@ jobs:
         run: |
           mkdir -p e2e-logs
           docker compose -f deploy/docker-compose.yml --profile full ps -a > e2e-logs/ps.txt
-          # Every Python process in the ai-worker dumps its stacks to the log first (a stuck job).
-          docker compose -f deploy/docker-compose.yml --profile full exec -T ai-worker sh -c \
-            'for d in /proc/[0-9]*; do grep -qa python "$d/cmdline" 2>/dev/null && kill -USR1 "${d#/proc/}"; done' || true
+          # Every process that handles SIGUSR1 (the worker and its Python helpers) dumps its stacks first.
+          docker compose -f deploy/docker-compose.yml --profile full exec -T ai-worker python -m worker.dump_stacks || true
           sleep 2
           for s in core-service ai-worker ingest-worker web postgres redis seaweedfs; do
             docker compose -f deploy/docker-compose.yml --profile full logs --no-color "$s" > "e2e-logs/$s.log" 2>&1

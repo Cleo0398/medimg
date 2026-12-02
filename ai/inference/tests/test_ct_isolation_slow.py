@@ -34,9 +34,11 @@ pytest.importorskip("totalsegmentator")
 pytest.importorskip("torchxrayvision")
 
 from tests.volumes import synthetic_torso, torso_grid_voxels, torso_scale_for_grid
+from worker import diagnostics
 from worker.pipelines.ct_totalseg import CtTotalSegPipeline
 from worker.pipelines.cxr_multilabel import CxrMultilabelPipeline
 from worker.pipelines.totalseg_runner import MAX_GRID_VOXELS, TotalSegmentatorRunner
+from worker.processes import configure_processes
 
 pytestmark = [pytest.mark.slow, pytest.mark.ct_isolation]
 
@@ -85,25 +87,18 @@ def process_snapshot() -> list[str]:
 
 
 def _python_children() -> list[int]:
-    me = os.getpid()
-    pids = []
-    for entry in Path("/proc").glob("[0-9]*"):
-        try:
-            if int(entry.name) != me and b"python" in (entry / "cmdline").read_bytes():
-                pids.append(int(entry.name))
-        except (OSError, ValueError):
-            continue
-    return pids
+    """The other processes that handle SIGUSR1 (SIGUSR1 would end the rest)."""
+    return [pid for pid in diagnostics.stack_dump_pids() if pid != os.getpid()]
 
 
 class Watchdog:
     """Fires once if `arm()` is not followed by `disarm()` within the budget.
 
-    The Python timer thread asks the other Python processes for their stacks (SIGUSR1; forked
-    children inherit this process's faulthandler handler), prints a /proc snapshot and ends the
-    run with exit code 86. `faulthandler.dump_traceback_later` is the backstop when the timer
-    thread itself cannot run (GIL held): it dumps this process's threads from a C thread and
-    exits."""
+    The Python timer thread asks the other processes that handle SIGUSR1 for their stacks (every
+    Python process of the image registers the handler through sitecustomize.py), prints a /proc
+    snapshot and ends the run with exit code 86. `faulthandler.dump_traceback_later` is the
+    backstop when the timer thread itself cannot run (GIL held): it dumps this process's threads
+    from a C thread and exits."""
 
     def __init__(self) -> None:
         self._timer: threading.Timer | None = None
@@ -194,6 +189,7 @@ def watchdog() -> Watchdog:
 
 
 def test_xray_then_ct_rounds_in_one_process(tmp_path, watchdog):
+    configure_processes()  # the start method production uses (forkserver on Linux)
     runner = TotalSegmentatorRunner("cpu")
     ct = CtTotalSegPipeline(runner)
     xray = CxrMultilabelPipeline("cpu")
@@ -221,6 +217,7 @@ def test_xray_then_ct_rounds_in_one_process(tmp_path, watchdog):
 
 
 def test_largest_accepted_field_of_view_memory(tmp_path, watchdog):
+    configure_processes()  # the start method production uses (forkserver on Linux)
     if not CGROUP_PEAK.is_file():
         pytest.skip(f"{CGROUP_PEAK} not available (cgroup v2 memory.peak needed)")
     runner = TotalSegmentatorRunner("cpu")
