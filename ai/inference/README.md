@@ -35,6 +35,17 @@ here without changing core-service too.
 4. `GET /health` on `HEALTH_PORT` (used by the image's `HEALTHCHECK`): `{status, workerId, kind,
    modelLoaded, models}` for `ai`, `{status, workerId, role}` for `ingest`.
 5. SIGTERM: finishes the current job, then exits.
+6. Job deadline (`worker/watchdog.py`): a job still running at its deadline is failed and the worker
+   restarts. The deadline is `SEG_TIMEOUT_SECONDS` (default 10 min) for `ct-totalseg` and 5 min for
+   X-ray. At the deadline the worker dumps every process's stack to the log (SIGUSR1), writes a
+   retryable `FAILED` (`CT segmentation did not finish within 10 min`), ACKs the entry, removes the
+   job's temporary folders and exits with status 75. Docker's restart policy starts the worker
+   again; the next job runs within about a minute.
+7. Job running long (`worker/diagnostics.py`): a CT job that runs past `SEG_RUNNING_LONG_SECONDS`
+   (300 s) is logged once with the `/proc` state and the stacks of every process. `kill -USR1 <pid>`
+   dumps the stacks of a worker on demand.
+8. A pending entry delivered three times (a job that keeps killing the worker before it can finish)
+   is failed as retryable instead of run again, so it cannot restart the worker in a loop.
 
 `retryable=false` for bad input (malformed message, unknown `modelCode`, undecodable or invalid
 image/volume, missing input object); `true` for storage, Redis, network and unexpected errors
@@ -248,6 +259,9 @@ the 3 mm grid; volumes whose grid exceeds `SEG_MAX_GRID_VOXELS` (default 6.5 M, 
 TotalSegmentator's `force_split` (three z-chunks) was measured worse (5.9 GB, slower), and
 cropping to the body only shrinks the grid by ~25 %, so neither is used.
 
+CI measures the same path with the compose limits (6 GB, 3 CPUs): the largest accepted field of
+view peaks at 5.40 GiB, about 51 s; a small CT takes about 12 s.
+
 ## Configuration
 
 | Variable | Default | |
@@ -263,6 +277,11 @@ cropping to the body only shrinks the grid by ~25 %, so neither is used.
 | `LOG_LEVEL` | `INFO` | JSON logs on stdout, with `jobId` / `uploadId` |
 | `SEG_THREADS` | CPU quota | threads for TotalSegmentator |
 | `SEG_MAX_GRID_VOXELS` | `6500000` | largest 3 mm grid `ct-totalseg` accepts |
+| `SEG_TIMEOUT_SECONDS` | `600` | deadline of a `ct-totalseg` job (60-1080 s); past it the worker fails the job and restarts |
+| `SEG_RUNNING_LONG_SECONDS` | `300` | a `ct-totalseg` job running longer is logged with every stack (below the deadline) |
+
+Helper processes start with the `forkserver` method (`worker/processes.py`), so the threaded worker
+never forks a child that inherits a lock another thread holds.
 
 Temporary files (downloaded inputs, extracted ZIPs, meshes) live in a per-job directory under
 `TMPDIR` and are removed when the job ends.
