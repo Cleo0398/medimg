@@ -63,6 +63,12 @@ public class QueueSettings {
         touch(by, now);
     }
 
+    /** Minimum free machine memory (bytes) before a worker starts a CT job; null turns the guard off. */
+    public void setMinFreeMemoryBytes(Long value, UUID by, Instant now) {
+        minFreeMemoryBytes = value;
+        touch(by, now);
+    }
+
     private void touch(UUID by, Instant now) {
         updatedAt = now;
         updatedBy = by;

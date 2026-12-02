@@ -25,15 +25,20 @@ class WorkerSettingsIT extends IntegrationTest {
     /** Other tests must never run against a paused queue, and the Redis keys follow the rows. */
     @AfterEach
     void resetQueues() {
-        jdbc.update("update worker_queue_settings set paused = false, paused_at = null, paused_by = null");
+        jdbc.update("update worker_queue_settings set paused = false, paused_at = null, paused_by = null,"
+                + " min_free_memory_bytes = null");
         redis.delete(List.of("control:ai", "control:ingest"));
     }
 
     private Response put(String queue, String token, boolean paused, long version) {
+        return put(queue, token, paused, null, version);
+    }
+
+    private Response put(String queue, String token, boolean paused, Long minFreeMemoryBytes, long version) {
         Map<String, Object> body = new java.util.HashMap<>();
         body.put("paused", paused);
         body.put("threads", null);
-        body.put("minFreeMemoryBytes", null);
+        body.put("minFreeMemoryBytes", minFreeMemoryBytes);
         body.put("version", version);
         return call("PUT", "/admin/workers/settings/" + queue, token, body, Map.of());
     }
@@ -163,7 +168,7 @@ class WorkerSettingsIT extends IntegrationTest {
     }
 
     @Test
-    void threadsAndMemoryAreRefusedAndAnUnknownQueueIsNotFound() {
+    void threadsAreRefusedMemoryIsRefusedOnIngestAndAnUnknownQueueIsNotFound() {
         String admin = login("admin");
         Response threads = call("PUT", "/admin/workers/settings/ai", admin,
                 Map.of("paused", true, "threads", 2, "version", version("ai")), Map.of());
@@ -173,6 +178,50 @@ class WorkerSettingsIT extends IntegrationTest {
         assertThat(ingestMemory.status()).isEqualTo(422);
         assertThat(put("other", admin, true, 0).status()).isEqualTo(404);
         assertThat(get("/workers/state", admin).body().get("aiPaused").asBoolean()).isFalse();
+    }
+
+    @Test
+    void theMemoryGuardIsBoundedInBytesWithAFieldError() {
+        String admin = login("admin");
+        long before = version("ai");
+
+        for (long outside : new long[] {536_870_911L, 68_719_476_737L}) {
+            Response bad = put("ai", admin, false, outside, before);
+            assertThat(bad.status()).isEqualTo(400);
+            assertThat(bad.body().toString()).contains("minFreeMemoryBytes");
+        }
+        assertThat(version("ai")).isEqualTo(before);
+
+        assertThat(put("ai", admin, false, 536_870_912L, before).status()).isEqualTo(200);
+        assertThat(put("ai", admin, false, 68_719_476_736L, before + 1).status()).isEqualTo(200);
+    }
+
+    @Test
+    void theMemoryGuardIsStoredMirroredToRedisAndAuditedWithOnlyItsField() {
+        String admin = login("admin");
+        long before = version("ai");
+        long audits = auditCount();
+
+        Response saved = put("ai", admin, false, 6_442_450_944L, before);
+
+        assertThat(saved.status()).isEqualTo(200);
+        assertThat(saved.body().get("minFreeMemoryBytes").asLong()).isEqualTo(6_442_450_944L);
+        assertThat(saved.body().get("version").asLong()).isEqualTo(before + 1);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(redis.opsForValue().get("control:ai"))
+                .contains("\"minFreeMemoryBytes\":6442450944").contains("\"version\":" + (before + 1)));
+        await().atMost(Duration.ofSeconds(5)).until(() -> auditCount() == audits + 1);
+        String detail = jdbc.queryForObject("select detail::text from audit_log where action = 'WORKER_SETTINGS_CHANGED'"
+                + " and resource_type = 'WORKER_QUEUE' and resource_id = 'AI' order by id desc limit 1", String.class);
+        assertThat(detail).contains("minFreeMemoryBytes").contains("6442450944").doesNotContain("\"paused\"");
+
+        // no-op save, then a stale version
+        assertThat(put("ai", admin, false, 6_442_450_944L, before + 1).status()).isEqualTo(200);
+        assertThat(version("ai")).isEqualTo(before + 1);
+        assertThat(put("ai", admin, false, 1_073_741_824L, before).status()).isEqualTo(409);
+        await().pollDelay(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(5)).until(() -> auditCount() == audits + 1);
+
+        // a non-admin may not
+        assertThat(put("ai", login("doctor"), false, 1_073_741_824L, before + 1).status()).isEqualTo(403);
     }
 
     private long auditCount() {

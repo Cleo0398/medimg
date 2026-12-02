@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.when;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -121,20 +123,67 @@ class WorkerSettingsServiceTest {
     }
 
     @Test
-    void threadsAndMemoryAreNotAvailableYet() {
+    void threadsAreNotAvailableYet() {
         assertThatThrownBy(() -> service.update(WorkerQueue.AI, new UpdateQueueSettings(true, 2, null, 0L)))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.getStatusCode().value()).isEqualTo(422);
                     assertThat(e.getBody().getDetail()).contains("not available yet");
                 });
-        assertThatThrownBy(() -> service.update(WorkerQueue.AI, new UpdateQueueSettings(true, null, 1L << 30, 0L)))
-                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(422));
         assertThat(ai.isPaused()).isFalse();
         verifyNoInteractions(events);
     }
 
     @Test
+    void theMemoryGuardIsStoredAuditedWithOnlyItsFieldAndAnnounced() {
+        QueueSettingsDto dto = service.update(WorkerQueue.AI, new UpdateQueueSettings(false, null, 6_442_450_944L, 0L));
+
+        assertThat(ai.getMinFreeMemoryBytes()).isEqualTo(6_442_450_944L);
+        assertThat(ai.isPaused()).isFalse();
+        assertThat(ai.getUpdatedBy()).isEqualTo(admin);
+        assertThat(ai.getUpdatedAt()).isEqualTo(NOW);
+        assertThat(dto.minFreeMemoryBytes()).isEqualTo(6_442_450_944L);
+        verify(repository).saveAndFlush(ai);
+        assertThat(onlyAudit().detail())
+                .isEqualTo(Map.of("minFreeMemoryBytes", change(null, 6_442_450_944L)));
+        verify(events).publishEvent(new WorkerSettingsChanged(WorkerQueue.AI));
+    }
+
+    @Test
+    void clearingTheMemoryGuardIsAChange() {
+        ai.setMinFreeMemoryBytes(1L << 30, admin, NOW.minusSeconds(60));
+
+        service.update(WorkerQueue.AI, new UpdateQueueSettings(false, null, null, 0L));
+
+        assertThat(ai.getMinFreeMemoryBytes()).isNull();
+        assertThat(onlyAudit().detail().get("minFreeMemoryBytes")).isEqualTo(change(1L << 30, null));
+    }
+
+    @Test
+    void pausingAndSettingTheGuardTogetherSavesOnceAndAuditsBothFields() {
+        service.update(WorkerQueue.AI, new UpdateQueueSettings(true, null, 1L << 30, 0L));
+
+        verify(repository).saveAndFlush(ai);
+        assertThat(ai.isPaused()).isTrue();
+        assertThat(ai.getMinFreeMemoryBytes()).isEqualTo(1L << 30);
+        assertThat(onlyAudit().detail()).containsOnlyKeys("paused", "minFreeMemoryBytes");
+        verify(events, times(1)).publishEvent(new WorkerSettingsChanged(WorkerQueue.AI));
+    }
+
+    @Test
+    void sameMemoryGuardChangesNothingAndIsNotAudited() {
+        ai.setMinFreeMemoryBytes(1L << 30, admin, NOW.minusSeconds(60));
+
+        service.update(WorkerQueue.AI, new UpdateQueueSettings(false, null, 1L << 30, 0L));
+
+        verify(repository, never()).saveAndFlush(any());
+        verifyNoInteractions(events);
+    }
+
+    @Test
     void ingestQueueRefusesThreadsAndMemory() {
+        assertThatThrownBy(() -> service.update(WorkerQueue.INGEST, new UpdateQueueSettings(false, null, 1L << 30, 0L)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(422));
+        assertThat(ingest.getMinFreeMemoryBytes()).isNull();
         assertThatThrownBy(() -> service.update(WorkerQueue.INGEST, new UpdateQueueSettings(true, 2, null, 0L)))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.getStatusCode().value()).isEqualTo(422);
@@ -171,6 +220,13 @@ class WorkerSettingsServiceTest {
         ai.resume(admin, NOW);
 
         assertThat(service.pauseState(WorkerQueue.AI)).isEqualTo(new PauseState(false, NOW));
+    }
+
+    private static Map<String, Object> change(Object from, Object to) {
+        Map<String, Object> change = new HashMap<>();
+        change.put("from", from);
+        change.put("to", to);
+        return change;
     }
 
     private AuditEvent onlyAudit() {
