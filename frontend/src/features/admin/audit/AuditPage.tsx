@@ -90,6 +90,9 @@ export default function AuditPage() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const { message } = App.useApp();
+  // A readable name for the actions that have one; any other shows its code.
+  const actionLabel = (code: string) =>
+    t(`admin.audit.actionLabels.${code}`, { defaultValue: code });
   const [params, setParams] = useSearchParams();
   // "Today" in the server's zone: periods are whole days there (see useAppToday).
   const { today: appToday, ready } = useAppToday();
@@ -175,7 +178,7 @@ export default function AuditPage() {
     {
       title: t('admin.audit.columns.action'),
       dataIndex: 'action',
-      render: (v: string) => <Tag>{v}</Tag>,
+      render: (v: string) => <Tag>{actionLabel(v)}</Tag>,
     },
     {
       title: t('admin.audit.columns.entity'),
@@ -290,7 +293,7 @@ export default function AuditPage() {
             placeholder={t('admin.audit.allActions')}
             loading={actions.isFetching}
             style={{ width: 220 }}
-            options={(actions.data ?? []).map((a) => ({ value: a, label: a }))}
+            options={(actions.data ?? []).map((a) => ({ value: a, label: actionLabel(a) }))}
           />
         </Form.Item>
         <Form.Item name="entityType" label={t('admin.audit.entityType')}>
