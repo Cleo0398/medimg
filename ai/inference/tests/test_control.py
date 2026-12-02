@@ -89,3 +89,38 @@ def test_a_fresh_reader_after_a_redis_loss_is_not_paused():
 
     after_loss = fakeredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
     assert ControlReader(after_loss, "control:ai").read().paused is False
+
+
+def _versioned(version: int, paused: bool) -> str:
+    return (
+        f'{{"paused":{str(paused).lower()},"threads":null,'
+        f'"minFreeMemoryBytes":null,"version":{version}}}'
+    )
+
+
+def test_an_older_version_is_ignored_and_the_last_one_kept(
+    redis_client, reader, caplog: pytest.LogCaptureFixture
+):
+    redis_client.set("control:ai", _versioned(5, True))
+    assert reader.read().version == 5
+    redis_client.set("control:ai", _versioned(4, False))
+    with caplog.at_level(logging.DEBUG, logger="worker.control"):
+        for _ in range(3):
+            assert reader.read() == Control(True, None, None, 5)
+    assert reader.last == Control(True, None, None, 5)
+    assert len([r for r in caplog.records if "older" in r.getMessage()]) == 1
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_a_newer_version_is_accepted(redis_client, reader):
+    redis_client.set("control:ai", _versioned(5, True))
+    reader.read()
+    redis_client.set("control:ai", _versioned(6, False))
+    assert reader.read() == Control(False, None, None, 6)
+
+
+def test_an_equal_version_is_accepted(redis_client, reader):
+    redis_client.set("control:ai", _versioned(5, True))
+    reader.read()
+    redis_client.set("control:ai", _versioned(5, False))
+    assert reader.read() == Control(False, None, None, 5)

@@ -61,6 +61,7 @@ class ControlReader:
         self._key = key
         self.last: Control | None = None
         self._warned = False
+        self._stale_logged = False
 
     def read(self) -> Control:
         raw = self._client.get(self._key)
@@ -79,5 +80,22 @@ class ControlReader:
                 )
             return self.last if self.last is not None else DEFAULT
         self._warned = False
+        last = self.last
+        if (
+            last is not None
+            and last.version is not None
+            and control.version is not None
+            and control.version < last.version
+        ):
+            if not self._stale_logged:
+                self._stale_logged = True
+                log.info(
+                    "control %s has an older version (%s < %s); keeping the last value",
+                    self._key,
+                    control.version,
+                    last.version,
+                )
+            return last
+        self._stale_logged = False
         self.last = control
         return control
