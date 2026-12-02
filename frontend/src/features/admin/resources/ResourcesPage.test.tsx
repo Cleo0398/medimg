@@ -247,6 +247,44 @@ describe('ResourcesPage pause and resume', () => {
     expect(within(card).getByRole('button', { name: /Resume queue/ })).toBeInTheDocument();
   });
 
+  it('stays paused when a settings GET that started before the pause lands after it', async () => {
+    const user = userEvent.setup();
+    settingsBackend();
+    const oldRows: WorkerSettingsDto = {
+      ai: queueSettings(),
+      ingest: queueSettings({ queue: 'INGEST' }),
+    };
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let gets = 0;
+    server.use(
+      mock.get(`${API}/admin/workers/settings`, async () => {
+        gets += 1;
+        if (gets === 1) return HttpResponse.json(oldRows);
+        // The poll that was in flight when the PUT succeeded: it answers with the old row.
+        await held;
+        return HttpResponse.json(oldRows);
+      }),
+    );
+    renderWith(resources());
+
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    await user.click(await within(card).findByRole('button', { name: /Pause queue/ }));
+    // The refetch starts (tab visible again) while the dialog is open.
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(gets).toBeGreaterThan(1));
+    const confirm = await findModal('Pause the AI queue?');
+    await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
+    expect(await within(card).findByText('Paused')).toBeInTheDocument();
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(within(card).getByText('Paused')).toBeInTheDocument();
+    expect(within(card).queryByText('Running', { selector: '.ant-tag span' })).toBeNull();
+  });
+
   it('sends nothing when the confirmation is cancelled', async () => {
     const user = userEvent.setup();
     const { puts } = settingsBackend();

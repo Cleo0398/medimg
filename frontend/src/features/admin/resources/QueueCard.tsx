@@ -49,7 +49,9 @@ export function QueueCard({ name, title, queue, now, settings }: QueueCardProps)
         version: current.version,
       });
     },
-    onSuccess: (row) => {
+    onSuccess: async (row) => {
+      // A poll started before the PUT would land later with the old row: drop it first.
+      await queryClient.cancelQueries({ queryKey: queryKeys.admin.workerSettings });
       queryClient.setQueryData<WorkerSettingsDto>(queryKeys.admin.workerSettings, (old) =>
         old ? { ...old, [name]: row } : old,
       );
