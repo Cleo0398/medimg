@@ -295,7 +295,7 @@ attempt 2 about 30 s after the exit.
 | `LOG_LEVEL` | `INFO` | JSON logs on stdout, with `jobId` / `uploadId` |
 | `SEG_THREADS` | CPU quota | threads for TotalSegmentator |
 | `SEG_MAX_GRID_VOXELS` | `6500000` | largest 3 mm grid `ct-totalseg` accepts |
-| `SEG_TIMEOUT_SECONDS` | `600` | deadline of a `ct-totalseg` job (60-1080 s); past it the worker fails the job and restarts |
+| `SEG_TIMEOUT_SECONDS` | `600` | deadline of a `ct-totalseg` job (60-1080 s); past it the worker fails the job and restarts. Keep it at least 3x the slowest accepted CT in CI (3 x 82 s = 246 s) and at least 2 min below core's 20-min 3D timeout |
 | `SEG_RUNNING_LONG_SECONDS` | `300` | a `ct-totalseg` job running longer is logged with every stack (below the deadline) |
 
 Helper processes start with the `forkserver` method (`worker/processes.py`), so the threaded worker
