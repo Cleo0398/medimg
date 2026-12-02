@@ -106,6 +106,18 @@ class WorkerSettingsIT extends IntegrationTest {
     }
 
     @Test
+    void aNewerKeyInRedisIsNeverOverwrittenByAnOlderRow() {
+        String admin = login("admin");
+        String newer = "{\"paused\":false,\"threads\":null,\"minFreeMemoryBytes\":null,\"version\":999999}";
+        redis.opsForValue().set("control:ai", newer);
+
+        put("ai", admin, true, version("ai"));
+
+        await().pollDelay(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(redis.opsForValue().get("control:ai")).isEqualTo(newer));
+    }
+
+    @Test
     void resumingClearsThePauseAndAMissingKeyComesBack() {
         String admin = login("admin");
         put("ai", admin, true, version("ai"));

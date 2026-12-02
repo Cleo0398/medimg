@@ -1,8 +1,9 @@
 package com.medimg.workers.infrastructure;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -12,6 +13,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -19,7 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeanUtils;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.medimg.workers.application.WorkerQueue;
@@ -37,13 +39,10 @@ class RedisControlPublisherTest {
 
     private final QueueSettingsRepository repository = mock(QueueSettingsRepository.class);
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
-    @SuppressWarnings("unchecked")
-    private final ValueOperations<String, String> ops = mock(ValueOperations.class);
     private final RedisControlPublisher publisher =
             new RedisControlPublisher(repository, redis, JsonMapper.builder().build());
 
     RedisControlPublisherTest() {
-        when(redis.opsForValue()).thenReturn(ops);
         when(repository.findById("AI")).thenReturn(Optional.of(row("AI", true, 3)));
         when(repository.findById("INGEST")).thenReturn(Optional.of(row("INGEST", false, 0)));
     }
@@ -52,26 +51,36 @@ class RedisControlPublisherTest {
     void aChangeWritesOnlyThatQueuesKeyWithoutExpiry() {
         publisher.onChanged(new WorkerSettingsChanged(WorkerQueue.AI));
 
-        verify(ops).set("control:ai", AI_VALUE);
-        verifyNoMoreInteractions(ops);
+        verify(redis).execute(RedisControlPublisher.WRITE_IF_NOT_OLDER, List.of("control:ai"), AI_VALUE, "3");
+        verifyNoMoreInteractions(redis);
+    }
+
+    @Test
+    void theScriptKeepsANewerStoredVersionAndOtherwiseWrites() {
+        String script = ((org.springframework.data.redis.core.script.DefaultRedisScript<Long>)
+                RedisControlPublisher.WRITE_IF_NOT_OLDER).getScriptAsString();
+
+        assertThat(script).contains("tonumber(d.version) > tonumber(ARGV[2])").contains("return 0")
+                .contains("redis.call('SET', KEYS[1], ARGV[1])");
     }
 
     @Test
     void publishAllWritesBothKeys() {
         publisher.publishAll();
 
-        verify(ops).set("control:ai", AI_VALUE);
-        verify(ops).set("control:ingest", INGEST_VALUE);
-        verifyNoMoreInteractions(ops);
+        verify(redis).execute(RedisControlPublisher.WRITE_IF_NOT_OLDER, List.of("control:ai"), AI_VALUE, "3");
+        verify(redis).execute(RedisControlPublisher.WRITE_IF_NOT_OLDER, List.of("control:ingest"), INGEST_VALUE, "0");
+        verifyNoMoreInteractions(redis);
     }
 
     @Test
     void aRedisFailureIsSwallowedAndTheOtherQueueStillGoesOut() {
-        doThrow(new RedisConnectionFailureException("down")).when(ops).set(eq("control:ai"), anyString());
+        doThrow(new RedisConnectionFailureException("down")).when(redis)
+                .execute(any(RedisScript.class), eq(List.of("control:ai")), any(Object[].class));
 
         assertThatCode(publisher::publishAll).doesNotThrowAnyException();
 
-        verify(ops).set("control:ingest", INGEST_VALUE);
+        verify(redis).execute(RedisControlPublisher.WRITE_IF_NOT_OLDER, List.of("control:ingest"), INGEST_VALUE, "0");
     }
 
     @Test
@@ -80,7 +89,7 @@ class RedisControlPublisherTest {
 
         publisher.onChanged(new WorkerSettingsChanged(WorkerQueue.AI));
 
-        verify(ops, never()).set(anyString(), any());
+        verify(redis, never()).execute(any(RedisScript.class), anyList(), any(Object[].class));
     }
 
     private static QueueSettings row(String queue, boolean paused, long version) {

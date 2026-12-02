@@ -1,6 +1,8 @@
 package com.medimg.workers.infrastructure;
 
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.slf4j.Logger;
@@ -8,6 +10,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
@@ -33,6 +37,25 @@ import tools.jackson.databind.ObjectMapper;
 class RedisControlPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(RedisControlPublisher.class);
+
+    /**
+     * Compare-and-set: writes ARGV[1] to KEYS[1] unless the stored JSON carries a version higher than ARGV[2], so a
+     * slow older publish never overwrites a newer one, also across several core instances. A missing or unreadable
+     * value is overwritten. Returns 1 when written, 0 when kept.
+     */
+    static final RedisScript<Long> WRITE_IF_NOT_OLDER = new DefaultRedisScript<>(
+            """
+                    local cur = redis.call('GET', KEYS[1])
+                    if cur then
+                      local ok, d = pcall(cjson.decode, cur)
+                      if ok and type(d) == 'table' and tonumber(d.version) and tonumber(d.version) > tonumber(ARGV[2]) then
+                        return 0
+                      end
+                    end
+                    redis.call('SET', KEYS[1], ARGV[1])
+                    return 1
+                    """,
+            Long.class);
 
     private final QueueSettingsRepository repository;
     private final StringRedisTemplate redis;
@@ -72,7 +95,8 @@ class RedisControlPublisher {
             value.put("threads", row.getThreads());
             value.put("minFreeMemoryBytes", row.getMinFreeMemoryBytes());
             value.put("version", row.getVersion());
-            redis.opsForValue().set("control:" + queue.name().toLowerCase(), json.writeValueAsString(value));
+            redis.execute(WRITE_IF_NOT_OLDER, List.of("control:" + queue.name().toLowerCase(Locale.ROOT)),
+                    json.writeValueAsString(value), String.valueOf(row.getVersion()));
         } catch (RuntimeException e) {
             log.warn("Could not publish the control of the {} queue; the next run tries again", queue, e);
         }
