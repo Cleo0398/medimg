@@ -329,6 +329,30 @@ export const sampleCases: SampleCaseDto[] = [
   },
 ];
 
+/** A 2D chest X-ray sample. Kept out of `sampleCases` so other tests keep their counts. */
+export const xraySampleCase: SampleCaseDto = {
+  patientId: '14141414-1414-4141-8141-141414141414',
+  code: 'CASE-SAMPLE3',
+  title: 'Chest X-ray – cardiomegaly (NIH 00000003_000)',
+  description:
+    'NIH label (text-mined from the report, not a confirmed diagnosis): Cardiomegaly. Frontal PA view. 81-year-old female patient.',
+  source:
+    'NIH Clinical Center – NIH ChestX-ray14, image 00000003_000.png, https://nihcc.app.box.com/v/ChestXray-NIHCC. No restrictions on use. Wang X. et al., ChestX-ray8, IEEE CVPR 2017.',
+  studies: [
+    {
+      studyId: '15151515-1515-4151-8151-151515151515',
+      inputType: 'IMAGE_2D',
+      modality: 'CR',
+      thumbnailUrl: '/medimg/studies/xray/series/v/thumb.png?X-Amz-Signature=abc',
+      latestPrediction: {
+        jobId: '16161616-1616-4161-8161-161616161616',
+        modelCode: 'cxr-multilabel',
+        status: 'DONE',
+      },
+    },
+  ],
+};
+
 // ---------- Slice 3: annotations, reports ----------
 
 /** A 2D rectangle on the X-ray, drawn by the doctor. */
