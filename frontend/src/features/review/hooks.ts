@@ -17,6 +17,10 @@ import { applyReview, replaceFinding, reviewRequest } from './reviewModel';
 /** Cache prefix of single runs (`queryKeys.predictions.detail`). */
 const RUNS = ['predictions'] as const;
 
+/** Only real runs: other entries may sit under the prefix and have no `findings`. */
+const isRun = (data: unknown): data is PredictionDto =>
+  Array.isArray((data as PredictionDto | undefined)?.findings);
+
 /** AI findings of every finished run of the study plus its MANUAL findings. */
 export function useStudyFindings(studyId: Uuid) {
   return useQuery({
@@ -62,7 +66,7 @@ export function useReviewFinding(studyId: Uuid) {
       // The finding is cached in its run (found by id: the DTO does not name its run).
       const previousRuns = queryClient
         .getQueriesData<PredictionDto>({ queryKey: RUNS })
-        .filter(([, run]) => run?.findings.some((f) => f.id === finding.id));
+        .filter(([, run]) => isRun(run) && run.findings.some((f) => f.id === finding.id));
       const previousStudy = queryClient.getQueryData<FindingDto[]>(studyKey);
       writeFinding(optimistic);
       return { previousRuns, previousStudy };
@@ -85,7 +89,7 @@ export function useReviewFinding(studyId: Uuid) {
 
   function writeFinding(finding: FindingDto) {
     queryClient.setQueriesData<PredictionDto>({ queryKey: RUNS }, (run) =>
-      run?.findings.some((f) => f.id === finding.id)
+      isRun(run) && run.findings.some((f) => f.id === finding.id)
         ? { ...run, findings: replaceFinding(run.findings, finding) }
         : run,
     );

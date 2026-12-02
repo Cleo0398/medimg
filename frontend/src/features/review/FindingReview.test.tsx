@@ -2,10 +2,12 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { queryKeys } from '@/api/queryKeys';
 import type {
   CreateFindingRequest,
   FindingDto,
   PredictionDto,
+  PredictionWaitDto,
   ReviewFindingRequest,
 } from '@/api/types';
 import { AiPanel } from '@/features/ai/AiPanel';
@@ -21,7 +23,7 @@ import {
   technician,
   tokens,
 } from '@/test/fixtures';
-import { renderWithProviders } from '@/test/render';
+import { createTestQueryClient, renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import type { SelectedAnnotation } from './ManualFindings';
 import { findModal } from '@/test/modal';
@@ -117,6 +119,42 @@ describe('finding review', () => {
       expect(screen.getByRole('button', { name: 'Accept Cardiomegaly' })).toBeEnabled(),
     );
     expect(await screen.findByText('1 of 3 reviewed')).toBeInTheDocument();
+  });
+
+  it("accepting a finding works after the job's wait answer was cached", async () => {
+    const user = userEvent.setup();
+    let sent: ReviewFindingRequest | null = null;
+    serve();
+    server.use(
+      mock.patch(`${API}/findings/f1/review`, async ({ request }) => {
+        sent = (await request.json()) as ReviewFindingRequest;
+        return HttpResponse.json(
+          aiFinding({ id: 'f1', label: 'Cardiomegaly', reviewStatus: 'ACCEPTED', version: 1 }),
+        );
+      }),
+    );
+    const queryClient = createTestQueryClient();
+    const wait: PredictionWaitDto = { waitingForMemory: false, queuedTimeoutMinutes: 30 };
+    queryClient.setQueryData(queryKeys.predictionWait(JOB_ID), wait);
+    // Whatever else is cached next to the runs must not break a review.
+    queryClient.setQueryData(['predictions', JOB_ID, 'anything'], { unrelated: true });
+    renderWithProviders(
+      <AiPanel
+        studyId={study.id}
+        inputType="IMAGE_2D"
+        seriesId={SERIES_ID}
+        jobId={JOB_ID}
+        onSelectJob={() => undefined}
+        selectedAnnotation={null}
+      />,
+      { queryClient },
+    );
+
+    expect(await screen.findByText('0 of 3 reviewed')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Accept Cardiomegaly' }));
+
+    await waitFor(() => expect(sent).toEqual({ status: 'ACCEPTED', version: 0 }));
+    await waitFor(() => expect(status('f1')).toHaveTextContent('Accepted'));
   });
 
   it('rolls back and reloads when someone else reviewed the finding meanwhile (409)', async () => {

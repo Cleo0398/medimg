@@ -24,7 +24,7 @@ export function MemoryNote({ jobId, waiting }: MemoryNoteProps) {
   const { t } = useTranslation();
   const state = useWorkersState(waiting);
   const wait = useQuery({
-    queryKey: queryKeys.predictions.wait(jobId),
+    queryKey: queryKeys.predictionWait(jobId),
     queryFn: () => predictionsApi.wait(jobId),
     enabled: waiting,
     refetchInterval: waiting ? WORKERS_STATE_REFRESH_MS : false,
