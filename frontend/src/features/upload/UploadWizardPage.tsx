@@ -33,6 +33,7 @@ import { queryKeys } from '@/api/queryKeys';
 import { isVolumeInput, type InputType, type PatientDto, type Uuid } from '@/api/types';
 import { useModels, useRunPrediction } from '@/features/ai/hooks';
 import { DEFAULT_THRESHOLD, isSegmentationModel } from '@/features/ai/findings';
+import { PausedNote } from '@/features/workers/PausedNote';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { CasePicker } from './CasePicker';
 import {
@@ -408,6 +409,10 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
           {t('upload.partsProgress', { done: flow.parts.done, total: flow.parts.total })}
         </Typography.Text>
       )}
+      <PausedNote
+        queue="ingest"
+        waiting={processing && flow.uploadStatus === 'UPLOADED' && flow.kind !== 'image'}
+      />
       {flow.uploadStatus && <Tag>{t(`upload.status.${flow.uploadStatus}`)}</Tag>}
       {cancellable && (
         <div className="process-step__actions">

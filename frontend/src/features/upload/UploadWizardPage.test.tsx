@@ -491,5 +491,98 @@ describe('UploadWizardPage', () => {
       expect(await screen.findByText('The 3D scan exceeds 500 MB')).toBeInTheDocument();
       expect(screen.queryByTestId('picked-file')).not.toBeInTheDocument();
     });
+
+    describe('while the import queue is paused', () => {
+      const NOTE =
+        'Image import is paused by an administrator. Your upload will be processed when it is resumed.';
+      const waiting: UploadDto = {
+        uploadId: UPLOAD_ID,
+        status: 'UPLOADED',
+        error: null,
+        studyId: null,
+        progress: 0,
+        inputType: null,
+      };
+
+      /** `GET /workers/state` with a flag the test flips, and a count of the requests. */
+      function pauseState(initial: boolean) {
+        const state = { ingestPaused: initial, calls: 0 };
+        server.use(
+          mock.get(`${API}/workers/state`, () => {
+            state.calls += 1;
+            return HttpResponse.json({ aiPaused: false, ingestPaused: state.ingestPaused });
+          }),
+        );
+        return state;
+      }
+
+      it('explains the wait and does not give up on a volume that waits for the queue', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        useAuthStore.getState().setSession(tokens('acc', 'ref'));
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime, applyAccept: false });
+        pauseState(true);
+        server.use(
+          ...volumeHandlers({
+            complete: () => HttpResponse.json(waiting, { status: 202 }),
+            poll: () => waiting,
+          }),
+        );
+
+        await startVolumeUpload(user);
+        expect(await screen.findByText(NOTE)).toBeInTheDocument();
+
+        // Well past the give-up time of a volume.
+        await act(() => vi.advanceTimersByTimeAsync(UPLOAD_PROCESSING_TIMEOUT_MS.volume + 60_000));
+        expect(screen.queryByText('Upload failed')).not.toBeInTheDocument();
+        expect(screen.getByText(NOTE)).toBeInTheDocument();
+      }, 60_000);
+
+      it('removes the note on resume and gives up only a full timeout after the resume', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        useAuthStore.getState().setSession(tokens('acc', 'ref'));
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime, applyAccept: false });
+        const state = pauseState(true);
+        server.use(
+          ...volumeHandlers({
+            complete: () => HttpResponse.json(waiting, { status: 202 }),
+            poll: () => waiting,
+          }),
+        );
+
+        await startVolumeUpload(user);
+        expect(await screen.findByText(NOTE)).toBeInTheDocument();
+        await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+
+        state.ingestPaused = false;
+        // The state is asked again every 15 s.
+        await act(() => vi.advanceTimersByTimeAsync(16_000));
+        await waitFor(() => expect(screen.queryByText(NOTE)).not.toBeInTheDocument());
+
+        // The 10 minutes count from the resume, not from the upload.
+        await act(() => vi.advanceTimersByTimeAsync(UPLOAD_PROCESSING_TIMEOUT_MS.volume - 60_000));
+        expect(screen.queryByText('Upload failed')).not.toBeInTheDocument();
+        await act(() => vi.advanceTimersByTimeAsync(61_000));
+        expect(await screen.findByText('Upload failed')).toBeInTheDocument();
+      }, 90_000);
+
+      it('shows no note for a PNG, which does not use the import queue', async () => {
+        useAuthStore.getState().setSession(tokens('acc', 'ref'));
+        const user = userEvent.setup();
+        const state = pauseState(true);
+        server.use(
+          ...uploadHandlers({
+            complete: () => HttpResponse.json(waiting, { status: 202 }),
+            poll: () => waiting,
+          }),
+        );
+
+        await startUpload(user);
+        expect(await screen.findByTestId('process-step')).toBeInTheDocument();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+
+        expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+        expect(state.calls).toBe(0);
+      });
+    });
   });
 });

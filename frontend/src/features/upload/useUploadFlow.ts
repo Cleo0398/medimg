@@ -11,6 +11,7 @@ import {
   type Uuid,
   type Vec3,
 } from '@/api/types';
+import { useWorkersState } from '@/features/workers/useWorkersState';
 import { classifyFile, type UploadKind, type ZipContent } from './fileValidation';
 
 /** Poll interval for `GET /uploads/{id}` while the server processes the file. */
@@ -130,17 +131,23 @@ export function useUploadFlow() {
     }
   }, [phase, queryClient]);
 
-  // Give up after the timeout; leaving `processing` also disables the poll query.
+  // A DICOM or volume upload waits in the ingest queue; while an administrator has paused it, the
+  // server does not count that time either, so the browser must not give up during it. A PNG or
+  // JPEG is processed in the core, never by the ingest worker, and asks nothing.
   const stillProcessing = phase === 'processing';
+  const { ingestPaused } = useWorkersState(stillProcessing && state.kind !== 'image');
+
+  // Give up after the timeout; leaving `processing` also disables the poll query. The time starts
+  // again from zero when a pause ends (the effect runs again), like the server's own timeout.
   useEffect(() => {
-    if (!stillProcessing) return;
+    if (!stillProcessing || ingestPaused) return;
     const timer = setTimeout(() => {
       setState((s) =>
         s.phase === 'processing' ? { ...s, phase: 'failed', failure: { kind: 'timeout' } } : s,
       );
     }, UPLOAD_PROCESSING_TIMEOUT_MS[state.kind]);
     return () => clearTimeout(timer);
-  }, [stillProcessing, state.uploadId, state.kind]);
+  }, [stillProcessing, ingestPaused, state.uploadId, state.kind]);
 
   // Closing the tab mid-transfer would throw away a possibly long upload: the browser asks first.
   const transferring = TRANSFERRING.has(phase);
@@ -245,6 +252,8 @@ export function useUploadFlow() {
     processingPercent: upload?.progress ?? 0,
     uploadId: state.uploadId,
     uploadStatus: upload?.status ?? null,
+    /** The import queue is paused by an administrator while this upload waits for it. */
+    ingestPaused,
     studyId,
     inputType,
     failure,
