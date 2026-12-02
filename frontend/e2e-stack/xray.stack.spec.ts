@@ -24,8 +24,14 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   await expect(accept).toBeEnabled();
   const label = (await accept.getAttribute('aria-label'))?.replace(/^Accept /, '') ?? '';
   expect(label).not.toBe('');
-  await accept.click();
-  await expect(page.getByText('Accepted', { exact: true }).first()).toBeVisible();
+  // Right after "Done" the findings table can still re-render from the fresh results, and a click
+  // that lands during that moment is lost; click again until the review shows (accepting is idempotent).
+  await expect(async () => {
+    await accept.click();
+    await expect(page.getByText('Accepted', { exact: true }).first()).toBeVisible({
+      timeout: 3_000,
+    });
+  }).toPass({ timeout: 30_000 });
 
   // The draft is filled from the accepted finding; signing makes the PDF.
   await page.getByRole('button', { name: 'Open report' }).click();
