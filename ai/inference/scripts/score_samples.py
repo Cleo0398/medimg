@@ -1,0 +1,214 @@
+"""Score chest X-ray samples with the worker's own `cxr-multilabel` pipeline.
+
+Runs inside the AI worker test image (it has torch, TorchXRayVision and the weights):
+
+    python -m scripts.score_samples --out /out /samples/cxr-*/xray.png
+
+For every image the NIH label is read from the `meta.json` that `tools/fetch_samples.py` saves
+next to it. The script prints a table of the top findings, writes the Grad-CAM overlay of each
+expected label (the image with the heatmap on top) and `summary.md`, and exits 1 when an
+abnormal image's NIH label is not among the findings at or above the display threshold.
+The model, the threshold default and the heatmaps all come from `worker.pipelines`; nothing is
+re-implemented here.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from worker.pipelines.base import Finding
+from worker.pipelines.cxr_multilabel import DEFAULT_THRESHOLD, MAX_HEATMAPS, parse_threshold
+
+NO_FINDING = "No Finding"
+TOP_N = 3
+HOT_FRACTION = 0.8  # the "peak" of a heatmap = pixels with at least this share of its max alpha
+
+# NIH ChestX-ray14 label -> the model's label name (`densenet121-res224-all` pathologies).
+# NIH writes "Pleural_Thickening" and "Infiltration" the way the model does; the table is kept
+# explicit so a label the model cannot score fails loudly instead of passing by accident.
+NIH_TO_MODEL = {
+    "Atelectasis": "Atelectasis",
+    "Cardiomegaly": "Cardiomegaly",
+    "Consolidation": "Consolidation",
+    "Edema": "Edema",
+    "Effusion": "Effusion",
+    "Emphysema": "Emphysema",
+    "Fibrosis": "Fibrosis",
+    "Hernia": "Hernia",
+    "Infiltration": "Infiltration",
+    "Mass": "Mass",
+    "Nodule": "Nodule",
+    "Pleural_Thickening": "Pleural_Thickening",
+    "Pneumonia": "Pneumonia",
+    "Pneumothorax": "Pneumothorax",
+}
+
+
+class SampleError(Exception):
+    """A sample cannot be scored (no meta.json, a label the model does not know)."""
+
+
+def expected_labels(nih_label: str) -> list[str]:
+    """Model labels for an NIH label string ("Effusion|Mass" -> two). "No Finding" -> []."""
+    names = [part.strip() for part in nih_label.split("|") if part.strip()]
+    if not names:
+        raise SampleError("empty NIH label")
+    if names == [NO_FINDING]:
+        return []
+    out = []
+    for name in names:
+        if name not in NIH_TO_MODEL:
+            raise SampleError(f"NIH label {name!r} has no model label")
+        out.append(NIH_TO_MODEL[name])
+    return out
+
+
+@dataclass(frozen=True)
+class Verdict:
+    ok: bool
+    matched: list[tuple[str, float]]
+    """Expected labels at or above the threshold, with their scores."""
+    missed: list[tuple[str, float | None]]
+    """Expected labels below the threshold (or not scored at all: None)."""
+
+
+def decide(expected: list[str], findings: list[Finding], threshold: float) -> Verdict:
+    """Pass when there is nothing to match, or at least one expected label is >= threshold.
+    The threshold test is the pipeline's own (`confidence >= threshold`)."""
+    if not expected:
+        return Verdict(True, [], [])
+    scores = {f.label: f.confidence for f in findings if f.confidence is not None}
+    matched = [(n, scores[n]) for n in expected if n in scores and scores[n] >= threshold]
+    missed = [(n, scores.get(n)) for n in expected if n not in dict(matched)]
+    return Verdict(bool(matched), matched, missed)
+
+
+def top_findings(findings: list[Finding], n: int = TOP_N) -> list[tuple[str, float]]:
+    ranked = sorted(
+        ((f.label, f.confidence) for f in findings if f.confidence is not None),
+        key=lambda item: item[1],
+        reverse=True,
+    )
+    return ranked[:n]
+
+
+def heat_peak(alpha: np.ndarray) -> tuple[float, float] | None:
+    """Centre (x, y) of the hottest part of a heatmap, as fractions of its width and height
+    (0,0 = top-left). None when the heatmap is empty."""
+    peak = float(alpha.max(initial=0))
+    if peak <= 0:
+        return None
+    ys, xs = np.nonzero(alpha >= HOT_FRACTION * peak)
+    h, w = alpha.shape
+    return (float((xs.mean() + 0.5) / w), float((ys.mean() + 0.5) / h))
+
+
+def table_row(
+    image_id: str,
+    nih_label: str,
+    expected: list[str],
+    verdict: Verdict,
+    findings: list[Finding],
+    peaks: dict[str, tuple[float, float] | None],
+) -> str:
+    top = ", ".join(f"{n} {s:.2f}" for n, s in top_findings(findings))
+    exp = ", ".join(f"{n} {s:.2f}" for n, s in verdict.matched) or (
+        ", ".join(f"{n} {'n/a' if s is None else format(s, '.2f')}" for n, s in verdict.missed)
+        or "-"
+    )
+    heat = (
+        ", ".join(f"{n} ({p[0]:.2f}, {p[1]:.2f})" for n, p in peaks.items() if p) if peaks else "-"
+    )
+    status = "PASS" if verdict.ok else "FAIL"
+    if not expected:
+        status = "n/a (no finding)"
+    return f"| {image_id} | {nih_label} | {exp} | {top} | {heat} | {status} |"
+
+
+def table_header(threshold: float) -> list[str]:
+    return [
+        f"Display threshold: {threshold:g} (worker default {DEFAULT_THRESHOLD:g}, "
+        f"at most {MAX_HEATMAPS} heatmaps per image).",
+        "",
+        "| Image | NIH label | Expected label score | Top findings | Heatmap peak (x, y) |"
+        " Result |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+
+
+def read_nih_label(png: Path) -> tuple[str, str]:
+    meta_path = png.with_name("meta.json")
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        return str(meta["image_id"]), str(meta["label"])
+    except (OSError, ValueError, KeyError) as exc:
+        raise SampleError(f"{png}: cannot read the NIH label from {meta_path.name}: {exc}") from exc
+
+
+def overlay(original: bytes, heatmap_png: bytes) -> tuple[bytes, np.ndarray]:
+    """The original image with the heatmap on top (PNG bytes), and the heatmap's alpha."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(original)) as img:
+        base = img.convert("L").convert("RGBA")
+    with Image.open(io.BytesIO(heatmap_png)) as img:
+        heat = img.convert("RGBA")
+    out = io.BytesIO()
+    Image.alpha_composite(base, heat).save(out, format="PNG")
+    return out.getvalue(), np.asarray(heat)[..., 3]
+
+
+def run(args: argparse.Namespace) -> int:
+    from worker.pipelines.cxr_multilabel import CxrMultilabelPipeline
+
+    threshold = parse_threshold({"threshold": args.threshold})
+    args.out.mkdir(parents=True, exist_ok=True)
+    pipeline = CxrMultilabelPipeline()
+    lines = table_header(threshold)
+    failed = 0
+    for png in args.images:
+        image_id, nih_label = read_nih_label(png)
+        expected = expected_labels(nih_label)
+        data = png.read_bytes()
+        output = pipeline.run(data, {"threshold": threshold}, lambda _percent: None)
+        verdict = decide(expected, output.findings, threshold)
+        peaks: dict[str, tuple[float, float] | None] = {}
+        for label, heatmap in output.heatmaps.items():
+            if label not in expected:
+                continue
+            composite, alpha = overlay(data, heatmap)
+            (args.out / f"{image_id}-{label}.png").write_bytes(composite)
+            peaks[label] = heat_peak(alpha)
+        lines.append(table_row(image_id, nih_label, expected, verdict, output.findings, peaks))
+        if not verdict.ok:
+            failed += 1
+    text = "\n".join(lines) + "\n"
+    (args.out / "summary.md").write_text(text, encoding="utf-8")
+    print(text)
+    if failed:
+        print(f"{failed} abnormal sample(s) without a matching finding", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("images", nargs="+", type=Path, help="xray.png files (meta.json beside)")
+    parser.add_argument("--out", type=Path, required=True, help="folder for overlays and summary")
+    parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
+    args = parser.parse_args(argv)
+    try:
+        return run(args)
+    except SampleError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

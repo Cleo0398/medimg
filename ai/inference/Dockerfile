@@ -59,6 +59,7 @@ FROM base AS test
 RUN pip install -r /tmp/req-dev.txt && chown app:app /app
 COPY --chown=app:app worker ./worker
 COPY --chown=app:app tests ./tests
+COPY --chown=app:app scripts ./scripts
 USER app
 ENV HOME=/home/app
 CMD ["python", "-m", "pytest", "-v"]
