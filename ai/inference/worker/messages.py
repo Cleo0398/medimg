@@ -10,6 +10,9 @@ Ingest jobs (stream `imaging.jobs`, group `ingest-workers`): uploadId, attempt, 
 array `[x, y, z]` mm or empty).
 Results (stream `imaging.results`): the AI result fields with `uploadId` instead of `jobId`; the
 DONE payload names the final input type (DICOM_2D|DICOM_SERIES|IMAGE_STACK|NIFTI).
+
+Queue control (keys `control:ai` and `control:ingest`, written by core): JSON with `paused`,
+`threads`, `minFreeMemoryBytes` and `version`; see `worker.control`.
 """
 
 from __future__ import annotations
@@ -40,6 +43,11 @@ def heartbeat_key(kind: str, worker_id: str) -> str:
 
 def imaging_heartbeat_key(worker_id: str) -> str:
     return f"imaging:worker:{worker_id}"
+
+
+def control_key(role: str) -> str:
+    """`role` is `ai` or `ingest`."""
+    return f"control:{role}"
 
 
 def cancelled_key(job_id: str) -> str:
