@@ -28,6 +28,7 @@ class Heartbeat(threading.Thread):
         interval: float = HEARTBEAT_INTERVAL_SECONDS,
         ttl: int = HEARTBEAT_TTL_SECONDS,
         status: Callable[[], dict[str, Any]] | None = None,
+        on_beat: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(name="heartbeat", daemon=True)
         self._client = client
@@ -35,6 +36,7 @@ class Heartbeat(threading.Thread):
         self._interval = interval
         self._ttl = ttl
         self._status = status
+        self._on_beat = on_beat
         self._stop_event = threading.Event()
 
     def value(self) -> str:
@@ -48,6 +50,11 @@ class Heartbeat(threading.Thread):
 
     def beat(self) -> None:
         self._client.set(self.key, self.value(), ex=self._ttl)
+        if self._on_beat is not None:
+            try:
+                self._on_beat()
+            except Exception:  # extra work on the beat must not stop the liveness beat
+                log.exception("heartbeat callback failed")
 
     def run(self) -> None:
         while not self._stop_event.is_set():

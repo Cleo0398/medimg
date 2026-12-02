@@ -82,7 +82,7 @@ def test_a_paused_queue_takes_no_new_job_and_resumes(
     assert paused_consumer.paused is False
 
 
-def test_a_paused_queue_still_drains_its_own_pending_entries(
+def test_a_paused_queue_does_not_start_its_own_pending_entries(
     redis_client, paused_consumer, put_input, running
 ):
     put_input()
@@ -92,8 +92,42 @@ def test_a_paused_queue_still_drains_its_own_pending_entries(
     redis_client.set("control:ai", PAUSED)
     running()
 
+    time.sleep(0.5)
+    assert types(redis_client) == []
+    assert redis_client.xpending(STREAM, CONSUMER_GROUP)["pending"] == 1
+
+    redis_client.set("control:ai", RUNNING)
     assert wait_for(lambda: "DONE" in types(redis_client), 3)
     assert redis_client.xpending(STREAM, CONSUMER_GROUP)["pending"] == 0
+
+
+def test_a_long_pending_list_is_drained_in_order_past_one_batch(
+    redis_client, paused_consumer, put_input, running
+):
+    put_input()
+    ids = [f"00000000-0000-0000-0000-{n:012d}" for n in range(15)]
+    for job_id in ids:
+        redis_client.xadd(STREAM, job_fields(job_id))
+    redis_client.xreadgroup(CONSUMER_GROUP, WORKER_ID, {STREAM: ">"}, count=15)
+    running()
+
+    assert wait_for(lambda: types(redis_client).count("DONE") == 15, 5)
+    started = [m["jobId"] for m in results(redis_client) if m["type"] == "STARTED"]
+    assert started == ids
+    assert redis_client.xpending(STREAM, CONSUMER_GROUP)["pending"] == 0
+
+
+def test_drain_loads_the_backlog_without_processing(redis_client, paused_consumer, put_input):
+    put_input()
+    for n in range(12):
+        redis_client.xadd(STREAM, job_fields(f"00000000-0000-0000-0000-{n:012d}"))
+    redis_client.xreadgroup(CONSUMER_GROUP, WORKER_ID, {STREAM: ">"}, count=12)
+
+    paused_consumer.drain_pending()
+    paused_consumer.drain_pending()  # a second drain (after an outage) must not duplicate
+
+    assert len(paused_consumer.backlog) == 12
+    assert types(redis_client) == []
 
 
 def test_stop_ends_a_paused_consumer_quickly(redis_client, storage, pipeline):

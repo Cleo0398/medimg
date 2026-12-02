@@ -100,3 +100,20 @@ def test_settings_defaults(monkeypatch):
     assert s.worker_kind == "cpu"
     assert s.worker_id  # hostname
     assert s.health_port == 8090
+
+
+def test_a_failing_on_beat_still_writes_the_key(redis_client):
+    def broken() -> None:
+        raise RuntimeError("cannot refresh")
+
+    beat = Heartbeat(redis_client, "ai:worker:cpu:w1", status=lambda: {}, on_beat=broken)
+    beat.beat()
+    assert redis_client.get("ai:worker:cpu:w1") == "{}"
+
+
+def test_on_beat_runs_every_beat(redis_client):
+    calls: list[int] = []
+    beat = Heartbeat(redis_client, "ai:worker:cpu:w1", on_beat=lambda: calls.append(1))
+    beat.beat()
+    beat.beat()
+    assert len(calls) == 2

@@ -179,6 +179,9 @@ class IngestWorkload:
     def is_cancelled(self, job: IngestJob) -> bool:
         return False
 
+    def needs_free_memory(self, job: IngestJob) -> bool:
+        return False
+
     def describe(self, job: IngestJob) -> dict[str, Any]:
         fields: dict[str, Any] = {"inputType": job.input_type.value}
         if job.slice_spacing_mm is not None:

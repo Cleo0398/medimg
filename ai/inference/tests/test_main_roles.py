@@ -30,6 +30,13 @@ def test_default_role_consumes_ai_jobs(settings, redis_client, storage):
     assert status["kind"] == "cpu"
 
 
+def test_ai_role_wires_the_memory_guard_and_its_markers(settings, redis_client, storage):
+    role = build_role(settings(), redis_client, storage)
+    assert role.consumer.memory is not None
+    assert role.memory is role.consumer.memory
+    assert role.on_beat == role.consumer.refresh_hold_markers  # type: ignore[attr-defined]
+
+
 def test_ingest_role(settings, redis_client, storage):
     role = build_role(settings(WORKER_ROLE="ingest"), redis_client, storage)
     assert role.consumer.stream == "imaging.jobs"
@@ -37,6 +44,8 @@ def test_ingest_role(settings, redis_client, storage):
     assert role.consumer.results.stream == "imaging.results"
     assert role.heartbeat_key == "imaging:worker:w1"
     assert role.status() == {"status": "UP", "workerId": "w1", "role": "ingest"}
+    assert role.memory is None
+    assert role.on_beat is None
     role.consumer.stop()
     assert role.status()["status"] == "STOPPING"
 
