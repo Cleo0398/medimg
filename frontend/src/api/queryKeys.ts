@@ -32,6 +32,7 @@ export const queryKeys = {
   },
   dashboard: (from: IsoDate, to: IsoDate) => ['dashboard', from, to] as const,
   settings: ['settings'] as const,
+  workersState: ['workers', 'state'] as const,
   admin: {
     users: {
       all: ['admin', 'users'] as const,
@@ -41,6 +42,7 @@ export const queryKeys = {
     },
     models: ['admin', 'models'] as const,
     resources: ['admin', 'resources'] as const,
+    workerSettings: ['admin', 'workerSettings'] as const,
     audit: {
       list: (q: AuditQuery & { page: number; size: number }) =>
         ['admin', 'audit', 'list', q] as const,

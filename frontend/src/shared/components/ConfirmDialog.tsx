@@ -8,6 +8,8 @@ interface ConfirmDialogProps {
   children: ReactNode;
   okText: string;
   danger?: boolean;
+  /** Starts the focus on Cancel: for an action that affects other people's work. */
+  autoFocusCancel?: boolean;
   /** While the action runs: the OK button spins and the dialog cannot be dismissed. */
   loading?: boolean;
   onOk: () => void;
@@ -21,6 +23,7 @@ export function ConfirmDialog({
   children,
   okText,
   danger,
+  autoFocusCancel,
   loading,
   onOk,
   onCancel,
@@ -39,7 +42,7 @@ export function ConfirmDialog({
       closable={!loading}
       mask={{ closable: !loading }}
       keyboard={!loading}
-      cancelButtonProps={{ disabled: loading }}
+      cancelButtonProps={{ disabled: loading, autoFocus: autoFocusCancel }}
       onOk={onOk}
       onCancel={onCancel}
     >

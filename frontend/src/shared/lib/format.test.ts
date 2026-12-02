@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatDay, formatBytes, formatDurationMs, formatNumber, formatRate } from './format';
+import {
+  formatDay,
+  formatBytes,
+  formatDurationMs,
+  formatNumber,
+  formatRate,
+  formatSinceInZone,
+} from './format';
 
 describe('locale formatting', () => {
   it('groups thousands per language', () => {
@@ -40,5 +47,35 @@ describe('formatBytes', () => {
     expect(formatBytes(4.75 * 1024 ** 3, 'en')).toBe('4.8 GB');
     expect(formatBytes(4.75 * 1024 ** 3, 'vi')).toBe('4,8 GB');
     expect(formatBytes(null, 'en')).toBe('—');
+  });
+});
+
+describe('formatSinceInZone', () => {
+  const zone = 'Asia/Ho_Chi_Minh';
+
+  it('shows only the time when the day in the zone is today', () => {
+    // 07:05 UTC is 14:05 in Ho Chi Minh City.
+    const now = new Date('2026-12-01T09:00:00Z');
+    expect(formatSinceInZone('2026-12-01T07:05:00Z', zone, 'en', now)).toBe('14:05');
+    expect(formatSinceInZone('2026-12-01T07:05:00Z', zone, 'vi', now)).toBe('14:05');
+  });
+
+  it('adds the date when the day in the zone is not today, even if the UTC day is the same', () => {
+    // 18:00 UTC on 1 Dec is already 2 Dec in Ho Chi Minh City; "now" is 2 Dec there as well.
+    const now = new Date('2026-12-02T10:00:00Z');
+    // 16:30 UTC on 1 Dec is 23:30 on 1 Dec there: the previous day in the zone, same UTC day as now-ish.
+    expect(formatSinceInZone('2026-12-01T16:30:00Z', zone, 'vi', now)).toBe('01/12, 23:30');
+    expect(formatSinceInZone('2026-12-01T16:30:00Z', zone, 'en', now)).toBe('1 Dec, 23:30');
+  });
+
+  it('counts the day in the zone, not in UTC', () => {
+    // Both are 1 Dec in UTC, but 2 Dec at 00:30 in the zone is "today" for a clock at 2 Dec 02:00 there.
+    const now = new Date('2026-12-01T19:00:00Z');
+    expect(formatSinceInZone('2026-12-01T17:30:00Z', zone, 'en', now)).toBe('00:30');
+  });
+
+  it('gives a dash for a missing or invalid time', () => {
+    expect(formatSinceInZone(null, zone, 'en')).toBe('—');
+    expect(formatSinceInZone('nope', zone, 'en')).toBe('—');
   });
 });

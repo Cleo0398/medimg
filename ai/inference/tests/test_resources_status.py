@@ -6,7 +6,10 @@ from pathlib import Path
 import pytest
 
 from tests.helpers import WORKER_ID, job_fields
+from worker.consumer import JobConsumer
+from worker.control import ControlReader
 from worker.heartbeat import Heartbeat
+from worker.pipelines.registry import PipelineRegistry
 from worker.resources import ResourceMeter
 from worker.status import WorkerStatus
 
@@ -134,3 +137,60 @@ def test_a_broken_status_still_beats(redis_client):
 
     Heartbeat(redis_client, "ai:worker:cpu:w1", status=broken).beat()
     assert redis_client.get("ai:worker:cpu:w1") == "1"
+
+
+@pytest.fixture
+def controlled(redis_client, storage, pipeline) -> JobConsumer:
+    c = JobConsumer(
+        redis_client,
+        storage,
+        PipelineRegistry([pipeline]),
+        "cpu",
+        WORKER_ID,
+        block_ms=50,
+        control=ControlReader(redis_client, "control:ai"),
+    )
+    c.ensure_group()
+    return c
+
+
+def test_status_of_a_paused_idle_worker_and_its_control_version(redis_client, controlled, meter):
+    status = WorkerStatus(controlled, WORKER_ID, "ai", "cpu", meter)
+    assert status()["control"] is None  # never read yet
+
+    redis_client.set("control:ai", '{"paused":true,"version":3}')
+    controlled.check_paused()
+    reported = status()
+    assert reported["state"] == "paused"
+    assert reported["control"] == {"version": 3}
+
+
+def test_a_paused_worker_with_a_running_job_is_busy(
+    redis_client, controlled, pipeline, put_input, meter
+):
+    status = WorkerStatus(controlled, WORKER_ID, "ai", "cpu", meter)
+    seen: list[str] = []
+    pipeline.before_run = lambda: seen.append(status()["state"])
+    put_input()
+    redis_client.xadd("ai.jobs.cpu", job_fields())
+    redis_client.set("control:ai", '{"paused":true,"version":3}')
+    controlled.check_paused()
+    controlled.poll_once()
+    assert seen == ["busy"]
+    assert status()["state"] == "paused"
+
+
+def test_stopping_wins_over_paused(redis_client, controlled, meter):
+    redis_client.set("control:ai", '{"paused":true,"version":3}')
+    controlled.check_paused()
+    controlled.stop()
+    assert WorkerStatus(controlled, WORKER_ID, "ai", "cpu", meter)()["state"] == "stopping"
+
+
+def test_a_resumed_worker_is_idle(redis_client, controlled, meter):
+    redis_client.set("control:ai", '{"paused":true,"version":3}')
+    controlled.check_paused()
+    redis_client.set("control:ai", '{"paused":false,"version":4}')
+    controlled.check_paused()
+    reported = WorkerStatus(controlled, WORKER_ID, "ai", "cpu", meter)()
+    assert (reported["state"], reported["control"]) == ("idle", {"version": 4})

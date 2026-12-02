@@ -22,6 +22,7 @@ from typing import Any, Protocol
 
 import redis
 
+from worker.control import Control, ControlReader
 from worker.errors import InvalidJobError, JobCancelled, JobError, classify
 from worker.logging_setup import job_context
 from worker.messages import ResultSchema
@@ -30,6 +31,7 @@ from worker.pipelines.base import ProgressCallback
 log = logging.getLogger(__name__)
 
 BLOCK_MS = 5000
+PAUSE_RECHECK_SECONDS = 2.0
 
 
 class Job(Protocol):
@@ -120,6 +122,8 @@ class StreamConsumer[JobT: Job]:
         workload: Workload[JobT],
         worker_id: str,
         block_ms: int = BLOCK_MS,
+        control: ControlReader | None = None,
+        pause_recheck: float = PAUSE_RECHECK_SECONDS,
     ) -> None:
         self.client = client
         self.workload = workload
@@ -128,6 +132,11 @@ class StreamConsumer[JobT: Job]:
         self.group = workload.group
         self.results = workload.results
         self.block_ms = block_ms
+        self.control = control
+        self.pause_recheck = pause_recheck
+        self.paused = False
+        self.control_state: Control | None = None
+        """Last control read, for the heartbeat thread; replaced as a whole, never changed."""
         self._stop = threading.Event()
         self.current: CurrentJob | None = None
         """Read by the heartbeat thread; replaced as a whole, never changed in place."""
@@ -161,11 +170,25 @@ class StreamConsumer[JobT: Job]:
                     # still in this consumer's PEL and must be retried before taking new work.
                     self.drain_pending()
                     needs_drain = False
+                if self.check_paused():
+                    self._stop.wait(self.pause_recheck)
+                    continue
                 self.poll_once()
             except (redis.ConnectionError, redis.TimeoutError) as exc:
                 log.warning("redis unavailable, retrying: %s", exc)
                 needs_drain = True
                 self._stop.wait(2.0)
+
+    def check_paused(self) -> bool:
+        """Reads the queue control; True while no new job may be taken."""
+        if self.control is None:
+            return False
+        state = self.control.read()
+        self.control_state = self.control.last
+        if state.paused != self.paused:
+            self.paused = state.paused
+            log.info("queue paused: taking no new jobs" if state.paused else "queue resumed")
+        return state.paused
 
     def drain_pending(self) -> int:
         """Re-process entries delivered to this consumer before a crash/restart."""

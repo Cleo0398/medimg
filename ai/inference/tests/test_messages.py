@@ -145,3 +145,8 @@ def test_ingest_job_requires_fields(missing):
     del fields[missing]
     with pytest.raises(InvalidJobError, match=missing):
         messages.IngestJob.parse(fields)
+
+
+def test_control_keys():
+    assert messages.control_key("ai") == "control:ai"
+    assert messages.control_key("ingest") == "control:ingest"

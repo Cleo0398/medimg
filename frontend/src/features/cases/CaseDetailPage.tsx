@@ -13,6 +13,7 @@ import { PredictionStatusTag } from '@/features/ai/PredictionStatusTag';
 import { useCan } from '@/features/auth/permissions';
 import { StudyReportStatus } from '@/features/reports/StudyReportStatus';
 import { CaseSampleCard } from '@/features/samples/CaseSampleCard';
+import { PausedNote } from '@/features/workers/PausedNote';
 import { PresignedThumbnail } from '@/shared/components/PresignedThumbnail';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
@@ -241,18 +242,21 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
   if (jobs.isError) return <ProblemAlert error={jobs.error} />;
 
   return (
-    <Table<PredictionDto>
-      size="small"
-      rowKey="jobId"
-      columns={columns}
-      dataSource={jobs.data ?? []}
-      loading={jobs.isPending}
-      pagination={false}
-      locale={{ emptyText: t('caseDetail.noJobs') }}
-      onRow={(r) => ({
-        onClick: () => void navigate(runPath(r.jobId)),
-        style: { cursor: 'pointer' },
-      })}
-    />
+    <>
+      <PausedNote queue="ai" waiting={jobs.data?.some((j) => j.status === 'QUEUED') ?? false} />
+      <Table<PredictionDto>
+        size="small"
+        rowKey="jobId"
+        columns={columns}
+        dataSource={jobs.data ?? []}
+        loading={jobs.isPending}
+        pagination={false}
+        locale={{ emptyText: t('caseDetail.noJobs') }}
+        onRow={(r) => ({
+          onClick: () => void navigate(runPath(r.jobId)),
+          style: { cursor: 'pointer' },
+        })}
+      />
+    </>
   );
 }

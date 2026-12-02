@@ -5,7 +5,7 @@ export const REFRESH_MS = 5_000;
 /** A report older than this means the worker is stuck or too busy to beat (it beats every 5 s). */
 export const STALE_MS = 20_000;
 
-const STATES: readonly WorkerState[] = ['idle', 'busy', 'stopping', 'unknown'];
+const STATES: readonly WorkerState[] = ['idle', 'busy', 'paused', 'stopping', 'unknown'];
 
 /** The state a worker reports, `unknown` for a value this page does not know. */
 export function workerState(state: string): WorkerState {

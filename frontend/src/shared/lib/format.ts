@@ -1,4 +1,5 @@
 /** Formatting helpers shared by features. Locale follows the active UI language. */
+import { dayInZone } from './appToday';
 
 export function formatDateTime(iso: string | null | undefined, locale: string): string {
   if (!iso) return '—';
@@ -123,4 +124,40 @@ export function formatDay(
     month: '2-digit',
     ...(style === 'medium' ? { year: 'numeric' } : {}),
   }).format(date);
+}
+
+/**
+ * When something started, read in `zone` (the server's `APP_ZONE`): the time alone when that day
+ * in the zone is today there, else the short date and the time ("01/12, 14:05" in Vietnamese,
+ * "1 Dec, 14:05" in English). The date and time are joined by hand because Vietnamese puts the
+ * time first.
+ */
+export function formatSinceInZone(
+  iso: string | null | undefined,
+  zone: string,
+  language: string,
+  now: Date = new Date(),
+): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  const locale = language === 'vi' ? 'vi-VN' : 'en-GB';
+  const time = new Intl.DateTimeFormat(locale, {
+    timeZone: zone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(date);
+  if (dayInZone(zone, date) === dayInZone(zone, now)) return time;
+  const day =
+    language === 'vi'
+      ? new Intl.DateTimeFormat('en-GB', {
+          timeZone: zone,
+          day: '2-digit',
+          month: '2-digit',
+        }).format(date)
+      : new Intl.DateTimeFormat(locale, { timeZone: zone, day: 'numeric', month: 'short' }).format(
+          date,
+        );
+  return `${day}, ${time}`;
 }

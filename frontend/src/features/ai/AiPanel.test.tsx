@@ -168,6 +168,71 @@ describe('AiPanel', () => {
     );
   }, 40_000); // many role queries over the findings table: slow on a loaded machine
 
+  describe('while the AI queue is paused', () => {
+    const NOTE =
+      'AI processing is paused by an administrator. The job will start when it is resumed.';
+
+    function pausedBackend(job: PredictionDto) {
+      server.use(
+        mock.get(`${API}/workers/state`, () =>
+          HttpResponse.json({ aiPaused: true, ingestPaused: false }),
+        ),
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([job])),
+        mock.get(`${API}/predictions/${JOB_ID}`, () => HttpResponse.json(job)),
+      );
+    }
+
+    it('tells why a queued run waits', async () => {
+      streamMock.mockReturnValue(new Promise<void>(() => undefined));
+      pausedBackend(prediction({ status: 'QUEUED', progress: 0 }));
+
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    });
+
+    it('says nothing about the pause for a run that is already running', async () => {
+      streamMock.mockReturnValue(new Promise<void>(() => undefined));
+      pausedBackend(prediction({ status: 'RUNNING', progress: 30 }));
+
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByRole('progressbar')).toBeInTheDocument();
+      expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    });
+
+    it('shows only the refusal when the model is disabled', async () => {
+      const user = userEvent.setup();
+      streamMock.mockReturnValue(new Promise<void>(() => undefined));
+      server.use(
+        mock.get(`${API}/workers/state`, () =>
+          HttpResponse.json({ aiPaused: true, ingestPaused: false }),
+        ),
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () =>
+          HttpResponse.json<PredictionDto[]>([]),
+        ),
+        mock.post(`${API}/predictions`, () =>
+          HttpResponse.json(
+            { status: 422, detail: 'This model is disabled by an administrator' },
+            { status: 422 },
+          ),
+        ),
+      );
+
+      renderWithProviders(<Harness />);
+      const run = await screen.findByRole('button', { name: /Run AI/ });
+      await waitFor(() => expect(run).toBeEnabled());
+      await user.click(run);
+
+      expect(
+        await screen.findByText('This model is disabled by an administrator'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    });
+  });
+
   it('falls back to polling GET /predictions/{id} when SSE is unavailable', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     streamMock.mockRejectedValue(new StreamUnavailableError());

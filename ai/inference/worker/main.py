@@ -18,10 +18,11 @@ import redis
 
 from worker.config import Settings, get_settings
 from worker.consumer import JobConsumer
+from worker.control import ControlReader
 from worker.health import HealthServer, health_status, ingest_health_status
 from worker.heartbeat import Heartbeat
 from worker.logging_setup import configure_logging
-from worker.messages import heartbeat_key, imaging_heartbeat_key
+from worker.messages import control_key, heartbeat_key, imaging_heartbeat_key
 from worker.pipelines.registry import PipelineRegistry, default_registry
 from worker.status import WorkerStatus
 from worker.storage import ObjectStorage, make_s3_client
@@ -65,7 +66,12 @@ def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) 
     if settings.worker_role == "ingest":
         from worker.ingest.workload import IngestWorkload
 
-        ingest = StreamConsumer(client, IngestWorkload(storage), settings.worker_id)
+        ingest = StreamConsumer(
+            client,
+            IngestWorkload(storage),
+            settings.worker_id,
+            control=ControlReader(client, control_key("ingest")),
+        )
         return Role(
             consumer=ingest,
             heartbeat_key=imaging_heartbeat_key(settings.worker_id),
@@ -76,7 +82,14 @@ def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) 
     registry = default_registry(
         settings.worker_kind, settings.seg_threads, settings.seg_max_grid_voxels
     )
-    consumer = JobConsumer(client, storage, registry, settings.worker_kind, settings.worker_id)
+    consumer = JobConsumer(
+        client,
+        storage,
+        registry,
+        settings.worker_kind,
+        settings.worker_id,
+        control=ControlReader(client, control_key("ai")),
+    )
     return Role(
         consumer=consumer,
         heartbeat_key=heartbeat_key(settings.worker_kind, settings.worker_id),

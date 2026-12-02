@@ -16,7 +16,31 @@ const defaults = [
   mock.get(`${API}/settings`, () =>
     HttpResponse.json({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   ),
+  // Both queues running, so tests that never pause one need not know about the pause feature.
+  mock.get(`${API}/workers/state`, () =>
+    HttpResponse.json({ aiPaused: false, ingestPaused: false }),
+  ),
+  mock.get(`${API}/admin/workers/settings`, () =>
+    HttpResponse.json({
+      ai: runningQueue('AI'),
+      ingest: runningQueue('INGEST'),
+    }),
+  ),
 ];
+
+function runningQueue(queue: 'AI' | 'INGEST') {
+  return {
+    queue,
+    paused: false,
+    pausedAt: null,
+    pausedBy: null,
+    resumedAt: null,
+    threads: null,
+    minFreeMemoryBytes: null,
+    version: 0,
+    updatedAt: '2026-12-01T00:00:00Z',
+  };
+}
 
 /** Shared MSW server. Each test registers its own handlers with `server.use(...)`. */
 export const server = setupServer(...defaults);

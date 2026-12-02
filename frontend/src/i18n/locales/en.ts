@@ -787,6 +787,7 @@ export const en: Messages = {
       states: {
         idle: 'Idle',
         busy: 'Busy',
+        paused: 'Paused',
         stopping: 'Stopping',
         unknown: 'Unknown',
       },
@@ -805,6 +806,31 @@ export const en: Messages = {
         input: 'Processing {{type}}',
         elapsed: 'for {{duration}}',
         none: 'No job',
+      },
+      pause: {
+        pause: 'Pause queue',
+        resume: 'Resume queue',
+        pauseLabel: 'Pause queue: {{queue}}',
+        resumeLabel: 'Resume queue: {{queue}}',
+        confirmOk: 'Pause',
+        stateRunning: 'Running',
+        statePaused: 'Paused',
+        aiTitle: 'Pause the AI queue?',
+        aiBody:
+          'Workers finish the jobs they are running but take no new ones. Waiting jobs stay in the queue until you resume; they will not fail while paused.',
+        ingestTitle: 'Pause the import queue?',
+        ingestBody:
+          'Workers finish the uploads they are processing but take no new ones. Waiting uploads stay in the queue until you resume; they will not fail while paused.',
+        since: 'Paused since {{time}} by {{name}}',
+        sinceNoName: 'Paused since {{time}}',
+        toastAiPaused: 'AI queue paused',
+        toastAiResumed: 'AI queue resumed',
+        toastIngestPaused: 'Import queue paused',
+        toastIngestResumed: 'Import queue resumed',
+        conflict: 'Someone else changed these settings. Reload to see the latest.',
+        reload: 'Reload',
+        loadError: 'Could not load the pause setting.',
+        saveError: 'Could not change the queue.',
       },
       stale: 'No report for {{duration}}: the worker may be stuck or overloaded',
       noAiWorker: 'No AI worker is running: AI jobs wait until one starts.',
@@ -952,6 +978,9 @@ export const en: Messages = {
       username: 'Username',
       action: 'Action',
       allActions: 'All actions',
+      actionLabels: {
+        WORKER_SETTINGS_CHANGED: 'Worker settings changed',
+      },
       entityType: 'Entity type',
       entityId: 'Entity id',
       outcome: 'Outcome',
@@ -984,6 +1013,13 @@ export const en: Messages = {
       export: 'Export CSV',
       exported: 'CSV saved as {{name}}',
       exportFailed: 'Export failed',
+    },
+  },
+  workers: {
+    pausedNote: {
+      ai: 'AI processing is paused by an administrator. The job will start when it is resumed.',
+      ingest:
+        'Image import is paused by an administrator. Your upload will be processed when it is resumed.',
     },
   },
   errors: {

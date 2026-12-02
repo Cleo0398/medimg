@@ -34,3 +34,14 @@ export function useAppToday(): { today: Dayjs; ready: boolean } {
   if (settings.data) return { today: dayjs(dayInZone(settings.data.zone)), ready: true };
   return { today: dayjs(), ready: settings.isError };
 }
+
+/** The server's time zone (`APP_ZONE`); the browser's own until it is known or if the call fails. */
+export function useAppZone(): string {
+  const settings = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: settingsApi.get,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: 1,
+  });
+  return settings.data?.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+}

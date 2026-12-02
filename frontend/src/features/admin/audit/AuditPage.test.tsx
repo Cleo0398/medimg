@@ -254,4 +254,43 @@ describe('AuditPage period and the server time zone', () => {
       vi.useRealTimers();
     }
   });
+
+  it('shows a readable label for a worker settings change, and the code of an unknown action', async () => {
+    const user = userEvent.setup();
+    server.use(
+      mock.get(`${API}/admin/audit`, () =>
+        HttpResponse.json(
+          page(
+            [
+              auditEntry({
+                id: 7,
+                action: 'WORKER_SETTINGS_CHANGED',
+                entityType: 'WORKER_QUEUE',
+                entityId: 'AI',
+                detail: { paused: { from: false, to: true } },
+              }),
+              auditEntry({ id: 8, action: 'SOMETHING_NEW' }),
+            ],
+            { totalElements: 2, size: 50 },
+          ),
+        ),
+      ),
+      mock.get(`${API}/admin/audit/actions`, () =>
+        HttpResponse.json(['SOMETHING_NEW', 'WORKER_SETTINGS_CHANGED']),
+      ),
+    );
+    renderAudit();
+
+    const row = await rowOf('Worker settings changed');
+    expect(within(row).queryByText('WORKER_SETTINGS_CHANGED')).not.toBeInTheDocument();
+    expect(await rowOf('SOMETHING_NEW')).toBeInTheDocument();
+
+    // The action filter offers the same label.
+    await user.click(screen.getByRole('combobox', { name: 'Action' }));
+    expect(
+      await screen.findByText('Worker settings changed', {
+        selector: '.ant-select-item-option-content',
+      }),
+    ).toBeInTheDocument();
+  });
 });

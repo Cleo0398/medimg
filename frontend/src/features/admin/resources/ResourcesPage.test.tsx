@@ -1,9 +1,17 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import type { ResourcesDto, WorkerDto } from '@/api/types';
+import type {
+  QueueSettingsDto,
+  ResourcesDto,
+  UpdateQueueSettingsRequest,
+  WorkerDto,
+  WorkerSettingsDto,
+} from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import { admin, tokens } from '@/test/fixtures';
+import { findModal } from '@/test/modal';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import ResourcesPage from './ResourcesPage';
@@ -163,6 +171,298 @@ describe('ResourcesPage', () => {
   });
 });
 
+function queueSettings(overrides: Partial<QueueSettingsDto> = {}): QueueSettingsDto {
+  return {
+    queue: 'AI',
+    paused: false,
+    pausedAt: null,
+    pausedBy: null,
+    resumedAt: null,
+    threads: null,
+    minFreeMemoryBytes: null,
+    version: 0,
+    updatedAt: '2026-12-01T09:00:00Z',
+    ...overrides,
+  };
+}
+
+/** A settings backend that keeps the rows, bumps the version on a change and records every PUT. */
+function settingsBackend(initial: Partial<WorkerSettingsDto> = {}) {
+  const rows: WorkerSettingsDto = {
+    ai: queueSettings(),
+    ingest: queueSettings({ queue: 'INGEST' }),
+    ...initial,
+  };
+  const puts: { queue: string; body: UpdateQueueSettingsRequest }[] = [];
+  server.use(
+    mock.get(`${API}/admin/workers/settings`, () => HttpResponse.json(rows)),
+    mock.put(`${API}/admin/workers/settings/:queue`, async ({ params, request }) => {
+      const queue = params.queue as 'ai' | 'ingest';
+      const body = (await request.json()) as UpdateQueueSettingsRequest;
+      puts.push({ queue, body });
+      const row = rows[queue];
+      rows[queue] = {
+        ...row,
+        paused: body.paused,
+        pausedAt: body.paused ? new Date().toISOString() : null,
+        pausedBy: body.paused ? { id: admin.id, fullName: admin.fullName } : null,
+        version: row.version + 1,
+      };
+      return HttpResponse.json(rows[queue]);
+    }),
+  );
+  return { rows, puts };
+}
+
+describe('ResourcesPage pause and resume', () => {
+  it('pauses the AI queue after a confirmation and then shows who paused it', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend();
+    renderWith(resources());
+
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    expect(
+      await within(card).findByText('Running', { selector: '.ant-tag span' }),
+    ).toBeInTheDocument();
+    await user.click(within(card).getByRole('button', { name: /Pause queue/ }));
+
+    const confirm = await findModal('Pause the AI queue?');
+    expect(within(confirm).getByText(/they will not fail while paused/)).toBeInTheDocument();
+    // Pausing loses nothing, so the confirm button is not the red "danger" style.
+    expect(within(confirm).getByRole('button', { name: 'Pause' })).not.toHaveClass(
+      'ant-btn-dangerous',
+    );
+    expect(puts).toHaveLength(0);
+    await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
+
+    expect(await screen.findByText('AI queue paused')).toBeInTheDocument();
+    expect(puts).toEqual([
+      {
+        queue: 'ai',
+        body: { paused: true, threads: null, minFreeMemoryBytes: null, version: 0 },
+      },
+    ]);
+    expect(await within(card).findByText('Paused')).toBeInTheDocument();
+    expect(within(card).getByText(/^Paused since \d{2}:\d{2} by Demo Admin$/)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /Resume queue/ })).toBeInTheDocument();
+  });
+
+  it('stays paused when a settings GET that started before the pause lands after it', async () => {
+    const user = userEvent.setup();
+    settingsBackend();
+    const oldRows: WorkerSettingsDto = {
+      ai: queueSettings(),
+      ingest: queueSettings({ queue: 'INGEST' }),
+    };
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let gets = 0;
+    server.use(
+      mock.get(`${API}/admin/workers/settings`, async () => {
+        gets += 1;
+        if (gets === 1) return HttpResponse.json(oldRows);
+        // The poll that was in flight when the PUT succeeded: it answers with the old row.
+        await held;
+        return HttpResponse.json(oldRows);
+      }),
+    );
+    renderWith(resources());
+
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    await user.click(await within(card).findByRole('button', { name: /Pause queue/ }));
+    // The refetch starts (tab visible again) while the dialog is open.
+    window.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(gets).toBeGreaterThan(1));
+    const confirm = await findModal('Pause the AI queue?');
+    await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
+    expect(await within(card).findByText('Paused')).toBeInTheDocument();
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(within(card).getByText('Paused')).toBeInTheDocument();
+    expect(within(card).queryByText('Running', { selector: '.ant-tag span' })).toBeNull();
+  });
+
+  it('sends nothing when the confirmation is cancelled', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend();
+    renderWith(resources());
+
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    await user.click(await within(card).findByRole('button', { name: /Pause queue/ }));
+    const confirm = await findModal('Pause the AI queue?');
+    await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(puts).toHaveLength(0);
+    expect(within(card).getByText('Running', { selector: '.ant-tag span' })).toBeInTheDocument();
+  });
+
+  it('asks about the import queue with its own words', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend();
+    renderWith(resources());
+
+    const card = await screen.findByRole('region', { name: /Uploads to process/ });
+    await user.click(await within(card).findByRole('button', { name: /Pause queue/ }));
+    const confirm = await findModal('Pause the import queue?');
+    expect(within(confirm).getByText(/Workers finish the uploads/)).toBeInTheDocument();
+    await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
+
+    expect(await screen.findByText('Import queue paused')).toBeInTheDocument();
+    expect(puts.map((p) => p.queue)).toEqual(['ingest']);
+  });
+
+  it('resumes at once, without a confirmation', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend({
+      ai: queueSettings({
+        paused: true,
+        pausedAt: '2026-11-30T07:05:00Z',
+        pausedBy: { id: admin.id, fullName: 'Nguyen Van A' },
+        version: 3,
+      }),
+    });
+    renderWith(resources());
+
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    // Paused on an earlier day: the line carries the date.
+    expect(
+      await within(card).findByText(/^Paused since \d{1,2} \w{3}, \d{2}:\d{2} by Nguyen Van A$/),
+    ).toBeInTheDocument();
+    await user.click(within(card).getByRole('button', { name: /Resume queue/ }));
+
+    expect(await screen.findByText('AI queue resumed')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(puts).toEqual([
+      {
+        queue: 'ai',
+        body: { paused: false, threads: null, minFreeMemoryBytes: null, version: 3 },
+      },
+    ]);
+    expect(
+      await within(card).findByText('Running', { selector: '.ant-tag span' }),
+    ).toBeInTheDocument();
+  });
+
+  it('leaves out the name when the admin who paused it is gone', async () => {
+    settingsBackend({
+      ingest: queueSettings({
+        queue: 'INGEST',
+        paused: true,
+        pausedAt: new Date().toISOString(),
+        version: 1,
+      }),
+    });
+    renderWith(resources());
+
+    const card = await screen.findByRole('region', { name: /Uploads to process/ });
+    expect(await within(card).findByText(/^Paused since \d{2}:\d{2}$/)).toBeInTheDocument();
+  });
+
+  it('shows a 409 as a warning with Reload, and keeps the stored state', async () => {
+    const user = userEvent.setup();
+    const { rows } = settingsBackend();
+    server.use(
+      mock.put(`${API}/admin/workers/settings/:queue`, () =>
+        HttpResponse.json({ status: 409, detail: 'Stale version' }, { status: 409 }),
+      ),
+    );
+    renderWith(resources());
+
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    await user.click(await within(card).findByRole('button', { name: /Pause queue/ }));
+    const confirm = await findModal('Pause the AI queue?');
+    await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
+
+    expect(
+      await within(card).findByText(
+        'Someone else changed these settings. Reload to see the latest.',
+      ),
+    ).toBeInTheDocument();
+    // Still the stored state, not what the admin asked for.
+    expect(within(card).getByText('Running', { selector: '.ant-tag span' })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /Pause queue/ })).toBeInTheDocument();
+
+    // Someone else paused it meanwhile; Reload shows that and hides the alert.
+    rows.ai = queueSettings({
+      paused: true,
+      pausedAt: new Date().toISOString(),
+      pausedBy: { id: admin.id, fullName: 'Other Admin' },
+      version: 1,
+    });
+    await user.click(within(card).getByRole('button', { name: 'Reload' }));
+    expect(await within(card).findByText(/by Other Admin/)).toBeInTheDocument();
+    expect(within(card).queryByText(/Someone else changed/)).not.toBeInTheDocument();
+  });
+
+  it('shows another failure as a problem in the card, without a toast', async () => {
+    const user = userEvent.setup();
+    settingsBackend();
+    server.use(
+      mock.put(`${API}/admin/workers/settings/:queue`, () =>
+        HttpResponse.json({ status: 500, detail: 'Database is down' }, { status: 500 }),
+      ),
+    );
+    renderWith(resources());
+
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    await user.click(await within(card).findByRole('button', { name: /Pause queue/ }));
+    const confirm = await findModal('Pause the AI queue?');
+    await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
+
+    expect(await within(card).findByText('Could not change the queue.')).toBeInTheDocument();
+    expect(within(card).getByText('Database is down')).toBeInTheDocument();
+    expect(screen.queryByText('AI queue paused')).not.toBeInTheDocument();
+  });
+
+  it('keeps the counts and offers a retry when the settings do not load', async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    server.use(
+      mock.get(`${API}/admin/workers/settings`, () =>
+        fail
+          ? HttpResponse.json({ status: 500 }, { status: 500 })
+          : HttpResponse.json({
+              ai: queueSettings(),
+              ingest: queueSettings({ queue: 'INGEST' }),
+            }),
+      ),
+    );
+    renderWith(resources({ aiJobs: { waiting: 2, running: 1, oldestWaitingSince: null } }));
+
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    expect(await within(card).findByText('Could not load the pause setting.')).toBeInTheDocument();
+    expect(within(card).getByText('Waiting')).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: /Pause queue/ })).not.toBeInTheDocument();
+    expect(card.querySelector('.ant-tag')).toBeNull();
+
+    fail = false;
+    await user.click(within(card).getByRole('button', { name: 'Retry' }));
+    expect(await within(card).findByRole('button', { name: /Pause queue/ })).toBeInTheDocument();
+  });
+
+  it('names each queue in the button label so the two buttons differ', async () => {
+    settingsBackend();
+    renderWith(resources());
+
+    expect(await screen.findByRole('button', { name: 'Pause queue: AI jobs' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Pause queue: Uploads to process (CT, DICOM, ZIP)' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows a worker that reports it is paused', async () => {
+    settingsBackend();
+    renderWith(resources({ workers: [worker({ state: 'paused' })] }));
+
+    const ai = await screen.findByRole('region', { name: /AI worker/ });
+    expect(within(ai).getByText('Paused')).toBeInTheDocument();
+  });
+});
+
 describe('resource helpers', () => {
   it('computes a share of a limit only when both are known', () => {
     expect(percentOf(1.5, 3)).toBe(50);
@@ -174,6 +474,7 @@ describe('resource helpers', () => {
 
   it('maps an unexpected state to unknown', () => {
     expect(workerState('busy')).toBe('busy');
+    expect(workerState('paused')).toBe('paused');
     expect(workerState('rebooting')).toBe('unknown');
   });
 

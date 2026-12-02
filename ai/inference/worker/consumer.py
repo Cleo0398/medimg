@@ -15,11 +15,17 @@ from typing import Any
 import redis
 
 from worker import messages
+from worker.control import ControlReader
 from worker.messages import CONSUMER_GROUP, JobMessage
 from worker.pipelines.base import FilePipeline, Finding, PipelineOutput, ProgressCallback
 from worker.pipelines.registry import PipelineRegistry
 from worker.storage import ObjectStorage
-from worker.stream_consumer import BLOCK_MS, StreamConsumer, reported_attempt
+from worker.stream_consumer import (
+    BLOCK_MS,
+    PAUSE_RECHECK_SECONDS,
+    StreamConsumer,
+    reported_attempt,
+)
 
 __all__ = ["BLOCK_MS", "AiJobWorkload", "JobConsumer", "reported_attempt", "sanitize_label"]
 
@@ -164,9 +170,11 @@ class JobConsumer(StreamConsumer[JobMessage]):
         kind: str,
         worker_id: str,
         block_ms: int = BLOCK_MS,
+        control: ControlReader | None = None,
+        pause_recheck: float = PAUSE_RECHECK_SECONDS,
     ) -> None:
         self.ai_workload = AiJobWorkload(client, storage, registry, kind)
-        super().__init__(client, self.ai_workload, worker_id, block_ms)
+        super().__init__(client, self.ai_workload, worker_id, block_ms, control, pause_recheck)
         self.kind = kind
 
     @property

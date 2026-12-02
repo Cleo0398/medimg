@@ -1,16 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Card, Progress, Skeleton, Space, Statistic, Tag, Typography } from 'antd';
+import { PauseCircleOutlined } from '@ant-design/icons';
+import { Alert, Card, Progress, Skeleton, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { adminResourcesApi } from '@/api/endpoints';
+import { adminResourcesApi, adminWorkersApi } from '@/api/endpoints';
 import { queryKeys } from '@/api/queryKeys';
-import type { QueueDto, WorkerDto, WorkerState } from '@/api/types';
+import type { WorkerDto, WorkerState } from '@/api/types';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatBytes, formatDurationMs, formatNumber } from '@/shared/lib/format';
+import { QueueCard } from './QueueCard';
 import { millisBetween, percentOf, REFRESH_MS, STALE_MS, workerState } from './resources';
 
 const STATE_COLORS: Record<WorkerState, string> = {
   idle: 'green',
   busy: 'blue',
+  paused: 'orange',
   stopping: 'orange',
   unknown: 'default',
 };
@@ -25,31 +28,6 @@ function UsageBar({ label, percent }: { label: string; percent: number | null })
       strokeColor={percent >= 75 && percent < 90 ? '#fa8c16' : undefined}
       aria-label={label}
     />
-  );
-}
-
-function QueueCard({ title, queue, now }: { title: string; queue: QueueDto; now: number }) {
-  const { t, i18n } = useTranslation();
-  const lang = i18n.language;
-  const waitedMs = millisBetween(queue.oldestWaitingSince, now);
-  return (
-    <Card size="small" title={title} role="region" aria-label={title}>
-      <Space size="large">
-        <Statistic
-          title={t('admin.resources.queues.waiting')}
-          value={formatNumber(queue.waiting, lang)}
-        />
-        <Statistic
-          title={t('admin.resources.queues.running')}
-          value={formatNumber(queue.running, lang)}
-        />
-      </Space>
-      <Typography.Paragraph type="secondary" style={{ margin: '8px 0 0' }}>
-        {waitedMs === null
-          ? t('admin.resources.queues.none')
-          : t('admin.resources.queues.oldest', { duration: formatDurationMs(waitedMs, lang) })}
-      </Typography.Paragraph>
-    </Card>
   );
 }
 
@@ -95,7 +73,12 @@ function WorkerCard({ worker, now }: { worker: WorkerDto; now: number }) {
       title={
         <Space>
           {title}
-          <Tag color={STATE_COLORS[state]}>{t(`admin.resources.states.${state}`)}</Tag>
+          <Tag
+            color={STATE_COLORS[state]}
+            icon={state === 'paused' ? <PauseCircleOutlined /> : undefined}
+          >
+            {t(`admin.resources.states.${state}`)}
+          </Tag>
         </Space>
       }
       extra={
@@ -159,14 +142,19 @@ function WorkerCard({ worker, now }: { worker: WorkerDto; now: number }) {
 
 /**
  * `/admin/resources` (ADMIN): what each AI and ingest worker is doing, its CPU and memory against
- * the limits of its container, and how much work waits. Read only; asks again every 5 seconds
- * while the tab is visible.
+ * the limits of its container, and how much work waits. The queue cards also pause and resume
+ * their queue. Asks again every 5 seconds while the tab is visible.
  */
 export default function ResourcesPage() {
   const { t, i18n } = useTranslation();
   const resources = useQuery({
     queryKey: queryKeys.admin.resources,
     queryFn: adminResourcesApi.get,
+    refetchInterval: REFRESH_MS,
+  });
+  const settings = useQuery({
+    queryKey: queryKeys.admin.workerSettings,
+    queryFn: adminWorkersApi.settings,
     refetchInterval: REFRESH_MS,
   });
 
@@ -221,11 +209,19 @@ export default function ResourcesPage() {
 
           <Typography.Title level={4}>{t('admin.resources.queues.title')}</Typography.Title>
           <div className="resources__grid">
-            <QueueCard title={t('admin.resources.queues.ai')} queue={data.aiJobs} now={now} />
             <QueueCard
+              name="ai"
+              title={t('admin.resources.queues.ai')}
+              queue={data.aiJobs}
+              now={now}
+              settings={settings}
+            />
+            <QueueCard
+              name="ingest"
               title={t('admin.resources.queues.ingest')}
               queue={data.ingestJobs}
               now={now}
+              settings={settings}
             />
           </div>
 

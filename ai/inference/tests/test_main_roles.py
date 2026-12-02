@@ -47,3 +47,19 @@ def test_segmentation_settings(settings):
     assert settings().worker_role == "ai"
     with pytest.raises(ValueError):
         settings(WORKER_ROLE="both")
+
+
+def test_ai_role_reads_the_ai_control(settings, redis_client, storage):
+    redis_client.set("control:ai", '{"paused":true,"version":7}')
+    redis_client.set("control:ingest", '{"paused":false,"version":8}')
+    consumer = build_role(settings(), redis_client, storage).consumer
+    assert consumer.control is not None
+    assert consumer.control.read().version == 7
+
+
+def test_ingest_role_reads_the_ingest_control(settings, redis_client, storage):
+    redis_client.set("control:ai", '{"paused":false,"version":7}')
+    redis_client.set("control:ingest", '{"paused":true,"version":8}')
+    consumer = build_role(settings(WORKER_ROLE="ingest"), redis_client, storage).consumer
+    assert consumer.control is not None
+    assert consumer.control.read().paused is True
