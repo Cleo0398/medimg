@@ -822,6 +822,16 @@ export const vi = {
         aboveTotal:
           'Lớn hơn tổng bộ nhớ của máy ({{total}}): job CT sẽ không bao giờ bắt đầu được.',
       },
+      threadsInput: {
+        label: 'Số luồng mỗi job',
+        placeholder: 'Tất cả các nhân',
+        help: 'Ít luồng hơn giúp máy đỡ chậm nhưng mỗi job chạy lâu hơn. Áp dụng từ job tiếp theo.',
+        helpNoCores:
+          'Hiện không có worker AI nào báo số nhân, nên chấp nhận mọi giá trị từ 1 đến 64.',
+        helpAboveMax: 'Mỗi worker chỉ dùng tối đa số nhân của nó.',
+        helpLow: 'Với rất ít luồng, một ảnh CT lớn có thể chạy quá giới hạn thời gian và bị lỗi.',
+        fieldError: 'Nhập số nguyên từ 1 đến {{max}}, hoặc để trống.',
+      },
       job: {
         model: 'Đang chạy mô hình {{model}}',
         input: 'Đang xử lý {{type}}',
@@ -1031,9 +1041,11 @@ export const vi = {
         changes: 'Thay đổi',
         fields: {
           paused: 'Tạm dừng',
+          threads: 'Số luồng mỗi job',
           minFreeMemoryBytes: 'Bộ nhớ trống tối thiểu cho job CT',
         },
         off: 'Tắt',
+        allCores: 'Tất cả các nhân',
         yes: 'Có',
         no: 'Không',
       },

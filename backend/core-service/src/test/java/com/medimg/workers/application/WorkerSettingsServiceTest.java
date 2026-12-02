@@ -123,13 +123,48 @@ class WorkerSettingsServiceTest {
     }
 
     @Test
-    void threadsAreNotAvailableYet() {
-        assertThatThrownBy(() -> service.update(WorkerQueue.AI, new UpdateQueueSettings(true, 2, null, 0L)))
-                .isInstanceOfSatisfying(ApiException.class, e -> {
-                    assertThat(e.getStatusCode().value()).isEqualTo(422);
-                    assertThat(e.getBody().getDetail()).contains("not available yet");
-                });
+    void threadsAreStoredAuditedWithOnlyTheirFieldAndAnnounced() {
+        QueueSettingsDto dto = service.update(WorkerQueue.AI, new UpdateQueueSettings(false, 2, null, 0L));
+
+        assertThat(ai.getThreads()).isEqualTo(2);
         assertThat(ai.isPaused()).isFalse();
+        assertThat(ai.getUpdatedBy()).isEqualTo(admin);
+        assertThat(ai.getUpdatedAt()).isEqualTo(NOW);
+        assertThat(dto.threads()).isEqualTo(2);
+        verify(repository).saveAndFlush(ai);
+        assertThat(onlyAudit().detail()).isEqualTo(Map.of("threads", change(null, 2)));
+        verify(events).publishEvent(new WorkerSettingsChanged(WorkerQueue.AI));
+    }
+
+    @Test
+    void clearingThreadsIsAChange() {
+        ReflectionTestUtils.setField(ai, "threads", 2);
+
+        QueueSettingsDto dto = service.update(WorkerQueue.AI, new UpdateQueueSettings(false, null, null, 0L));
+
+        assertThat(ai.getThreads()).isNull();
+        assertThat(dto.threads()).isNull();
+        assertThat(onlyAudit().detail()).isEqualTo(Map.of("threads", change(2, null)));
+    }
+
+    @Test
+    void threadsAndMemoryTogetherSaveOnceAndAuditBothFields() {
+        service.update(WorkerQueue.AI, new UpdateQueueSettings(false, 3, 1L << 30, 0L));
+
+        verify(repository, times(1)).saveAndFlush(ai);
+        assertThat(ai.getThreads()).isEqualTo(3);
+        assertThat(ai.getMinFreeMemoryBytes()).isEqualTo(1L << 30);
+        assertThat(onlyAudit().detail()).containsOnlyKeys("threads", "minFreeMemoryBytes");
+        verify(events, times(1)).publishEvent(new WorkerSettingsChanged(WorkerQueue.AI));
+    }
+
+    @Test
+    void sameThreadsChangeNothingAndAreNotAudited() {
+        ReflectionTestUtils.setField(ai, "threads", 2);
+
+        service.update(WorkerQueue.AI, new UpdateQueueSettings(false, 2, null, 0L));
+
+        verify(repository, never()).saveAndFlush(any());
         verifyNoInteractions(events);
     }
 

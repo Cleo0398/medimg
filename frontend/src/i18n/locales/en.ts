@@ -827,6 +827,16 @@ export const en: Messages = {
         fieldError: 'Enter a number from 0.5 to 64, or leave it empty.',
         aboveTotal: "More than this machine's total memory ({{total}}): CT jobs would never start.",
       },
+      threadsInput: {
+        label: 'Threads per job',
+        placeholder: 'All cores',
+        help: 'Fewer threads keep the machine responsive but make each job slower. Applies from the next job.',
+        helpNoCores:
+          'No AI worker is reporting its cores right now, so any value from 1 to 64 is accepted.',
+        helpAboveMax: 'Workers use at most their own cores.',
+        helpLow: 'With very few threads, a large CT scan can run past the time limit and fail.',
+        fieldError: 'Enter a whole number from 1 to {{max}}, or leave it empty.',
+      },
       job: {
         model: 'Running model {{model}}',
         input: 'Processing {{type}}',
@@ -1036,9 +1046,11 @@ export const en: Messages = {
         changes: 'Changes',
         fields: {
           paused: 'Paused',
+          threads: 'Threads per job',
           minFreeMemoryBytes: 'Minimum free memory for CT jobs',
         },
         off: 'Off',
+        allCores: 'All cores',
         yes: 'Yes',
         no: 'No',
       },

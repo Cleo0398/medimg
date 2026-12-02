@@ -207,6 +207,7 @@ function settingsBackend(initial: Partial<WorkerSettingsDto> = {}) {
       rows[queue] = {
         ...row,
         paused: body.paused,
+        threads: body.threads,
         minFreeMemoryBytes: body.minFreeMemoryBytes,
         pausedAt: body.paused ? new Date().toISOString() : null,
         pausedBy: body.paused ? { id: admin.id, fullName: admin.fullName } : null,
@@ -628,6 +629,229 @@ describe('ResourcesPage memory guard input', () => {
       minFreeMemoryBytes: 6 * GB,
       version: 0,
     });
+  });
+});
+
+describe('ResourcesPage threads input', () => {
+  const LABEL = 'Threads per job';
+  const LOW = 'With very few threads, a large CT scan can run past the time limit and fail.';
+  const NO_CORES =
+    'No AI worker is reporting its cores right now, so any value from 1 to 64 is accepted.';
+  const ABOVE = 'Workers use at most their own cores.';
+
+  async function aiCard() {
+    return screen.findByRole('region', { name: 'AI jobs' });
+  }
+
+  it('is on the AI card only, empty with an All cores placeholder', async () => {
+    settingsBackend();
+    renderWith(resources({ workers: [worker()] }));
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText(LABEL);
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', 'All cores');
+    expect(within(card).getByText(/Fewer threads keep the machine responsive/)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Save' })).toBeDisabled();
+    const ingest = screen.getByRole('region', { name: /Uploads to process/ });
+    expect(within(ingest).queryByLabelText(LABEL)).not.toBeInTheDocument();
+  });
+
+  it('refuses values the workers cannot use and sends nothing', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend();
+    renderWith(resources({ workers: [worker()] }));
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText(LABEL);
+    for (const bad of ['4', '0', '1.5', 'abc']) {
+      await user.clear(input);
+      await user.type(input, bad);
+      expect(
+        within(card).getByText('Enter a whole number from 1 to 3, or leave it empty.'),
+      ).toBeInTheDocument();
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(within(card).getByRole('button', { name: 'Save' })).toBeDisabled();
+    }
+    expect(puts).toEqual([]);
+  });
+
+  it('saves a valid value with the stored pause, memory guard and version', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend({
+      ai: queueSettings({ version: 2, minFreeMemoryBytes: 4 * GB }),
+    });
+    renderWith(resources({ workers: [worker()] }));
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText(LABEL);
+    await user.type(input, '2');
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('AI settings saved')).toBeInTheDocument();
+    expect(puts).toEqual([
+      {
+        queue: 'ai',
+        body: { paused: false, threads: 2, minFreeMemoryBytes: 4 * GB, version: 2 },
+      },
+    ]);
+    expect(input).toHaveValue('2');
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'Save' })).toBeDisabled());
+  });
+
+  it('clears a saved value by saving an empty field', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend({ ai: queueSettings({ threads: 2 }) });
+    renderWith(resources({ workers: [worker()] }));
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText(LABEL);
+    await waitFor(() => expect(input).toHaveValue('2'));
+    await user.clear(input);
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+
+    await screen.findByText('AI settings saved');
+    expect(puts[0]?.body.threads).toBeNull();
+    expect(input).toHaveValue('');
+  });
+
+  it('accepts 1 to 64 and explains why when no AI worker reports its cores', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend();
+    renderWith(resources({ workers: [worker({ cpu: { usedCores: null, limitCores: null } })] }));
+
+    const card = await aiCard();
+    expect(await within(card).findByText(NO_CORES)).toBeInTheDocument();
+    const input = within(card).getByLabelText(LABEL);
+    await user.type(input, '65');
+    expect(
+      within(card).getByText('Enter a whole number from 1 to 64, or leave it empty.'),
+    ).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.clear(input);
+    await user.type(input, '64');
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+    await screen.findByText('AI settings saved');
+    expect(puts[0]?.body.threads).toBe(64);
+  });
+
+  it('hides the no-cores line when a worker reports its cores', async () => {
+    settingsBackend();
+    renderWith(resources({ workers: [worker()] }));
+    const card = await aiCard();
+    await within(card).findByLabelText(LABEL);
+    expect(within(card).queryByText(NO_CORES)).not.toBeInTheDocument();
+  });
+
+  it('shows a saved value above the max with a help line and does not block the memory field', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend({ ai: queueSettings({ threads: 8 }) });
+    renderWith(resources({ workers: [worker()] }));
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText(LABEL);
+    await waitFor(() => expect(input).toHaveValue('8'));
+    expect(within(card).getByText(ABOVE)).toBeInTheDocument();
+    expect(input).not.toHaveAttribute('aria-invalid', 'true');
+    expect(within(card).queryByText(/Enter a whole number/)).not.toBeInTheDocument();
+
+    await user.type(within(card).getByLabelText(/Minimum free memory/), '6');
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+    await screen.findByText('AI settings saved');
+    expect(puts[0]?.body).toEqual({
+      paused: false,
+      threads: 8,
+      minFreeMemoryBytes: 6 * GB,
+      version: 0,
+    });
+  });
+
+  it('shows the low-threads help for 1 and 2 only', async () => {
+    const user = userEvent.setup();
+    settingsBackend();
+    renderWith(resources({ workers: [worker()] }));
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText(LABEL);
+    expect(within(card).queryByText(LOW)).not.toBeInTheDocument();
+    for (const [text, shown] of [
+      ['1', true],
+      ['2', true],
+      ['3', false],
+      ['', false],
+    ] as const) {
+      await user.clear(input);
+      if (text) await user.type(input, text);
+      if (shown) expect(within(card).getByText(LOW)).toBeInTheDocument();
+      else expect(within(card).queryByText(LOW)).not.toBeInTheDocument();
+    }
+  });
+
+  it('shows the low-threads help for a saved 2, and a field error replaces it', async () => {
+    const user = userEvent.setup();
+    settingsBackend({ ai: queueSettings({ threads: 2 }) });
+    renderWith(resources({ workers: [worker()] }));
+
+    const card = await aiCard();
+    expect(await within(card).findByText(LOW)).toBeInTheDocument();
+    const input = within(card).getByLabelText(LABEL);
+    await user.clear(input);
+    await user.type(input, '0');
+    expect(within(card).queryByText(LOW)).not.toBeInTheDocument();
+    expect(within(card).getByText(/Enter a whole number/)).toBeInTheDocument();
+  });
+
+  it('sends both fields in one request, and shows a 409 with Reload', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend();
+    renderWith(resources({ workers: [worker()] }));
+
+    const card = await aiCard();
+    await user.type(await within(card).findByLabelText(LABEL), '2');
+    await user.type(within(card).getByLabelText(/Minimum free memory/), '6');
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+    await screen.findByText('AI settings saved');
+    expect(puts).toHaveLength(1);
+    expect(puts[0]?.body).toEqual({
+      paused: false,
+      threads: 2,
+      minFreeMemoryBytes: 6 * GB,
+      version: 0,
+    });
+
+    server.use(
+      mock.put(`${API}/admin/workers/settings/:queue`, () =>
+        HttpResponse.json({ status: 409, detail: 'Nope' }, { status: 409 }),
+      ),
+    );
+    await user.clear(within(card).getByLabelText(LABEL));
+    await user.type(within(card).getByLabelText(LABEL), '1');
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+    expect(
+      await within(card).findByText(
+        'Someone else changed these settings. Reload to see the latest.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+  });
+
+  it('keeps the saved threads in the body when the queue is paused afterwards', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend({ ai: queueSettings({ threads: 2 }) });
+    renderWith(resources({ workers: [worker()] }));
+
+    const card = await aiCard();
+    await user.click(await within(card).findByRole('button', { name: /Pause queue/ }));
+    const confirm = await findModal('Pause the AI queue?');
+    await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
+    await screen.findByText('AI queue paused');
+    expect(puts[0]?.body.threads).toBe(2);
+  });
+
+  it('shows the heartbeat count on the worker card once', async () => {
+    settingsBackend();
+    renderWith(resources({ workers: [worker({ threads: 2 })] }));
+    expect(await screen.findAllByText('Threads per job: 2')).toHaveLength(1);
   });
 });
 

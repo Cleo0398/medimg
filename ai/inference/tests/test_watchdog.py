@@ -381,7 +381,7 @@ HANGING_WORKER = textwrap.dedent(
         def is_cancelled(self, job): return False
         def describe(self, job): return {"modelCode": "ct-totalseg"}
         def summarize(self, payload): return {}
-        def execute(self, job, progress):
+        def execute(self, job, progress, control):
             print("running", flush=True)
             threading.Event().wait()
 

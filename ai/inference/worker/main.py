@@ -27,9 +27,10 @@ from worker.memory import MachineMemory
 from worker.messages import control_key, heartbeat_key, imaging_heartbeat_key
 from worker.pipelines.registry import PipelineRegistry, default_registry
 from worker.processes import configure_processes
-from worker.status import WorkerStatus
+from worker.status import WorkerStatus, ai_threads_reporter
 from worker.storage import ObjectStorage, make_s3_client
 from worker.stream_consumer import BLOCK_MS, CurrentJob, StreamConsumer
+from worker.threads import ThreadPolicy
 from worker.watchdog import JobWatchdog, sweep_job_dirs
 
 log = logging.getLogger("worker")
@@ -66,6 +67,7 @@ class Role:
     warmup: Callable[[], None]
     memory: MachineMemory | None = None
     on_beat: Callable[[], None] | None = None
+    threads: Callable[[], int | None] | None = None
 
 
 def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) -> Role:
@@ -89,6 +91,7 @@ def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) 
         settings.worker_kind, settings.seg_threads, settings.seg_max_grid_voxels
     )
     memory = MachineMemory()
+    policy = ThreadPolicy(settings.seg_threads)
     consumer = JobConsumer(
         client,
         storage,
@@ -97,6 +100,7 @@ def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) 
         settings.worker_id,
         control=ControlReader(client, control_key("ai")),
         memory=memory,
+        threads=policy,
     )
     return Role(
         consumer=consumer,
@@ -110,6 +114,7 @@ def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) 
         warmup=lambda: warmup(registry),
         memory=memory,
         on_beat=consumer.refresh_hold_markers,
+        threads=ai_threads_reporter(consumer, policy),
     )
 
 
@@ -151,7 +156,12 @@ def main() -> int:
 
     kind = None if settings.worker_role == "ingest" else settings.worker_kind
     status = WorkerStatus(
-        consumer, settings.worker_id, settings.worker_role, kind, memory=role.memory
+        consumer,
+        settings.worker_id,
+        settings.worker_role,
+        kind,
+        memory=role.memory,
+        **({} if role.threads is None else {"threads": role.threads}),
     )
     heartbeat = Heartbeat(client, role.heartbeat_key, status=status, on_beat=role.on_beat)
     heartbeat.start()

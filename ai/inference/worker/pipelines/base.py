@@ -79,6 +79,7 @@ class FilePipeline(_ModelInfo, Protocol):
         params: dict[str, Any],
         progress_cb: ProgressCallback,
         workdir: Path,
+        threads: int | None = None,
     ) -> PipelineOutput: ...
 
 

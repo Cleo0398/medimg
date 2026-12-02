@@ -77,13 +77,11 @@ public class WorkerSettingsService implements WorkerControl {
         if (queue == WorkerQueue.INGEST && (cmd.threads() != null || cmd.minFreeMemoryBytes() != null)) {
             throw ApiException.unprocessable("Thread count and memory limit apply only to the AI queue");
         }
-        if (cmd.threads() != null) {
-            throw ApiException.unprocessable("Thread count is not available yet");
-        }
         boolean paused = Boolean.TRUE.equals(cmd.paused());
         boolean pausedChanged = paused != row.isPaused();
+        boolean threadsChanged = !Objects.equals(cmd.threads(), row.getThreads());
         boolean memoryChanged = !Objects.equals(cmd.minFreeMemoryBytes(), row.getMinFreeMemoryBytes());
-        if (!pausedChanged && !memoryChanged) {
+        if (!pausedChanged && !threadsChanged && !memoryChanged) {
             return toDto(row, names(row));
         }
         // PostgreSQL keeps microseconds: what is returned is then what a later read returns.
@@ -97,6 +95,10 @@ public class WorkerSettingsService implements WorkerControl {
                 row.resume(admin, now);
             }
             detail.put("paused", change(!paused, paused));
+        }
+        if (threadsChanged) {
+            detail.put("threads", change(row.getThreads(), cmd.threads()));
+            row.setThreads(cmd.threads(), admin, now);
         }
         if (memoryChanged) {
             detail.put("minFreeMemoryBytes", change(row.getMinFreeMemoryBytes(), cmd.minFreeMemoryBytes()));

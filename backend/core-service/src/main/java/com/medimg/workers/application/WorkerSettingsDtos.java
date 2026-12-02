@@ -23,10 +23,10 @@ public final class WorkerSettingsDtos {
     }
 
     /**
-     * The full new setting of one queue. {@code threads} must be null for now; {@code minFreeMemoryBytes} (AI queue
-     * only, null = off) is 0.5 to 64 GB.
+     * The full new setting of one queue. {@code threads} (AI queue only, null = all cores) is 1 to 64;
+     * {@code minFreeMemoryBytes} (AI queue only, null = off) is 0.5 to 64 GB.
      */
-    public record UpdateQueueSettings(@NotNull Boolean paused, Integer threads,
+    public record UpdateQueueSettings(@NotNull Boolean paused, @Min(1) @Max(64) Integer threads,
                                       @Min(536_870_912L) @Max(68_719_476_736L) Long minFreeMemoryBytes,
                                       @NotNull Long version) {
     }

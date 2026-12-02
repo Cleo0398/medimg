@@ -134,6 +134,40 @@ describe('AuditPage', () => {
       expect(screen.getByTestId('audit-detail')).toBeInTheDocument();
     });
 
+    it('shows a threads change, with an empty value as All cores', async () => {
+      settingsBackend({ threads: { from: null, to: 2 } });
+      await expand();
+
+      expect(
+        within(await screen.findByTestId('audit-changes')).getByText(
+          'Threads per job: All cores → 2',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('shows a threads change back to all cores', async () => {
+      settingsBackend({ threads: { from: 2, to: null } });
+      await expand();
+
+      expect(
+        within(await screen.findByTestId('audit-changes')).getByText(
+          'Threads per job: 2 → All cores',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('lists threads and memory of one save as two lines', async () => {
+      settingsBackend({
+        threads: { from: null, to: 2 },
+        minFreeMemoryBytes: { from: null, to: 6442450944 },
+      });
+      await expand();
+
+      const changes = await screen.findByTestId('audit-changes');
+      expect(within(changes).getAllByRole('listitem')).toHaveLength(2);
+      expect(within(changes).getByText('Threads per job: All cores → 2')).toBeInTheDocument();
+    });
+
     it('shows a value going back to off', async () => {
       settingsBackend({ minFreeMemoryBytes: { from: 536870912, to: null } });
       await expand();
@@ -146,7 +180,7 @@ describe('AuditPage', () => {
     });
 
     it('falls back to the raw JSON for a field it does not know', async () => {
-      settingsBackend({ threads: { from: null, to: 4 } });
+      settingsBackend({ colour: { from: null, to: 4 } });
       await expand();
 
       expect(await screen.findByTestId('audit-detail')).toBeInTheDocument();

@@ -4,6 +4,7 @@ import pytest
 
 from worker.config import Settings
 from worker.main import build_role
+from worker.threads import available_cpus
 
 
 @pytest.fixture
@@ -35,6 +36,14 @@ def test_ai_role_wires_the_memory_guard_and_its_markers(settings, redis_client, 
     assert role.consumer.memory is not None
     assert role.memory is role.consumer.memory
     assert role.on_beat == role.consumer.refresh_hold_markers  # type: ignore[attr-defined]
+
+
+def test_ai_role_wires_seg_threads_into_the_thread_policy(settings, redis_client, storage):
+    role = build_role(settings(SEG_THREADS="2"), redis_client, storage)
+    choice = role.consumer.ai_workload.threads.for_ct(None)
+    assert choice.source == "SEG_THREADS"
+    assert choice.requested == 2
+    assert choice.count == min(2, available_cpus())
 
 
 def test_ingest_role(settings, redis_client, storage):

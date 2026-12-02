@@ -258,7 +258,18 @@ TotalSegmentator runs through its Python API behind a small seam
 Dataset 297, 3 mm) are baked into the image and its usage statistics are disabled: the worker
 runs offline. A `gpu` worker uses CUDA when PyTorch sees a device (the provided image ships the
 CPU build of PyTorch). nnU-Net sizes its thread pool from the host CPU count; the runner caps it
-at the container's CPU quota (or `SEG_THREADS`).
+at the container's CPU quota.
+
+How a job's thread count is chosen (`worker/threads.py`), right before each job starts:
+
+1. the admin's value for the AI queue (`threads` in `control:ai`), else
+2. `SEG_THREADS` (CT segmentation only), else
+3. all the container's cores (CT) or PyTorch's default (X-ray).
+
+The result is clamped to the container's CPU quota. X-ray jobs set PyTorch's thread count before each job; CT jobs
+pass the count to TotalSegmentator. nnU-Net's helper processes keep the container's `OMP_NUM_THREADS`. With very few
+threads a large CT can pass the 10-minute deadline (`SEG_TIMEOUT_SECONDS`), which then fails the job retryably. The
+heartbeat's `threads` shows the count of the running job, or of the next one when idle.
 
 Measured end to end in the compose stack (laptop CPU, 3-4 cores, Docker Desktop; ingest of the
 same files takes 1.5 s and 5.5 s with a peak of 0.2 GB):
@@ -318,7 +329,7 @@ job that has already started still blocks X-ray jobs on that worker, as before.
 | `WORKER_ID` | hostname | consumer name and heartbeat key |
 | `HEALTH_PORT` | `8090` | |
 | `LOG_LEVEL` | `INFO` | JSON logs on stdout, with `jobId` / `uploadId` |
-| `SEG_THREADS` | CPU quota | threads for TotalSegmentator |
+| `SEG_THREADS` | CPU quota | threads for TotalSegmentator when the admin sets none |
 | `SEG_MAX_GRID_VOXELS` | `6500000` | largest 3 mm grid `ct-totalseg` accepts |
 | `SEG_TIMEOUT_SECONDS` | `600` | deadline of a `ct-totalseg` job (60-1080 s); past it the worker fails the job and restarts. Keep it at least 3x the slowest accepted CT in CI (3 x 82 s = 246 s) and at least 2 min below core's 20-min 3D timeout |
 | `SEG_RUNNING_LONG_SECONDS` | `300` | a `ct-totalseg` job running longer is logged with every stack (below the deadline) |

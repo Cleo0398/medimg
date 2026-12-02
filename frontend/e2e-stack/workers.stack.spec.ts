@@ -26,7 +26,7 @@ type QueueSettings = {
 };
 
 /**
- * Resumes both queues and clears the memory guard through the API, so a failed test never leaves
+ * Resumes both queues and clears the memory guard and the thread count through the API, so a failed test never leaves
  * the stack paused or holding CT jobs. It fails loudly (a queue left paused would make every later
  * spec time out far from the cause); a 409
  * (stale version) re-reads the settings and retries the PUT once.
@@ -38,6 +38,16 @@ async function adminHeaders(request: APIRequestContext) {
   await expect(login, 'admin login for queue cleanup').toBeOK();
   const { accessToken } = (await login.json()) as { accessToken: string };
   return { Authorization: `Bearer ${accessToken}` };
+}
+
+/** The AI worker's entry in the admin resources report, or null while it is not reporting. */
+async function aiWorkerReport(request: APIRequestContext, headers: Record<string, string>) {
+  const res = await request.get('/api/v1/admin/resources', { headers });
+  if (!res.ok()) return null;
+  const body = (await res.json()) as {
+    workers: { role: string; threads: number | null; minFreeMemoryBytes: number | null }[];
+  };
+  return body.workers.find((w) => w.role === 'ai') ?? null;
 }
 
 /** Cancels a job through the API the UI uses; a 409 means it already finished, which is fine. */
@@ -63,7 +73,9 @@ async function restoreQueues(request: APIRequestContext) {
   for (const queue of ['ai', 'ingest'] as const) {
     for (
       let attempt = 1;
-      settings[queue].paused || settings[queue].minFreeMemoryBytes !== null;
+      settings[queue].paused ||
+      settings[queue].minFreeMemoryBytes !== null ||
+      settings[queue].threads !== null;
       attempt++
     ) {
       const row = settings[queue];
@@ -71,7 +83,7 @@ async function restoreQueues(request: APIRequestContext) {
         headers,
         data: {
           paused: false,
-          threads: row.threads,
+          threads: null,
           minFreeMemoryBytes: null,
           version: row.version,
         },
@@ -99,7 +111,8 @@ async function pauseQueue(page: Page, card: RegExp, queueTitle: string, confirmT
 async function resumeQueue(page: Page, card: RegExp, queueTitle: string) {
   const region = page.getByRole('region', { name: card });
   await region.getByRole('button', { name: `Resume queue: ${queueTitle}` }).click();
-  await expect(region.getByText('Running', { exact: true })).toBeVisible();
+  // The card also has a "Running" count; the state is the tag.
+  await expect(region.locator('.ant-tag').getByText('Running', { exact: true })).toBeVisible();
 }
 
 /** Set by the guard test once its CT job exists; cancelled before the cleanup clears the guard. */
@@ -266,17 +279,10 @@ test('the memory guard holds a CT job while an X-ray job still runs, and release
     // line is shown even with the guard off).
     const headers = await adminHeaders(page.request);
     await expect
-      .poll(
-        async () => {
-          const res = await page.request.get('/api/v1/admin/resources', { headers });
-          if (!res.ok()) return null;
-          const body = (await res.json()) as {
-            workers: { role: string; minFreeMemoryBytes: number | null }[];
-          };
-          return body.workers.find((w) => w.role === 'ai')?.minFreeMemoryBytes ?? null;
-        },
-        { intervals: [1_000], timeout: WORKER_APPLIED_MS },
-      )
+      .poll(async () => (await aiWorkerReport(page.request, headers))?.minFreeMemoryBytes ?? null, {
+        intervals: [1_000],
+        timeout: WORKER_APPLIED_MS,
+      })
       .toBe(68719476736);
 
     await signInToDashboard(doctor, 'doctor');
@@ -333,6 +339,62 @@ test('the memory guard holds a CT job while an X-ray job still runs, and release
     await expect(
       doctor.getByText(/Waiting for the AI server to have enough free memory/),
     ).toHaveCount(0);
+    expect(doctorProblems).toEqual([]);
+  } finally {
+    await doctorContext.close();
+  }
+  expect(problems).toEqual([]);
+});
+
+test('threads set on the AI card reach the worker, and an X-ray job still finishes', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(600_000);
+  const problems = watchForErrors(page);
+  const doctorContext = await browser.newContext({
+    baseURL,
+    locale: 'en-US',
+    timezoneId: 'Pacific/Honolulu',
+    viewport: { width: 1600, height: 900 },
+  });
+  try {
+    const doctor = await doctorContext.newPage();
+    const doctorProblems = watchForErrors(doctor);
+
+    await signInToDashboard(page, 'admin');
+    await page.goto('/admin/resources');
+    const aiCard = page.getByRole('region', { name: /^AI jobs$/ });
+    await aiCard.getByLabel('Threads per job').fill('2');
+    await aiCard.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('AI settings saved')).toBeVisible();
+
+    // The worker has applied it once its heartbeat carries 2 threads.
+    const headers = await adminHeaders(page.request);
+    await expect
+      .poll(async () => (await aiWorkerReport(page.request, headers))?.threads ?? null, {
+        intervals: [1_000],
+        timeout: WORKER_APPLIED_MS,
+      })
+      .toBe(2);
+    await expect(
+      page.getByRole('region', { name: /AI worker \(CPU\)/ }).getByText('Threads per job: 2'),
+    ).toBeVisible({ timeout: WORKER_APPLIED_MS });
+
+    await signInToDashboard(doctor, 'doctor');
+    const caseId = await createCase(doctor, uniqueCode('E2E-THREADS'), 'end-to-end threads');
+    await upload(
+      doctor,
+      caseId,
+      { name: 'chest.png', mimeType: 'image/png', buffer: syntheticChestXray(512) },
+      'Image is ready',
+    );
+    await doctor.getByRole('button', { name: 'Run AI' }).click();
+    await expect(doctor).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
+    await expect(doctor.getByText('Done', { exact: true }).first()).toBeVisible({
+      timeout: 180_000,
+    });
     expect(doctorProblems).toEqual([]);
   } finally {
     await doctorContext.close();

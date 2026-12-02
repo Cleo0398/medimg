@@ -36,11 +36,13 @@ class FakeSegmenter:
 
     def __init__(self) -> None:
         self.seen: list[nib.Nifti1Image] = []
+        self.threads_seen: list[int | None] = []
 
     def prepare(self) -> None:
         pass
 
-    def segment(self, volume: nib.Nifti1Image) -> np.ndarray:
+    def segment(self, volume: nib.Nifti1Image, threads: int | None = None) -> np.ndarray:
+        self.threads_seen.append(threads)
         self.seen.append(volume)
         out = np.zeros(volume.shape, dtype=np.uint8)
         out[5:15, 5:15, 5:15] = ID["liver"]
@@ -71,11 +73,11 @@ def volume_file(tmp_path):
     return path
 
 
-def run(pipeline, volume_file, tmp_path):
+def run(pipeline, volume_file, tmp_path, threads=None):
     progress: list[int] = []
     workdir = tmp_path / "work"
     workdir.mkdir()
-    out = pipeline.run_file(volume_file, {}, progress.append, workdir)
+    out = pipeline.run_file(volume_file, {}, progress.append, workdir, threads=threads)
     return out, progress
 
 
@@ -156,9 +158,21 @@ def test_pipeline_outputs(volume_file, tmp_path):
     assert liver.centroid == pytest.approx((-center_ras[0], -center_ras[1], center_ras[2]))
 
 
+def test_pipeline_hands_the_thread_count_to_the_segmenter(volume_file, tmp_path):
+    segmenter = FakeSegmenter()
+    run(CtTotalSegPipeline(segmenter), volume_file, tmp_path, threads=2)
+    assert segmenter.threads_seen == [2]
+
+
+def test_pipeline_without_a_thread_count_passes_none(volume_file, tmp_path):
+    segmenter = FakeSegmenter()
+    run(CtTotalSegPipeline(segmenter), volume_file, tmp_path)
+    assert segmenter.threads_seen == [None]
+
+
 def test_segmenter_must_return_the_input_grid(volume_file, tmp_path):
     class WrongShape(FakeSegmenter):
-        def segment(self, volume):
+        def segment(self, volume, threads=None):
             return np.zeros((2, 2, 2), dtype=np.uint8)
 
     with pytest.raises(RuntimeError, match="shape"):

@@ -23,7 +23,7 @@ from typing import Any, Protocol
 
 import redis
 
-from worker.control import Control, ControlReader
+from worker.control import DEFAULT, Control, ControlReader
 from worker.errors import InvalidJobError, JobCancelled, JobError, classify
 from worker.logging_setup import job_context
 from worker.memory import MachineMemory
@@ -69,8 +69,9 @@ class Workload[JobT: Job](Protocol):
         """True for a heavy job that the free-memory guard may hold before it starts."""
         ...
 
-    def execute(self, job: JobT, progress: ProgressCallback) -> dict[str, Any]:
-        """Process the job and return the DONE payload. Exceptions become FAILED results."""
+    def execute(self, job: JobT, progress: ProgressCallback, control: Control) -> dict[str, Any]:
+        """Process the job and return the DONE payload. Exceptions become FAILED results.
+        `control` is the queue control read just before the job started."""
         ...
 
     def describe(self, job: JobT) -> dict[str, Any]:
@@ -463,6 +464,20 @@ class StreamConsumer[JobT: Job]:
             return
         self._start(entry_id, job)
 
+    def _job_control(self) -> Control:
+        """The control as it is right now, so a job enqueued just after a Save gets it. A Redis
+        error keeps the last value read."""
+        last = self.control_state or DEFAULT
+        if self.control is None:
+            return last
+        try:
+            state = self.control.read()
+        except redis.RedisError as exc:
+            log.warning("control unreadable before the job, using the last value: %s", exc)
+            return last
+        self.control_state = self.control.last
+        return state
+
     def _start(self, entry_id: str, job: JobT) -> None:
         progress = _Progress(self, job)
         started_at = time.monotonic()
@@ -470,6 +485,7 @@ class StreamConsumer[JobT: Job]:
             "job started",
             extra={**self.workload.describe(job), "attempt": job.attempt, "entryId": entry_id},
         )
+        control = self._job_control()
         self.record_start(entry_id)  # before STARTED: a crash from here on counts as a start
         self.emit(self.results.started(job.id, job.attempt, self.worker_id))
         with self.result_lock:
@@ -484,7 +500,7 @@ class StreamConsumer[JobT: Job]:
                 started_at,
             )
         try:
-            self._run(entry_id, job, progress, started_at)
+            self._run(entry_id, job, progress, started_at, control)
         finally:
             self.current = None
 
@@ -498,9 +514,11 @@ class StreamConsumer[JobT: Job]:
             self.current = None
             return True
 
-    def _run(self, entry_id: str, job: JobT, progress: _Progress, started_at: float) -> None:
+    def _run(
+        self, entry_id: str, job: JobT, progress: _Progress, started_at: float, control: Control
+    ) -> None:
         try:
-            payload = self.workload.execute(job, progress)
+            payload = self.workload.execute(job, progress, control)
             self.raise_if_cancelled(job)
         except JobCancelled:
             log.info("job cancelled while running, acking without result")

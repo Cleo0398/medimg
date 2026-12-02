@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import math
 import multiprocessing
-import os
 import threading
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -20,6 +18,7 @@ import nibabel as nib
 import numpy as np
 
 from worker.errors import BadInputError
+from worker.threads import available_cpus
 
 log = logging.getLogger(__name__)
 
@@ -47,21 +46,7 @@ class Segmenter(Protocol):
         """Import the model code and check that the weights are present."""
         ...
 
-    def segment(self, volume: nib.Nifti1Image) -> np.ndarray: ...
-
-
-def available_cpus() -> int:
-    """CPUs this process may use: the cgroup v2 quota (`docker --cpus`) when set, else affinity."""
-    try:
-        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
-        if quota != "max":
-            return max(1, math.ceil(int(quota) / int(period)))
-    except (OSError, ValueError):
-        pass
-    try:
-        return max(1, len(os.sched_getaffinity(0)))
-    except AttributeError:  # not Linux
-        return max(1, os.cpu_count() or 1)
+    def segment(self, volume: nib.Nifti1Image, threads: int | None = None) -> np.ndarray: ...
 
 
 @contextlib.contextmanager
@@ -133,7 +118,7 @@ class TotalSegmentatorRunner:
                 return "gpu"
         return "cpu"
 
-    def segment(self, volume: nib.Nifti1Image) -> np.ndarray:
+    def segment(self, volume: nib.Nifti1Image, threads: int | None = None) -> np.ndarray:
         from totalsegmentator.python_api import totalsegmentator
 
         grid = grid_voxels(volume)
@@ -145,7 +130,7 @@ class TotalSegmentatorRunner:
                 f"{self._max_grid_voxels * FAST_SPACING_MM**3 / 1e6:.0f} litres)"
             )
         self.prepare()
-        threads = self._threads or available_cpus()
+        threads = threads or self._threads or available_cpus()
         log.info(
             "running TotalSegmentator",
             extra={"device": self.device(), "threads": threads, "gridVoxels": grid},

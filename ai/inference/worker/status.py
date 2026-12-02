@@ -3,17 +3,35 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from worker.memory import MachineMemory
 from worker.resources import ResourceMeter
 from worker.stream_consumer import StreamConsumer
+from worker.threads import ThreadPolicy
+
+if TYPE_CHECKING:
+    from worker.consumer import JobConsumer
 
 
 def omp_threads() -> int | None:
     value = os.environ.get("OMP_NUM_THREADS", "")
     return int(value) if value.isdigit() else None
+
+
+def ai_threads_reporter(consumer: JobConsumer, policy: ThreadPolicy) -> Callable[[], int | None]:
+    """The AI worker's `threads`: the running job's count, else what the next job would get."""
+
+    def report() -> int | None:
+        running = consumer.ai_workload.running_threads
+        if running is not None:
+            return running
+        state = consumer.control_state
+        return policy.next_job(state.threads if state else None)
+
+    return report
 
 
 class WorkerStatus:
@@ -27,7 +45,9 @@ class WorkerStatus:
         kind: str | None,
         meter: ResourceMeter | None = None,
         memory: MachineMemory | None = None,
+        threads: Callable[[], int | None] = omp_threads,
     ) -> None:
+        self._threads = threads
         self._consumer = consumer
         self._worker_id = worker_id
         self._role = role
@@ -79,7 +99,7 @@ class WorkerStatus:
             ],
             "machineMemory": self._machine_memory(),
             **self._meter.sample().to_json(),
-            "threads": omp_threads(),
+            "threads": self._threads(),
             "startedAt": self._started_at.isoformat(timespec="seconds"),
             "reportedAt": datetime.now(UTC).isoformat(timespec="seconds"),
         }
