@@ -27,6 +27,9 @@ import com.medimg.prediction.domain.JobStatus;
 import com.medimg.prediction.domain.PredictionJob;
 import com.medimg.prediction.infrastructure.AiModelRepository;
 import com.medimg.prediction.infrastructure.PredictionJobRepository;
+import com.medimg.workers.application.PauseState;
+import com.medimg.workers.application.WorkerControl;
+import com.medimg.workers.application.WorkerQueue;
 
 class JobWatchdogTest {
 
@@ -39,9 +42,14 @@ class JobWatchdogTest {
     private final PredictionProperties props = new PredictionProperties(3, List.of(Duration.ofSeconds(30)),
             Duration.ofMinutes(2), Duration.ofMinutes(20), Duration.ofMinutes(30), Duration.ofSeconds(15),
             Duration.ofMinutes(30));
+    private final WorkerControl control = mock(WorkerControl.class);
     private final JobWatchdog watchdog = new JobWatchdog(jobs, models, outbox, results, props,
             new TransactionTemplate(mock(PlatformTransactionManager.class)), mock(ApplicationEventPublisher.class),
-            Clock.fixed(NOW, ZoneOffset.UTC));
+            Clock.fixed(NOW, ZoneOffset.UTC), control);
+
+    JobWatchdogTest() {
+        when(control.pauseState(WorkerQueue.AI)).thenReturn(new PauseState(false, null));
+    }
 
     @Test
     void jobNoWorkerTookFailsAndLosesItsUnpublishedDispatch() {
@@ -65,6 +73,46 @@ class JobWatchdogTest {
 
         verify(results).timeout(eq(slow2d), anyString());
         verify(results, never()).timeout(eq(running3d), anyString());
+    }
+
+    @Test
+    void queuedJobsAreLeftAloneWhileTheAiQueueIsPaused() {
+        when(control.pauseState(WorkerQueue.AI)).thenReturn(new PauseState(true, null));
+        PredictionJob job = job(NOW.minus(Duration.ofHours(2)));
+        when(jobs.findByStatusAndQueuedAtBefore(eq(JobStatus.QUEUED), any())).thenReturn(List.of(job));
+
+        watchdog.watchdog();
+
+        assertThat(job.getStatus()).isEqualTo(JobStatus.QUEUED);
+        verify(outbox, never()).discardPending(any());
+    }
+
+    @Test
+    void waitIsCountedFromTheLastResume() {
+        PredictionJob recent = job(NOW.minus(Duration.ofHours(2)));
+        PredictionJob old = job(NOW.minus(Duration.ofHours(2)));
+        when(jobs.findByStatusAndQueuedAtBefore(eq(JobStatus.QUEUED), any())).thenReturn(List.of(recent, old));
+
+        when(control.pauseState(WorkerQueue.AI)).thenReturn(new PauseState(false, NOW.minus(Duration.ofMinutes(10))));
+        watchdog.watchdog();
+        assertThat(recent.getStatus()).isEqualTo(JobStatus.QUEUED);
+        assertThat(old.getStatus()).isEqualTo(JobStatus.QUEUED);
+
+        when(control.pauseState(WorkerQueue.AI)).thenReturn(new PauseState(false, NOW.minus(Duration.ofMinutes(31))));
+        watchdog.watchdog();
+        assertThat(recent.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(recent.getErrorMessage()).contains("No AI worker");
+    }
+
+    @Test
+    void crashedRunningJobStillTimesOutDuringAPause() {
+        when(control.pauseState(WorkerQueue.AI)).thenReturn(new PauseState(true, null));
+        PredictionJob slow = running(Duration.ofMinutes(3), false);
+        when(jobs.findByStatusAndStartedAtBefore(eq(JobStatus.RUNNING), any())).thenReturn(List.of(slow));
+
+        watchdog.watchdog();
+
+        verify(results).timeout(eq(slow), anyString());
     }
 
     private PredictionJob job(Instant queuedAt) {

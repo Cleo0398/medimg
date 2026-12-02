@@ -16,10 +16,16 @@ import com.medimg.prediction.domain.JobStatus;
 import com.medimg.prediction.domain.PredictionJob;
 import com.medimg.prediction.infrastructure.AiModelRepository;
 import com.medimg.prediction.infrastructure.PredictionJobRepository;
+import com.medimg.workers.application.PauseState;
+import com.medimg.workers.application.WorkerControl;
+import com.medimg.workers.application.WorkerQueue;
 
 /**
  * Fails jobs whose worker went silent: RUNNING too long → retryable failure (the retry is dispatched through the
  * outbox); QUEUED too long (no worker took it) → failure, and a dispatch that was never published is dropped.
+ * <p>
+ * Time the AI queue is paused does not count as waiting: nothing fails while it is paused, and the wait is measured
+ * from the last resume. RUNNING jobs are checked as always (a worker that crashed during a pause is still found).
  */
 @Component
 class JobWatchdog {
@@ -34,9 +40,10 @@ class JobWatchdog {
     private final TransactionTemplate tx;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final WorkerControl control;
 
     JobWatchdog(PredictionJobRepository jobs, AiModelRepository models, JobOutbox outbox, ResultHandler results,
-                PredictionProperties props, TransactionTemplate tx, ApplicationEventPublisher events, Clock clock) {
+                PredictionProperties props, TransactionTemplate tx, ApplicationEventPublisher events, Clock clock, WorkerControl control) {
         this.jobs = jobs;
         this.models = models;
         this.outbox = outbox;
@@ -45,6 +52,7 @@ class JobWatchdog {
         this.tx = tx;
         this.events = events;
         this.clock = clock;
+        this.control = control;
     }
 
     @Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
@@ -58,7 +66,14 @@ class JobWatchdog {
                 results.timeout(job, "Worker did not finish within " + timeout.toMinutes() + " min");
             }
         }
+        PauseState ai = control.pauseState(WorkerQueue.AI);
+        if (ai.paused()) {
+            return;
+        }
         for (PredictionJob job : jobs.findByStatusAndQueuedAtBefore(JobStatus.QUEUED, now.minus(props.queuedTimeout()))) {
+            if (ai.waitingSince(job.getQueuedAt()).plus(props.queuedTimeout()).isAfter(now)) {
+                continue;
+            }
             tx.executeWithoutResult(s -> jobs.findById(job.getId())
                     .filter(j -> j.getStatus() == JobStatus.QUEUED && j.getAttempt() == job.getAttempt())
                     .ifPresent(j -> {
