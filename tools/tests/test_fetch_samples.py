@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import io
 import json
+import re
 import struct
 import tempfile
 import threading
 import unittest
+import urllib.error
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 import fetch_samples as fs
 
@@ -180,6 +185,232 @@ class HttpRangeSourceTest(unittest.TestCase):
         source = fs.HttpRangeSource(self.serve(honour_range=False), retries=0)
         with self.assertRaises(fs.ZipFormatError):
             _ = source.size
+
+
+# ---------------------------------------------------------------------- chest X-rays
+
+
+def make_xray_zip(images: dict[str, bytes], folder: str = "images/") -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(folder, b"")
+        for image_id, data in images.items():
+            zf.writestr(f"{folder}{image_id}.png", data, compress_type=zipfile.ZIP_STORED)
+    return buf.getvalue()
+
+
+def make_sample(image_id: str, data: bytes, label: str = "Cardiomegaly") -> fs.XraySample:
+    return fs.XraySample(
+        image_id=image_id,
+        label=label,
+        finding=label.lower(),
+        age=70,
+        sex="F",
+        view="PA",
+        size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+    )
+
+
+class XrayTableTest(unittest.TestCase):
+    def test_pinned_table_rules(self):
+        samples = fs.XRAY_SAMPLES
+        self.assertTrue(3 <= len(samples) <= 5)
+        ids = [s.image_id for s in samples]
+        self.assertEqual(len(set(ids)), len(ids))
+        for s in samples:
+            self.assertRegex(s.image_id, r"^\d{8}_\d{3}$")
+            self.assertRegex(s.sha256, r"^[0-9a-f]{64}$")
+            self.assertEqual(s.view, "PA")
+            self.assertGreaterEqual(s.age, 18)
+        no_finding = [s for s in samples if s.label == "No Finding"]
+        self.assertEqual(len(no_finding), 1)
+        self.assertEqual(no_finding[0].finding, "no finding")
+        others = [s.label for s in samples if s.label != "No Finding"]
+        self.assertEqual(len(set(others)), len(others))
+        self.assertLess(sum(s.size for s in samples), 10_000_000)
+
+    def test_pinned_urls(self):
+        self.assertIn(fs.XRAY_REVISION, fs.XRAY_ARCHIVE_URL)
+        self.assertTrue(fs.XRAY_ARCHIVE_URL.endswith("/data/images/images_001.zip"))
+
+
+class _NoReadSource:
+    """A source that must not be touched."""
+
+    size = 0
+
+    def read(self, offset, length):
+        raise AssertionError("the source was read")
+
+    def stream(self, offset, length):
+        raise AssertionError("the source was streamed")
+
+
+class XrayFetchTest(unittest.TestCase):
+    def setUp(self):
+        self.data = {"00000001_000": b"PNG fake one" * 50, "00000002_000": b"PNG two" * 70}
+        self.source = fs.BytesSource(make_xray_zip(self.data))
+        self.sample = make_sample("00000001_000", self.data["00000001_000"])
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dest = Path(tmp.name)
+        self.target = self.dest / "cxr-00000001_000" / "xray.png"
+
+    def members(self, *samples):
+        return fs.find_xray_members(fs.read_entries(self.source), list(samples or [self.sample]))
+
+    def fetch(self, source=None, sample=None, members=None) -> bool:
+        sample = sample or self.sample
+        with contextlib.redirect_stdout(io.StringIO()):
+            return fs.fetch_xray(
+                source or self.source,
+                members if members is not None else self.members(sample),
+                sample,
+                self.dest,
+            )
+
+    def test_member_found_by_file_name_in_any_folder(self):
+        for folder in ("images/", "a/b/", ""):
+            source = fs.BytesSource(make_xray_zip(self.data, folder))
+            found = fs.find_xray_members(fs.read_entries(source), [self.sample])
+            self.assertEqual(found[self.sample.image_id].name, f"{folder}00000001_000.png")
+
+    def test_missing_member_names_the_image(self):
+        ghost = make_sample("00000009_000", b"x")
+        with self.assertRaisesRegex(fs.XrayFetchError, "00000009_000"):
+            self.members(ghost)
+
+    def test_fetch_writes_png_and_meta(self):
+        self.assertTrue(self.fetch())
+        self.assertEqual(self.target.read_bytes(), self.data["00000001_000"])
+        meta = json.loads((self.target.parent / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta, fs.xray_meta(self.sample))
+        self.assertEqual(sorted(meta), ["age", "finding", "image_id", "label", "sex", "view"])
+
+    def test_second_run_reads_nothing(self):
+        self.fetch()
+        before = self.target.read_bytes()
+        self.assertFalse(self.fetch(source=_NoReadSource(), members={}))
+        self.assertEqual(self.target.read_bytes(), before)
+
+    def test_wrong_file_on_disk_is_downloaded_again(self):
+        self.target.parent.mkdir(parents=True)
+        self.target.write_bytes(b"not the right bytes")
+        self.assertTrue(self.fetch())
+        self.assertEqual(self.target.read_bytes(), self.data["00000001_000"])
+
+    def test_checksum_mismatch_deletes_file_and_names_sample(self):
+        wrong = fs.XraySample(**{**self.sample.__dict__, "sha256": "0" * 64})
+        with self.assertRaisesRegex(fs.ChecksumError, "00000001_000"):
+            self.fetch(sample=wrong, members=self.members(self.sample))
+        self.assertFalse(self.target.exists())
+        self.assertFalse(self.target.with_name("xray.png.part").exists())
+
+    def test_xray_attribution(self):
+        samples = [self.sample, make_sample("00000002_000", self.data["00000002_000"], "Mass")]
+        text = fs.xray_attribution(samples)
+        for needle in (
+            "NIH Clinical Center",
+            fs.NIH_URL,
+            "There are no restrictions on the use of the NIH chest x-ray images",
+            "CVPR 2017",
+            "10.1109/CVPR.2017.369",
+            f"{fs.XRAY_REPO_URL}/tree/{fs.XRAY_REVISION}",
+        ):
+            self.assertIn(needle, text)
+        for s in samples:
+            self.assertEqual(len(re.findall(rf"^\| {s.image_id} \|", text, re.M)), 1)
+
+
+class FetchMainTest(unittest.TestCase):
+    def setUp(self):
+        self.images = {"00000001_000": b"PNG one" * 40, "00000002_000": b"PNG two" * 60}
+        self.samples = (
+            make_sample("00000001_000", self.images["00000001_000"], "No Finding"),
+            make_sample("00000002_000", self.images["00000002_000"], "Mass"),
+        )
+        patcher = mock.patch.object(fs, "XRAY_SAMPLES", self.samples)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.xray_zip = make_xray_zip(self.images)
+        self.sources: dict[str, object] = {
+            fs.ARCHIVE_URL: fs.BytesSource(make_zip()),
+            fs.XRAY_ARCHIVE_URL: fs.BytesSource(self.xray_zip),
+        }
+        self.opened: list[str] = []
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dest = Path(tmp.name)
+
+    def open_source(self, url: str):
+        self.opened.append(url)
+        source = self.sources[url]
+        if isinstance(source, Exception):
+            raise source
+        return source
+
+    def run_main(self, *args: str, xray_bytes: int | None = None) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["--dest", str(self.dest), "--subjects", "s0001", *args]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = fs.main(
+                argv,
+                open_source=self.open_source,
+                xray_bytes=len(self.xray_zip) if xray_bytes is None else xray_bytes,
+            )
+        return code, out.getvalue(), err.getvalue()
+
+    def test_only_xray_never_opens_the_ct_archive(self):
+        code, _, _ = self.run_main("--only", "xray")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [fs.XRAY_ARCHIVE_URL])
+        self.assertTrue((self.dest / "ATTRIBUTION-xray.md").is_file())
+        self.assertFalse((self.dest / "ATTRIBUTION.md").exists())
+        self.assertTrue((self.dest / "cxr-00000001_000" / "xray.png").is_file())
+
+    def test_only_ct_never_opens_the_xray_archive(self):
+        code, _, _ = self.run_main("--only", "ct")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [fs.ARCHIVE_URL])
+        self.assertTrue((self.dest / "s0001" / "ct.nii.gz").is_file())
+        self.assertFalse((self.dest / "ATTRIBUTION-xray.md").exists())
+
+    def test_mirror_down_keeps_the_cts_and_exits_1(self):
+        self.sources[fs.XRAY_ARCHIVE_URL] = urllib.error.URLError("mirror is down")
+        code, _, err = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertTrue((self.dest / "s0001" / "ct.nii.gz").is_file())
+        self.assertIn(fs.XRAY_ARCHIVE_URL, err)
+        self.assertIn("X-ray samples", err)
+
+    def test_archive_size_change_means_revision_gone(self):
+        code, _, err = self.run_main(xray_bytes=len(self.xray_zip) + 1)
+        self.assertEqual(code, 1)
+        self.assertIn("no longer served", err)
+        self.assertIn(fs.XRAY_ARCHIVE_URL, err)
+        self.assertFalse(list(self.dest.glob("cxr-*/xray.png")))
+
+    def test_checksum_failure_exits_1_and_names_sample(self):
+        wrong = fs.XraySample(**{**self.samples[1].__dict__, "sha256": "f" * 64})
+        with mock.patch.object(fs, "XRAY_SAMPLES", (self.samples[0], wrong)):
+            code, _, err = self.run_main("--only", "xray")
+        self.assertEqual(code, 1)
+        self.assertIn("00000002_000", err)
+        self.assertFalse((self.dest / "cxr-00000002_000" / "xray.png").exists())
+
+    def test_default_runs_ct_then_xray(self):
+        code, _, _ = self.run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [fs.ARCHIVE_URL, fs.XRAY_ARCHIVE_URL])
+
+    def test_second_run_does_not_open_the_xray_archive(self):
+        self.run_main("--only", "xray")
+        self.opened.clear()
+        code, out, _ = self.run_main("--only", "xray")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [])
+        self.assertIn("already present", out)
 
 
 if __name__ == "__main__":

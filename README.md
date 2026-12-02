@@ -86,7 +86,7 @@ backend/core-service/   Spring Boot API (Gradle), Flyway migrations, Dockerfile
 ai/inference/           Python worker (AI and ingest roles), pytest suite, Dockerfile (runtime and test targets)
 frontend/               React SPA (Vite), Playwright smoke test, Nginx Dockerfile
 deploy/                 docker-compose.yml, PostgreSQL init scripts, SeaweedFS S3 identities
-tools/                  fetch and seed the sample CT scans
+tools/                  fetch and seed the sample CT scans and chest X-rays
 .github/workflows/      CI: backend, ai-worker, tools and frontend jobs, each run when its directory changes
 ```
 
@@ -160,19 +160,26 @@ docker compose -f deploy/docker-compose.yml exec postgres psql -U postgres -d me
 
 Without it core-service stops at V9 with `permission denied to create extension "pg_trgm"`.
 
-### Sample CT scans
+### Sample cases
 
-Two CT scans from the TotalSegmentator dataset can be fetched (about 65 MB; only the needed files are downloaded from
-the 3.2 GB archive) and loaded into a running stack as sample cases:
+Two CT scans from the TotalSegmentator dataset (about 65 MB; only the needed files are downloaded from the 3.2 GB
+archive) and three chest X-rays from the NIH ChestX-ray14 set (under 10 MB) can be fetched and loaded into a running
+stack as sample cases:
 
 ```bash
-python tools/fetch_samples.py                                               # -> data/samples/ (git-ignored)
-python tools/seed_samples.py --base-url http://localhost:8088 --segment     # upload, mark as samples, segment
+python tools/fetch_samples.py                                               # CTs and X-rays -> data/samples/ (git-ignored)
+python tools/fetch_samples.py --only xray                                   # just the X-rays
+python tools/seed_samples.py --base-url http://localhost:8088 --analyse     # upload, mark as samples, run the AI
+python tools/seed_samples.py --only xray --analyse                          # just the X-rays: quick
 ```
 
-The seed script logs in as `admin`, uploads each scan, marks the case as a sample (with its source and licence) and,
-with `--segment`, runs the organ segmentation so the results are ready. Every role then finds them under
-**Sample cases** (`/samples`).
+The seed script logs in as `admin`, uploads each sample, marks the case as a sample (with its source and licence) and,
+with `--analyse`, runs the AI so the results are ready: organ segmentation for CTs, the chest X-ray model for X-rays.
+`--segment` still works as another name for `--analyse`. Every role then finds the samples under **Sample cases**
+(`/samples`).
+
+The X-ray labels were mined from the radiology report text by a program, so they are not confirmed diagnoses. Each
+X-ray sample says so in its description.
 
 ### Option B: development mode
 
@@ -297,6 +304,14 @@ Only public or anonymised data.
 - Sample CT scans: TotalSegmentator dataset, small subset ([Zenodo 10047263](https://zenodo.org/records/10047263)),
   CC BY 4.0 – Wasserthal J. et al., *TotalSegmentator: Robust Segmentation of 104 Anatomic Structures in CT Images*,
   Radiology: Artificial Intelligence, 2023.
+- Sample chest X-rays: NIH ChestX-ray14, data provided by the NIH Clinical Center. The NIH download site is
+  [nihcc.app.box.com/v/ChestXray-NIHCC](https://nihcc.app.box.com/v/ChestXray-NIHCC). NIH states that "there are no
+  restrictions on the use of the NIH chest x-ray images", and asks for a link to that site, a citation of the paper
+  and an acknowledgement of the NIH Clinical Center. Citation: Wang X., Peng Y., Lu L., Lu Z., Bagheri M., Summers R. M.,
+  *ChestX-ray8: Hospital-scale Chest X-ray Database and Benchmarks on Weakly-Supervised Classification and Localization
+  of Common Thorax Diseases*, IEEE CVPR 2017. The files are downloaded from a Hugging Face mirror of the set
+  (`alkzar90/NIH-Chest-X-ray-dataset`), pinned at one revision. The labels were mined from report text by a program, so
+  they are not confirmed diagnoses.
 - Check the licence of each dataset before any non-research use.
 
 ## License

@@ -4,7 +4,16 @@ import { http as mock, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import type { SampleCaseDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
-import { admin, ctStudy, researcher, sampleCases, SEG_JOB_ID, tokens } from '@/test/fixtures';
+import {
+  admin,
+  ctStudy,
+  doctor,
+  researcher,
+  sampleCases,
+  SEG_JOB_ID,
+  tokens,
+  xraySampleCase,
+} from '@/test/fixtures';
 import { LocationProbe, renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import SamplesPage from './SamplesPage';
@@ -83,6 +92,34 @@ describe('SamplesPage', () => {
       '/studies/13131313-1313-4131-8131-131313131313',
     );
     expect(screen.getByTestId('location').textContent).not.toContain('job=');
+  });
+
+  it.each([
+    ['a doctor', doctor],
+    ['a researcher', researcher],
+  ])('shows a 2D X-ray sample as analysed, not segmented, for %s', async (_who, user) => {
+    const click = userEvent.setup();
+    useAuthStore.getState().setSession(tokens('acc', 'ref', user));
+    renderSamples([...sampleCases, xraySampleCase]);
+
+    await screen.findByRole('heading', { name: xraySampleCase.title });
+    const xray = card(xraySampleCase.title);
+    expect(xray.getByText('CR · 2D image')).toBeInTheDocument();
+    expect(xray.getByText(`Source: ${xraySampleCase.source}`)).toBeInTheDocument();
+    expect(xray.getByText('AI result available')).toBeInTheDocument();
+    expect(xray.queryByText('Segmented')).not.toBeInTheDocument();
+
+    const ct = card('Abdominal CT, 2 mm');
+    expect(ct.getByText('CT · NIfTI')).toBeInTheDocument();
+    expect(ct.getByText('Segmented')).toBeInTheDocument();
+
+    const study = xraySampleCase.studies[0];
+    await click.click(
+      screen.getByRole('button', { name: `Open ${xraySampleCase.title} (CR) in the viewer` }),
+    );
+    expect(await screen.findByTestId('location')).toHaveTextContent(
+      `/studies/${study?.studyId}?job=${study?.latestPrediction?.jobId}`,
+    );
   });
 
   it('says when there are no samples, with a hint for admins only', async () => {

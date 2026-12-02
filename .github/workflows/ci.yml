@@ -27,6 +27,7 @@ jobs:
       frontend: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.frontend == 'true' }}
       tools: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.tools == 'true' }}
       stack: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.stack == 'true' }}
+      samples: ${{ steps.filter.outputs.samples == 'true' }}
     steps:
       - id: scope
         run: echo "full=${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}" >> "$GITHUB_OUTPUT"
@@ -52,6 +53,13 @@ jobs:
               - .github/workflows/ci.yml
             tools:
               - tools/**
+              - .github/workflows/ci.yml
+            samples:
+              - tools/fetch_samples.py
+              - ai/inference/worker/pipelines/**
+              - ai/inference/scripts/**
+              - ai/inference/pyproject.toml
+              - ai/inference/Dockerfile
               - .github/workflows/ci.yml
             stack:
               - backend/core-service/**
@@ -112,6 +120,56 @@ jobs:
       - name: Lint and all tests, including the real models
         if: needs.changes.outputs.full == 'true'
         run: docker run --rm medimg-ai-worker:test sh -c "ruff check . && ruff format --check . && python -m pytest -q"
+
+  # The sample chest X-rays through the real model: every abnormal one must show its NIH label as
+  # a finding above the display threshold. The scores go to the job summary, the heatmaps to an
+  # artifact. Needs the weights and torch, so it runs in the ai-worker test image.
+  samples:
+    needs: changes
+    if: needs.changes.outputs.samples == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: docker/setup-buildx-action@v4
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: ai/inference
+          target: test
+          tags: medimg-ai-worker:test
+          load: true
+          cache-from: type=gha,scope=ai-worker
+      - name: Fetch the X-ray samples
+        run: python tools/fetch_samples.py --only xray --dest "$RUNNER_TEMP/samples"
+      - name: Score the samples with the model
+        run: |
+          mkdir -p "$RUNNER_TEMP/heatmaps"
+          chmod 777 "$RUNNER_TEMP/heatmaps"
+          set -o pipefail
+          docker run --rm \
+            -v "$RUNNER_TEMP/samples:/samples:ro" \
+            -v "$RUNNER_TEMP/heatmaps:/out" \
+            medimg-ai-worker:test \
+            sh -c 'python -m scripts.score_samples --out /out /samples/cxr-*/xray.png'
+      - name: Score table
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/heatmaps/summary.md" ]; then
+            { echo "### X-ray samples: model findings"; echo; cat "$RUNNER_TEMP/heatmaps/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: sample-heatmaps
+          path: ${{ runner.temp }}/heatmaps
+          if-no-files-found: warn
 
   tools:
     needs: changes

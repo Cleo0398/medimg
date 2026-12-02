@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""Download sample CT volumes from the TotalSegmentator small subset without fetching the archive.
+"""Download sample CT volumes and chest X-rays without fetching the big archives.
 
-The subset is one 3.2 GB ZIP on Zenodo (record 10047263, CC BY 4.0). This script reads the ZIP
-central directory with HTTP Range requests and extracts only the chosen members, so a run
-transfers a few hundred MB instead of the whole archive. Each subject's row of the dataset's
-meta.csv is saved next to its CT as `meta.json` (seed_samples.py describes the sample with it).
+The CTs come from the TotalSegmentator small subset, one 3.2 GB ZIP on Zenodo (record 10047263,
+CC BY 4.0). This script reads the ZIP central directory with HTTP Range requests and extracts only
+the chosen members, so a run transfers a few hundred MB instead of the whole archive. Each
+subject's row of the dataset's meta.csv is saved next to its CT as `meta.json` (seed_samples.py
+describes the sample with it).
 
-    python tools/fetch_samples.py                  # default subjects -> data/samples/<id>/ct.nii.gz
-    python tools/fetch_samples.py --list           # every subject with its study type and CT size
+Three chest X-rays come the same way from the NIH ChestX-ray14 images, read from a Hugging Face
+mirror pinned at one revision (no restrictions on use, attribution required). Only the chosen PNG
+files are read (under 10 MB in all), and each one is checked against a SHA-256 pinned below.
+
+    python tools/fetch_samples.py                  # CTs and X-rays -> data/samples/
+    python tools/fetch_samples.py --only xray      # just the X-rays: data/samples/cxr-<id>/xray.png
+    python tools/fetch_samples.py --only ct        # just the CTs: data/samples/<id>/ct.nii.gz
+    python tools/fetch_samples.py --list           # every CT subject with its study type and size
     python tools/fetch_samples.py --subjects s0058 s0513 --dest /tmp/samples
 
 Standard library only (Python 3.12+).
@@ -17,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import re
@@ -26,7 +34,7 @@ import time
 import urllib.error
 import urllib.request
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -37,6 +45,15 @@ ARCHIVE_URL = (
 RECORD_URL = "https://zenodo.org/records/10047263"
 DATASET_DOI = "10.5281/zenodo.10047263"
 PAPER_DOI = "10.1148/ryai.230024"
+
+# NIH ChestX-ray14, read from a mirror pinned at one revision. The archive's byte size is checked,
+# so a changed or removed revision is reported instead of silently serving other images.
+XRAY_REVISION = "36778e3b0e4f4b4fad31d1728d6190f3eda5b543"
+XRAY_REPO_URL = "https://huggingface.co/datasets/alkzar90/NIH-Chest-X-ray-dataset"
+XRAY_ARCHIVE_URL = f"{XRAY_REPO_URL}/resolve/{XRAY_REVISION}/data/images/images_001.zip"
+XRAY_ARCHIVE_BYTES = 2_010_553_014
+NIH_URL = "https://nihcc.app.box.com/v/ChestXray-NIHCC"
+NIH_PAPER_DOI = "10.1109/CVPR.2017.369"
 
 # Chosen with --list: together they cover chest and abdomen, and each CT is well under 150 MB.
 DEFAULT_SUBJECTS = ("s0011", "s0965")
@@ -59,6 +76,8 @@ _LOCAL_SIG = b"PK\x03\x04"
 _MAX_EOCD_SEARCH = _EOCD.size + 0xFFFF  # the EOCD comment is at most 64 KiB
 
 STORED, DEFLATED = 0, 8
+
+OpenSource = Callable[[str], "RangeSource"]
 
 
 class ZipFormatError(Exception):
@@ -379,22 +398,178 @@ def attribution(subjects: list[Subject]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--subjects", nargs="+", default=list(DEFAULT_SUBJECTS), metavar="ID")
-    parser.add_argument("--dest", type=Path, default=DEFAULT_DEST)
-    parser.add_argument("--url", default=ARCHIVE_URL)
-    parser.add_argument("--list", action="store_true", help="list subjects and exit")
-    args = parser.parse_args(argv)
+# ---------------------------------------------------------------------- chest X-rays
 
-    source = HttpRangeSource(args.url)
+
+@dataclass(frozen=True)
+class XraySample:
+    """One pinned NIH ChestX-ray14 image. `label` is NIH's text-mined label, not a diagnosis."""
+
+    image_id: str
+    label: str
+    finding: str
+    age: int
+    sex: str
+    view: str
+    size: int
+    sha256: str
+
+
+# Frontal (PA) views of adults, one NIH label each, from images_001.zip. NIH labels are mined from
+# the radiology reports, so they are not confirmed diagnoses. The images carry only the usual
+# L or R marker, which may carry the technologist's initials: no names, dates or ID numbers.
+XRAY_SAMPLES = (
+    XraySample(
+        "00000190_000",
+        "No Finding",
+        "no finding",
+        29,
+        "M",
+        "PA",
+        374_080,
+        "48092ad7a0fe977ebc9a5bea91e14103d00f7a583f76adfc70c7c753dc92ad9f",
+    ),
+    XraySample(
+        "00000045_000",
+        "Cardiomegaly",
+        "cardiomegaly",
+        70,
+        "F",
+        "PA",
+        348_924,
+        "815f65b031b78c53872d14c76c23c82202b0c076b1819290aa4309fabefb6208",
+    ),
+    XraySample(
+        "00000025_000",
+        "Effusion",
+        "effusion",
+        71,
+        "M",
+        "PA",
+        412_810,
+        "0b0292a56e824b1e1b0b3fb1ad77eebf76b615e2499a4e774f212d34021e4ab5",
+    ),
+)
+
+
+class XrayFetchError(Exception):
+    """An X-ray sample could not be fetched (missing member, bad checksum, revision gone)."""
+
+
+class ChecksumError(XrayFetchError):
+    """A downloaded X-ray does not match its pinned SHA-256."""
+
+
+def find_xray_members(
+    entries: list[ZipEntry], samples: Sequence[XraySample]
+) -> dict[str, ZipEntry]:
+    """The archive member of each sample, found by file name whatever folder it sits in."""
+    by_file = {e.name.rsplit("/", 1)[-1]: e for e in entries}
+    found: dict[str, ZipEntry] = {}
+    for sample in samples:
+        entry = by_file.get(f"{sample.image_id}.png")
+        if entry is None:
+            raise XrayFetchError(f"{sample.image_id}.png is not in the archive")
+        found[sample.image_id] = entry
+    return found
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(CHUNK), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def xray_meta(sample: XraySample) -> dict[str, str | int]:
+    """What seed_samples.py needs to describe the sample (saved as `meta.json`)."""
+    return {
+        "image_id": sample.image_id,
+        "label": sample.label,
+        "finding": sample.finding,
+        "age": sample.age,
+        "sex": sample.sex,
+        "view": sample.view,
+    }
+
+
+def xray_path(dest: Path, sample: XraySample) -> Path:
+    return dest / f"cxr-{sample.image_id}" / "xray.png"
+
+
+def xray_present(dest: Path, sample: XraySample) -> bool:
+    path = xray_path(dest, sample)
+    return path.is_file() and sha256_file(path) == sample.sha256
+
+
+def fetch_xray(
+    source: RangeSource | None, members: dict[str, ZipEntry], sample: XraySample, dest: Path
+) -> bool:
+    """Make `dest/cxr-<id>/xray.png` match the pinned SHA-256. Returns False when it already did
+    (nothing is read from `source`). A download that does not match is deleted and raises
+    ChecksumError."""
+    path = xray_path(dest, sample)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (path.parent / "meta.json").write_text(
+        json.dumps(xray_meta(sample), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    if xray_present(dest, sample):
+        print(f"{sample.image_id}: already present ({path})")
+        return False
+    entry = members.get(sample.image_id)
+    if entry is None or source is None:
+        raise XrayFetchError(f"{sample.image_id}.png is not in the archive")
+    print(f"{sample.image_id}: downloading {entry.compressed_size / 1e3:.0f} kB -> {path}")
+    extract_member(source, entry, path)
+    actual = sha256_file(path)
+    if actual != sample.sha256:
+        path.unlink(missing_ok=True)
+        raise ChecksumError(
+            f"{sample.image_id}: SHA-256 is {actual}, pinned {sample.sha256}; file deleted"
+        )
+    return True
+
+
+def xray_attribution(samples: Sequence[XraySample]) -> str:
+    lines = [
+        "# Chest X-ray attribution",
+        "",
+        "The chest X-rays in this folder are unmodified PNG files from the **NIH ChestX-ray14**",
+        "dataset (also called ChestX-ray8). The data provider is the **NIH Clinical Center**.",
+        "`tools/fetch_samples.py` downloaded them from a mirror pinned at one revision.",
+        "",
+        f"- NIH download site: {NIH_URL}",
+        f"- Mirror: {XRAY_REPO_URL}/tree/{XRAY_REVISION}",
+        '- Terms, as published by NIH: "There are no restrictions on the use of the NIH chest '
+        "x-ray images. However, the dataset has the following attribution requirements: provide "
+        "a link to the NIH download site; include a citation to the CVPR 2017 paper; acknowledge "
+        'that the NIH Clinical Center is the data provider."',
+        "- Citation: Wang X, Peng Y, Lu L, Lu Z, Bagheri M, Summers RM. ChestX-ray8: "
+        "Hospital-scale Chest X-ray Database and Benchmarks on Weakly-Supervised "
+        "Classification and Localization of Common Thorax Diseases. IEEE CVPR 2017, pp. 3462-3471. "
+        f"DOI [{NIH_PAPER_DOI}](https://doi.org/{NIH_PAPER_DOI})",
+        "- NIH mined the labels from the radiology reports. They are not confirmed diagnoses.",
+        "",
+        "| Image | NIH label | Age | Sex |",
+        "| --- | --- | --- | --- |",
+    ]
+    for s in samples:
+        lines.append(f"| {s.image_id} | {s.label} | {s.age} | {s.sex} |")
+    lines += ["", "These files are not part of the repository (`data/` is git-ignored).", ""]
+    return "\n".join(lines)
+
+
+def fetch_cts(args: argparse.Namespace, open_source: OpenSource, parser: argparse.ArgumentParser):
+    """The CT part: list the subjects (--list) or download the chosen ones."""
+    source = open_source(args.url)
     print(f"reading the central directory of {args.url} ({source.size / 1e9:.2f} GB)")
     subjects = index_subjects(source, read_entries(source))
     if args.list:
         for sid in sorted(subjects):
             s = subjects[sid]
             print(f"{sid}  {s.ct.uncompressed_size / 1e6:7.1f} MB  {s.meta.get('study_type', '')}")
-        return 0
+        return
 
     missing = [sid for sid in args.subjects if sid not in subjects]
     if missing:
@@ -414,6 +589,55 @@ def main(argv: list[str] | None = None) -> int:
         extract_member(source, s.ct, dest)
     (args.dest / "ATTRIBUTION.md").write_text(attribution(chosen), encoding="utf-8")
     print(f"wrote {args.dest / 'ATTRIBUTION.md'}")
+
+
+def fetch_xrays(args: argparse.Namespace, open_source: OpenSource, xray_bytes: int) -> int:
+    """The X-ray part. Returns 1 (after printing why) when the mirror, the pinned revision or a
+    checksum fails, so the CTs fetched before it are kept."""
+    samples = XRAY_SAMPLES
+    try:
+        source: RangeSource | None = None
+        members: dict[str, ZipEntry] = {}
+        pending = [s for s in samples if not xray_present(args.dest, s)]
+        if pending:  # a second run reads nothing from the network
+            source = open_source(args.xray_url)
+            if args.xray_url == XRAY_ARCHIVE_URL and source.size != xray_bytes:
+                raise XrayFetchError(
+                    f"the pinned revision is no longer served (archive is {source.size} bytes, "
+                    f"expected {xray_bytes})"
+                )
+            print(f"reading the central directory of {args.xray_url}")
+            members = find_xray_members(read_entries(source), pending)
+        for sample in samples:
+            fetch_xray(source, members, sample, args.dest)
+        (args.dest / "ATTRIBUTION-xray.md").write_text(xray_attribution(samples), encoding="utf-8")
+        print(f"wrote {args.dest / 'ATTRIBUTION-xray.md'}")
+    except (OSError, ZipFormatError, XrayFetchError) as exc:  # OSError includes URLError
+        print(f"error: X-ray samples: {exc} ({args.xray_url})", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(
+    argv: list[str] | None = None,
+    open_source: OpenSource = HttpRangeSource,
+    xray_bytes: int = XRAY_ARCHIVE_BYTES,
+) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--subjects", nargs="+", default=list(DEFAULT_SUBJECTS), metavar="ID")
+    parser.add_argument("--dest", type=Path, default=DEFAULT_DEST)
+    parser.add_argument("--url", default=ARCHIVE_URL, help="CT archive")
+    parser.add_argument("--xray-url", default=XRAY_ARCHIVE_URL, help="X-ray archive")
+    parser.add_argument("--only", choices=("ct", "xray"), help="fetch just one kind (default both)")
+    parser.add_argument("--list", action="store_true", help="list CT subjects and exit")
+    args = parser.parse_args(argv)
+
+    if args.only != "xray" or args.list:
+        fetch_cts(args, open_source, parser)
+        if args.list:
+            return 0
+    if args.only != "ct":
+        return fetch_xrays(args, open_source, xray_bytes)
     return 0
 
 

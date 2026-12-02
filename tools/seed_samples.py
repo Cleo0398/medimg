@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Upload the sample CT volumes (see fetch_samples.py) into a running stack, mark them as samples.
+"""Upload the sample CTs and chest X-rays (see fetch_samples.py) into a running stack and mark
+them as samples.
 
-For every `data/samples/<id>/ct.nii.gz`: log in, create the case `SAMPLE-<ID>` (or reuse it),
-upload the file with `/api/v1/uploads/init` + presigned PUT + `complete`, wait until the server
-has turned it into a study, then mark the case as a sample (`PUT /patients/{id}/sample`) with a
-title and description built from the subject's `meta.json` and the dataset's licence. With
-`--segment`, also run `ct-totalseg` on each sample, one at a time, and wait for it to finish.
+For every `data/samples/<id>/ct.nii.gz` and `data/samples/cxr-<image id>/xray.png`: log in, create
+the case `SAMPLE-<ID>` or `SAMPLE-CXR-<IMAGE ID>` (or reuse it), upload the file with
+`/api/v1/uploads/init` + presigned PUT + `complete`, wait until the server has turned it into a
+study, then mark the case as a sample (`PUT /patients/{id}/sample`) with a title, description and
+source built from the sample's `meta.json` and the dataset's licence. With `--analyse`, also run
+the sample's AI model (`ct-totalseg` for CTs, `cxr-multilabel` for X-rays), one at a time, and wait
+for it to finish.
 
     python tools/seed_samples.py                                 # http://localhost:8088, admin
-    python tools/seed_samples.py --segment                       # + organ segmentation (slow)
+    python tools/seed_samples.py --analyse                       # + AI results (CT is slow)
+    python tools/seed_samples.py --only xray --analyse           # X-rays only: quick
     python tools/seed_samples.py --base-url http://localhost:8080 --username doctor
 
 Cases that already have a study are not uploaded again unless --force is given (they are still
-marked, and segmented with --segment); a sample whose study already has a finished `ct-totalseg`
-job is not segmented again. Marking needs an ADMIN account. Standard library only.
+marked, and analysed with --analyse); a sample whose study already has a finished job of its model
+is not analysed again. `--segment` still works as another name for `--analyse`. A sample is
+marked before its model runs, so a disabled model (HTTP 422) leaves it marked, names it and exits
+1. Marking needs an ADMIN account. Standard library only.
 """
 
 from __future__ import annotations
@@ -33,12 +39,12 @@ from typing import Any
 
 DEFAULT_BASE = "http://localhost:8088"
 DEFAULT_SAMPLES = Path(__file__).resolve().parents[1] / "data" / "samples"
-CONTENT_TYPE = "application/gzip"
 UPLOAD_TERMINAL = {"DONE", "FAILED"}
 JOB_ACTIVE = {"QUEUED", "RUNNING"}
 SEGMENT_MODEL = "ct-totalseg"
+XRAY_MODEL = "cxr-multilabel"
 SOURCE = "TotalSegmentator dataset (Zenodo 10047263), CC BY 4.0, Wasserthal et al. 2023"
-TITLE_MAX, DESCRIPTION_MAX = 120, 500
+TITLE_MAX, DESCRIPTION_MAX, SOURCE_MAX = 120, 500, 300
 
 
 class ApiError(Exception):
@@ -84,7 +90,7 @@ class Api:
             "accessToken"
         ]
 
-    def put_file(self, put_url: str, path: Path) -> None:
+    def put_file(self, put_url: str, path: Path, content_type: str) -> None:
         """PUT the file body to a presigned URL (no Authorization header: S3 would reject it)."""
         url = urllib.parse.urljoin(self.base_url + "/", put_url)
         size = path.stat().st_size
@@ -93,7 +99,7 @@ class Api:
                 url,
                 data=body,
                 method="PUT",
-                headers={"Content-Type": CONTENT_TYPE, "Content-Length": str(size)},
+                headers={"Content-Type": content_type, "Content-Length": str(size)},
             )
             try:
                 with urllib.request.urlopen(request, timeout=max(self.timeout, 600)) as response:
@@ -126,8 +132,8 @@ def load_meta(sample_dir: Path) -> dict[str, str]:
     return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
 
-def _clean(value: str | None) -> str:
-    text = (value or "").replace("_", " ").strip()
+def _clean(value: object) -> str:
+    text = ("" if value is None else str(value)).replace("_", " ").strip()
     return "" if text.lower() in {"", "nan", "none", "unknown", "-"} else text
 
 
@@ -176,6 +182,48 @@ def sample_info(subject_id: str, meta: dict[str, str]) -> dict[str, str]:
     }
 
 
+XRAY_SOURCE = (
+    "NIH Clinical Center – NIH ChestX-ray14, image {image_id}.png, "  # noqa: RUF001
+    "https://nihcc.app.box.com/v/ChestXray-NIHCC. No restrictions on use. "
+    "Wang X. et al., ChestX-ray8, IEEE CVPR 2017."
+)
+
+
+def xray_info(image_id: str, meta: dict[str, str]) -> dict[str, str]:
+    """Title, description and source of an X-ray sample case, from its `meta.json`.
+
+    Columns used when present: label, finding, age, sex, view. NIH's labels are mined from the
+    report text, so the description says they are not a confirmed diagnosis.
+    """
+    label = _clean(meta.get("label"))
+    finding = _clean(meta.get("finding")) or label.lower()
+    title = (
+        f"Chest X-ray – {finding} (NIH {image_id})"  # noqa: RUF001
+        if finding
+        else f"Chest X-ray (NIH {image_id})"
+    )
+
+    parts: list[str] = []
+    if label:
+        parts.append(f"NIH label (text-mined from the report, not a confirmed diagnosis): {label}.")
+    else:
+        parts.append("Chest X-ray from the NIH ChestX-ray14 dataset.")
+    view = _clean(meta.get("view"))
+    if view:
+        parts.append(f"Frontal {view} view." if view.upper() in {"PA", "AP"} else f"{view} view.")
+    age = _clean(meta.get("age"))
+    sex = {"f": "female", "m": "male"}.get(_clean(meta.get("sex")).lower(), "")
+    if age and sex:
+        parts.append(f"{age}-year-old {sex} patient.")
+    elif age or sex:
+        parts.append(f"Patient: {age + ' years' if age else sex}.")
+    return {
+        "title": _clip(title, TITLE_MAX),
+        "description": _clip(" ".join(parts), DESCRIPTION_MAX),
+        "source": _clip(XRAY_SOURCE.format(image_id=image_id), SOURCE_MAX),
+    }
+
+
 # ---------------------------------------------------------------------- API steps
 
 
@@ -188,9 +236,11 @@ def find_or_create_case(api: Api, code: str, note: str) -> dict[str, Any]:
 
 
 def latest_study(api: Api, patient_id: str) -> dict[str, Any] | None:
-    """The case's newest study that has a volume (studies come newest first)."""
+    """The case's newest study that has a volume or an image (studies come newest first)."""
     for study in api.call("GET", f"/patients/{patient_id}/studies") or []:
-        if any(series.get("volumeUrl") for series in study.get("series", [])):
+        if any(
+            series.get("volumeUrl") or series.get("imageUrl") for series in study.get("series", [])
+        ):
             return study
     return None
 
@@ -227,20 +277,85 @@ class Waiter:
         return state
 
 
-def upload(api: Api, patient_id: str, path: Path, waiter: Waiter) -> dict[str, Any]:
+@dataclass(frozen=True)
+class SampleKind:
+    """What differs between the CT and the X-ray samples."""
+
+    name: str  # the --only value
+    file_name: str  # `data/samples/<dir>/<file_name>`
+    content_type: str
+    modality_hint: str
+    model_code: str  # run with --analyse
+    dir_prefix: str  # sample folders of this kind start with it ("" for the CTs)
+    code_prefix: str  # case code = code_prefix + folder name without dir_prefix, upper case
+    note: str  # the case note, `{sid}` is the folder name without dir_prefix
+    describe: Callable[[str, dict[str, str]], dict[str, str]]
+
+    def sample_id(self, path: Path) -> str:
+        return path.parent.name.removeprefix(self.dir_prefix)
+
+    def case_code(self, path: Path) -> str:
+        return f"{self.code_prefix}{self.sample_id(path).upper()}"
+
+
+CT_KIND = SampleKind(
+    name="ct",
+    file_name="ct.nii.gz",
+    content_type="application/gzip",
+    modality_hint="CT",
+    model_code=SEGMENT_MODEL,
+    dir_prefix="",
+    code_prefix="SAMPLE-",
+    note="TotalSegmentator sample {sid} (CC BY 4.0, Wasserthal et al. 2023)",
+    describe=sample_info,
+)
+XRAY_KIND = SampleKind(
+    name="xray",
+    file_name="xray.png",
+    content_type="image/png",
+    modality_hint="CR",
+    model_code=XRAY_MODEL,
+    dir_prefix="cxr-",
+    code_prefix="SAMPLE-CXR-",
+    note="NIH ChestX-ray14 sample {sid} (no restrictions on use, Wang et al. CVPR 2017)",
+    describe=xray_info,
+)
+KINDS = (CT_KIND, XRAY_KIND)
+
+Sample = tuple[Path, SampleKind]
+
+
+def discover_samples(root: Path, only: str | None = None) -> list[Sample]:
+    """The fetched samples under `root`, sorted by path; `only` keeps one kind ("ct"/"xray")."""
+    found: list[Sample] = []
+    for kind in KINDS:
+        if only in (None, kind.name):
+            found += [
+                (path, kind)
+                for path in root.glob(f"{kind.dir_prefix}*/{kind.file_name}")
+                if path.is_file()
+            ]
+    return sorted(found, key=lambda sample: sample[0])
+
+
+def upload(api: Api, patient_id: str, path: Path, kind: SampleKind, waiter: Waiter) -> dict:
     init = api.call(
         "POST",
         "/uploads/init",
         {
             "patientId": patient_id,
             "files": [
-                {"name": path.name, "size": path.stat().st_size, "contentType": CONTENT_TYPE}
+                {
+                    "name": path.name,
+                    "size": path.stat().st_size,
+                    "contentType": kind.content_type,
+                }
             ],
-            "modalityHint": "CT",
+            "modalityHint": kind.modality_hint,
         },
     )
     upload_id = init["uploadId"]
-    api.put_file(init["files"][0]["putUrl"], path)
+    api.put_file(init["files"][0]["putUrl"], path, kind.content_type)
     return waiter.until(
         lambda: api.call("GET", f"/uploads/{upload_id}"),
         lambda s: s["status"] in UPLOAD_TERMINAL,
@@ -253,57 +368,60 @@ def mark_sample(api: Api, patient_id: str, info: dict[str, str]) -> None:
     api.call("PUT", f"/patients/{patient_id}/sample", info)
 
 
-def segment(api: Api, study: dict[str, Any], waiter: Waiter) -> dict[str, Any] | None:
-    """Run ct-totalseg on the study's volume and wait for it. Returns the finished job, or None
-    when the study already had one. Raises ApiError when the job fails or times out."""
-    study_id = study["id"]
+def analyse(
+    api: Api, study: dict[str, Any], kind: SampleKind, waiter: Waiter
+) -> dict[str, Any] | None:
+    """Run the kind's model on the study's volume or image and wait for it. Returns the finished
+    job, or None when the study already had one. Raises ApiError when the job fails or times
+    out (or the server refuses it, for example because the model is disabled)."""
+    study_id, model = study["id"], kind.model_code
     jobs = [
         job
         for job in api.call("GET", f"/studies/{study_id}/predictions") or []
-        if (job.get("model") or {}).get("code") == SEGMENT_MODEL
+        if (job.get("model") or {}).get("code") == model
     ]
     if any(job["status"] == "DONE" for job in jobs):
         return None
     active = next((job for job in jobs if job["status"] in JOB_ACTIVE), None)
     if active:
         job_id = active["jobId"]
-        print(f"    waiting for the running {SEGMENT_MODEL} job {job_id}", flush=True)
+        print(f"    waiting for the running {model} job {job_id}", flush=True)
     else:
-        series = next((s for s in study.get("series", []) if s.get("volumeUrl")), None)
+        series = next(
+            (s for s in study.get("series", []) if s.get("volumeUrl") or s.get("imageUrl")), None
+        )
         if series is None:
-            raise ApiError(f"study {study_id} has no volume to segment")
+            raise ApiError(f"study {study_id} has no volume or image to analyse")
         created = api.call(
             "POST",
             "/predictions",
-            {"studyId": study_id, "seriesId": series["id"], "modelCode": SEGMENT_MODEL},
-            headers={"Idempotency-Key": f"seed-{SEGMENT_MODEL}-{series['id']}"},
+            {"studyId": study_id, "seriesId": series["id"], "modelCode": model},
+            headers={"Idempotency-Key": f"seed-{model}-{series['id']}"},
         )
         job_id = created["jobId"]
     job = waiter.until(
         lambda: api.call("GET", f"/predictions/{job_id}"),
         lambda j: j["status"] not in JOB_ACTIVE,
-        f"{SEGMENT_MODEL} job {job_id}",
+        f"{model} job {job_id}",
     )
     if job["status"] != "DONE":
-        raise ApiError(f"{SEGMENT_MODEL} job {job_id} {job['status']}: {job.get('error')}")
+        raise ApiError(f"{model} job {job_id} {job['status']}: {job.get('error')}")
     return job
 
 
 @dataclass
 class Options:
     force: bool = False
-    segment: bool = False
+    analyse: bool = False
     upload_wait: Waiter | None = None
-    segment_wait: Waiter | None = None
+    analyse_wait: Waiter | None = None
 
 
-def seed_one(api: Api, path: Path, options: Options) -> None:
-    """Upload (if needed), mark and optionally segment one sample. Raises ApiError on failure."""
-    sid = path.parent.name
-    code = f"SAMPLE-{sid.upper()}"
-    case = find_or_create_case(
-        api, code, f"TotalSegmentator sample {sid} (CC BY 4.0, Wasserthal et al. 2023)"
-    )
+def seed_one(api: Api, path: Path, kind: SampleKind, options: Options) -> None:
+    """Upload (if needed), mark and optionally analyse one sample. Raises ApiError on failure."""
+    sid = kind.sample_id(path)
+    code = kind.case_code(path)
+    case = find_or_create_case(api, code, kind.note.format(sid=sid))
     study = None
     if case.get("studyCount", 0) and not options.force:
         study = latest_study(api, case["id"])
@@ -311,68 +429,90 @@ def seed_one(api: Api, path: Path, options: Options) -> None:
         print(f"{code}: already has a study, not uploaded again")
     else:
         print(f"{code}: uploading {path.stat().st_size / 1e6:.1f} MB")
-        result = upload(api, case["id"], path, options.upload_wait or Waiter(600))
+        result = upload(api, case["id"], path, kind, options.upload_wait or Waiter(600))
         if result["status"] != "DONE":
             raise ApiError(f"upload FAILED: {result.get('error')}")
         print(f"{code}: DONE, study {result['studyId']}")
         study = api.call("GET", f"/studies/{result['studyId']}")
 
-    info = sample_info(sid, load_meta(path.parent))
+    info = kind.describe(sid, load_meta(path.parent))
     mark_sample(api, case["id"], info)
     print(f"{code}: marked as sample {info['title']!r}")
 
-    if options.segment:
-        print(f"{code}: segmenting with {SEGMENT_MODEL}")
-        job = segment(api, study, options.segment_wait or Waiter(1800, interval=5))
+    if options.analyse:
+        print(f"{code}: analysing with {kind.model_code}")
+        job = analyse(api, study, kind, options.analyse_wait or Waiter(1800, interval=5))
         if job is None:
-            print(f"{code}: already segmented")
+            print(f"{code}: already analysed")
         else:
-            print(f"{code}: segmented, {len(job.get('findings') or [])} organs")
+            print(f"{code}: done, {len(job.get('findings') or [])} findings")
 
 
-def main(argv: list[str] | None = None) -> int:
+def seed_all(api: Api, samples: list[Sample], options: Options) -> int:
+    """Seed every sample, one after the other; a failure is reported (naming the sample's case)
+    and does not stop the next one. Returns the number of failures."""
+    failures = 0
+    for path, kind in samples:
+        try:
+            seed_one(api, path, kind, options)
+        except ApiError as exc:
+            failures += 1
+            print(f"{kind.case_code(path)}: {exc}", file=sys.stderr)
+    return failures
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--base-url", default=DEFAULT_BASE)
     parser.add_argument("--username", default="admin")
     parser.add_argument("--password", default=os.environ.get("DEMO_PASSWORD", "Demo@12345"))
     parser.add_argument("--samples", type=Path, default=DEFAULT_SAMPLES)
+    parser.add_argument("--only", choices=[k.name for k in KINDS], help="seed one kind only")
     parser.add_argument("--timeout", type=float, default=600, help="seconds per upload")
     parser.add_argument("--force", action="store_true", help="upload even if the case has a study")
     parser.add_argument(
-        "--segment", action="store_true", help=f"run {SEGMENT_MODEL} on each sample and wait"
+        "--analyse",
+        "--segment",
+        dest="analyse",
+        action="store_true",
+        help=f"run the AI on each sample and wait: {SEGMENT_MODEL} for CTs, {XRAY_MODEL} for "
+        "X-rays (--segment is the old name)",
     )
     parser.add_argument(
+        "--analyse-timeout",
         "--segment-timeout",
+        dest="analyse_timeout",
         type=float,
         default=1800,
-        help="seconds per segmentation job, queue time included (default 1800)",
+        help="seconds per AI job, queue time included (default 1800)",
     )
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
 
-    samples = sorted(p for p in args.samples.glob("*/ct.nii.gz"))
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    samples = discover_samples(args.samples, args.only)
     if not samples:
-        parser.error(f"no samples in {args.samples}; run tools/fetch_samples.py first")
+        what = {"ct": "CT ", "xray": "X-ray "}.get(args.only or "", "")
+        print(
+            f"error: no {what}samples in {args.samples}; run tools/fetch_samples.py first",
+            file=sys.stderr,
+        )
+        return 2
 
     api = Api(args.base_url)
     options = Options(
         force=args.force,
-        segment=args.segment,
+        analyse=args.analyse,
         upload_wait=Waiter(args.timeout),
-        segment_wait=Waiter(args.segment_timeout, interval=5),
+        analyse_wait=Waiter(args.analyse_timeout, interval=5),
     )
     try:
         api.login(args.username, args.password)
     except ApiError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    failures = 0
-    for path in samples:
-        try:
-            seed_one(api, path, options)
-        except ApiError as exc:
-            failures += 1
-            print(f"SAMPLE-{path.parent.name.upper()}: {exc}", file=sys.stderr)
-    return 1 if failures else 0
+    return 1 if seed_all(api, samples, options) else 0
 
 
 if __name__ == "__main__":
