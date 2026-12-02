@@ -1,11 +1,19 @@
 import type { WorkerState } from '@/api/types';
+import { formatNumber } from '@/shared/lib/format';
 
 /** How often the page asks again; the workers report every 5 s. */
 export const REFRESH_MS = 5_000;
 /** A report older than this means the worker is stuck or too busy to beat (it beats every 5 s). */
 export const STALE_MS = 20_000;
 
-const STATES: readonly WorkerState[] = ['idle', 'busy', 'paused', 'stopping', 'unknown'];
+const STATES: readonly WorkerState[] = [
+  'idle',
+  'busy',
+  'paused',
+  'waitingForMemory',
+  'stopping',
+  'unknown',
+];
 
 /** The state a worker reports, `unknown` for a value this page does not know. */
 export function workerState(state: string): WorkerState {
@@ -23,4 +31,31 @@ export function millisBetween(from: string | null, to: number): number | null {
   if (!from) return null;
   const start = Date.parse(from);
   return Number.isNaN(start) ? null : Math.max(0, to - start);
+}
+
+/** One GB in the memory form: 1024^3 bytes, the unit of the memory lines on the worker cards. */
+export const GIB = 1024 ** 3;
+/** The smallest and the largest guard an admin may set, in GB (the API checks the same in bytes). */
+export const MIN_GUARD_GB = 0.5;
+export const MAX_GUARD_GB = 64;
+
+/**
+ * The text of the memory field as GB: null for an empty field (guard off), `invalid` for anything
+ * that is not 0.5 to 64 with at most one decimal. Both "," and "." are decimal marks.
+ */
+export function parseGb(text: string): number | null | 'invalid' {
+  const trimmed = text.trim();
+  if (trimmed === '') return null;
+  if (!/^\d+([.,]\d)?$/.test(trimmed)) return 'invalid';
+  const gb = Number(trimmed.replace(',', '.'));
+  return gb >= MIN_GUARD_GB && gb <= MAX_GUARD_GB ? gb : 'invalid';
+}
+
+export function gbToBytes(gb: number): number {
+  return Math.round(gb * GIB);
+}
+
+/** Bytes as GB with at most one decimal, in the decimal mark of the language ("6", "0,5"). */
+export function bytesToGb(bytes: number, language: string): string {
+  return formatNumber(bytes / GIB, language, 1);
 }

@@ -37,6 +37,7 @@ import type {
   PatientQuery,
   PdfLinkDto,
   PredictionDto,
+  PredictionWaitDto,
   RefillReportRequest,
   ReportDto,
   ReportSummaryDto,
@@ -165,6 +166,8 @@ export const predictionsApi = {
     http.post<PredictionDto>(`/predictions/${jobId}/retry`).then((r) => r.data),
   cancel: (jobId: Uuid) =>
     http.post<PredictionDto>(`/predictions/${jobId}/cancel`).then((r) => r.data),
+  wait: (jobId: Uuid) =>
+    http.get<PredictionWaitDto>(`/predictions/${jobId}/wait`).then((r) => r.data),
 };
 
 // ---------- Findings (review, manual findings) ----------
