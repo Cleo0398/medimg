@@ -281,6 +281,17 @@ class PredictionServiceTest {
         assertThat(service.get(other.getId()).errorReason()).isNull();
     }
 
+    @Test
+    void aJobFailedAtTheWorkerDeadlineCarriesAnErrorReasonAndOthersDoNot() {
+        PredictionJob timedOut = existingJob();
+        timedOut.fail(JobFailureReason.segmentationTimeout(15), true, 3, NOW);
+        PredictionJob other = existingJob();
+        other.fail("No AI worker picked up the job within 30 min", false, 3, NOW);
+
+        assertThat(service.get(timedOut.getId()).errorReason()).isEqualTo(new ErrorReason("SEGMENTATION_TIMEOUT", 15));
+        assertThat(service.get(other.getId()).errorReason()).isNull();
+    }
+
     private PredictionJob existingJob() {
         PredictionJob job = new PredictionJob(studyId, seriesId, UUID.randomUUID(), "{}", null, USER, NOW.minusSeconds(120));
         when(jobs.findById(job.getId())).thenReturn(Optional.of(job));

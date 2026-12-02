@@ -1,10 +1,36 @@
 # MedImg – AI Medical Imaging & 3D Visualization Platform
 
+[![CI](https://github.com/MinhChien3980/medimg/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/MinhChien3980/medimg/actions/workflows/ci.yml?query=branch%3Adev)
+
 Web platform where clinicians upload chest X-rays (PNG, JPEG or DICOM) and CT scans (NIfTI or a DICOM series), run AI
 analysis and review the results: Grad-CAM heatmaps for X-rays, and for CT a three-plane MPR viewer with organ
 segmentation and rotatable 3D organ models. Doctors review the AI findings, annotate and measure, and sign a PDF
 report. Ready-made sample cases let anyone try it without data of their own.
 **Research demo – not for diagnostic use.**
+
+## Screenshots
+
+![Chest X-ray viewer with AI findings, confidence bars and a heatmap over the heart](.github/assets/01-xray-viewer.png)
+
+Chest X-ray viewer: AI findings with confidence, and a Grad-CAM heatmap on the heart.
+
+![CT scan in axial, coronal and sagittal planes with coloured organ outlines](.github/assets/02-ct-mpr.png)
+
+CT in three planes with the AI organ segmentation overlaid and organ volumes in the side panel.
+
+![Animated 3D view of CT organ meshes turning, then a click on an organ that jumps to the MPR view](.github/assets/03-ct-3d.gif)
+
+3D organ model: turn it, click an organ, and the MPR jumps to it.
+
+![Signed report with the accepted AI findings and a Download PDF button](.github/assets/04-review-report.png)
+
+Review and report: accepted findings fill the draft; signing makes the PDF.
+
+![Sample case gallery with five public cases: two CT scans and three chest X-rays](.github/assets/05-samples.png)
+
+Sample gallery: ready-made public cases to open without uploading anything.
+
+Images: NIH Clinical Center (ChestX-ray14) and the TotalSegmentator dataset (CC BY 4.0, Wasserthal et al., 2023), shown with MedImg's own AI results and renderings.
 
 ## Status
 
@@ -45,7 +71,9 @@ ingest-worker (same image, WORKER_ROLE=ingest) ◄── imaging.jobs / imaging.
   Unfinished multipart uploads are aborted by a sweeper.
 - **ai-worker** (`ai/inference`): one image, two roles. `ai` runs TorchXRayVision DenseNet-121 with Grad-CAM for X-rays
   and TotalSegmentator 2.18 (`--fast`, CPU) for CT, merging its classes into 21 structures and building one smoothed,
-  decimated GLB mesh per organ in patient LPS millimetres; `ingest` normalises CT uploads.
+  decimated GLB mesh per organ in patient LPS millimetres; `ingest` normalises CT uploads. A job past its
+  deadline (CT 10 min, X-ray 5 min) fails as retryable and the worker restarts itself, so one hung job cannot
+  stop the queue (see [ai/inference](ai/inference/README.md)).
 - **frontend** (`frontend`): React 19, TypeScript, Ant Design, TanStack Query. X-rays use a canvas viewer with heatmap
   overlays; CT uses Cornerstone3D (axial/coronal/sagittal MPR, crosshairs, window presets, labelmap overlay) and
   react-three-fiber (organ meshes, per-organ visibility/colour/opacity, clipping box, click an organ to jump the MPR

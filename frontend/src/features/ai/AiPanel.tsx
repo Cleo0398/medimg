@@ -23,6 +23,7 @@ import { PausedNote } from '@/features/workers/PausedNote';
 import { MemoryNote } from './MemoryNote';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
+import { failureText } from './failureReason';
 import { FindingsTable } from './FindingsTable';
 import {
   DEFAULT_THRESHOLD,
@@ -321,11 +322,7 @@ function RunDetails({
           type="error"
           showIcon
           title={t('ai.status.FAILED')}
-          description={
-            p.errorReason?.code === 'NOT_ENOUGH_MEMORY'
-              ? t('ai.failure.notEnoughMemory', { minutes: p.errorReason.minutes })
-              : (p.error ?? undefined)
-          }
+          description={failureText(t, p)}
           action={
             canManage && (
               <Button

@@ -13,10 +13,12 @@ from tests.helpers import WORKER_ID, FakePipeline, job_fields, results
 from worker import messages
 from worker.consumer import JobConsumer
 from worker.control import ControlReader
+from worker.diagnostics import JobLimits
 from worker.memory import MemorySample
 from worker.messages import CONSUMER_GROUP, control_key
 from worker.pipelines.base import PipelineOutput, ProgressCallback
 from worker.pipelines.registry import PipelineRegistry
+from worker.watchdog import JobWatchdog
 
 STREAM = "ai.jobs.cpu"
 GIB = 1024**3
@@ -339,3 +341,85 @@ def test_a_held_entry_does_not_loop_the_drain(redis_client, guarded, put_input):
     assert len(guarded.held_jobs) == 12
     assert guarded.drain_pending() == 12  # still in the PEL; the held list is rebuilt
     assert guarded.held_jobs == ()
+
+
+# ------------------------------------------------------------------ with the deadline watchdog
+def hold_one_ct(redis_client, guarded) -> str:
+    """Read one CT job and hold it, without the run loop."""
+    redis_client.set("control:ai", GUARD)
+    entry_id = add_ct(redis_client)
+    guarded.check_paused()
+    guarded.poll_once()
+    assert held_ids(guarded) == [CT_A]
+    return entry_id
+
+
+def test_a_held_job_counts_one_start_only_when_it_starts(redis_client, guarded, memory, put_input):
+    put_input()
+    entry_id = hold_one_ct(redis_client, guarded)
+    for _ in range(3):  # restarts or Redis outages: re-read and held again, never started
+        guarded.drain_pending()
+        while guarded.handle_next_backlog():
+            pass
+    assert held_ids(guarded) == [CT_A]
+    assert guarded.start_count(entry_id) == 0
+    assert results(redis_client) == []  # not failed as a job that "started too many times"
+
+    memory.available = 8 * GIB
+    assert guarded._start_oldest_held() is True
+
+    assert guarded.start_count(entry_id) == 1
+    assert [m["type"] for m in results(redis_client) if m["type"] != "PROGRESS"] == [
+        "STARTED",
+        "DONE",
+    ]
+    assert pending(redis_client) == 0
+
+
+def test_the_watchdog_ignores_a_held_job(redis_client, guarded, put_input, tmp_path):
+    put_input()
+    hold_one_ct(redis_client, guarded)
+    exits: list[int] = []
+    watchdog = JobWatchdog(
+        guarded,
+        lambda cur: JobLimits(running_long=1, deadline=1),
+        temp_root=tmp_path,
+        stack_wait=0,
+        exit_fn=exits.append,
+        kill=lambda pid, sig: None,
+        list_pids=lambda: [],
+        clock=lambda: 1e9,  # far past any deadline
+        sleep=lambda _s: None,
+        arm=lambda _s: None,
+        disarm=lambda: None,
+    )
+
+    assert guarded.current is None
+    assert watchdog.check() is False
+    assert exits == []
+    assert results(redis_client) == []
+    assert pending(redis_client) == 1
+
+
+def test_a_cancelled_held_job_is_acked_in_one_transaction_without_a_result(
+    redis_client, guarded, put_input
+):
+    put_input()
+    entry_id = hold_one_ct(redis_client, guarded)
+    calls: list[tuple[str, Any]] = []
+    real = guarded.emit_and_ack
+
+    def spy(entry: str, result: dict[str, str] | None) -> None:
+        calls.append((entry, result))
+        real(entry, result)
+
+    guarded.emit_and_ack = spy  # type: ignore[method-assign]
+    redis_client.set(messages.cancelled_key(CT_A, 1), "1", ex=86400)
+
+    guarded._drop_cancelled_held()
+
+    assert calls == [(entry_id, None)]
+    assert guarded.held_jobs == ()
+    assert results(redis_client) == []
+    assert pending(redis_client) == 0
+    assert guarded.start_count(entry_id) == 0

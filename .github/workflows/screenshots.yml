@@ -1,0 +1,192 @@
+name: Screenshots
+
+# Captures the README pictures from the real Docker stack seeded with the sample cases.
+# Runs only when the tour itself changes, or by hand. Never on pull requests, never with secrets.
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - frontend/e2e-tour/**
+      - frontend/playwright.tour.config.ts
+      - .github/workflows/screenshots.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tour:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      # The ai-worker image is ~4 GB (see ci.yml).
+      - name: Free disk space
+        timeout-minutes: 5
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      # Same cache scopes as ci.yml, read only: this workflow never writes the cache.
+      - name: Build ai-worker image
+        timeout-minutes: 30
+        uses: docker/build-push-action@v7
+        with:
+          context: ai/inference
+          target: runtime
+          tags: medimg-ai-worker:dev
+          load: true
+          cache-from: type=gha,scope=ai-worker
+      - name: Build core-service image
+        timeout-minutes: 20
+        uses: docker/build-push-action@v7
+        with:
+          context: backend/core-service
+          tags: medimg-core-service:dev
+          load: true
+          cache-from: type=gha,scope=core-service
+      - name: Build web image
+        timeout-minutes: 20
+        uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          tags: medimg-web:dev
+          load: true
+          cache-from: type=gha,scope=web
+      - name: Demo password
+        timeout-minutes: 2
+        run: |
+          pw="Tour-$(openssl rand -hex 12)-7"
+          echo "::add-mask::$pw"
+          echo "DEMO_PASSWORD=$pw" >> "$GITHUB_ENV"
+          echo "E2E_DEMO_PASSWORD=$pw" >> "$GITHUB_ENV"
+          echo "COMPOSE=docker compose -f deploy/docker-compose.yml -f $RUNNER_TEMP/tour.compose.yml --profile full" >> "$GITHUB_ENV"
+          # Compose fills the value in at run time; the file itself holds none.
+          cat > "$RUNNER_TEMP/tour.compose.yml" <<'YML'
+          services:
+            core-service:
+              environment:
+                DEMO_PASSWORD: "${DEMO_PASSWORD}"
+          YML
+      - name: Start the stack
+        timeout-minutes: 12
+        run: $COMPOSE up -d --no-build --wait --wait-timeout 420
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Fetch the samples
+        timeout-minutes: 20
+        run: |
+          python tools/fetch_samples.py --dest "$RUNNER_TEMP/samples" || {
+            echo "::error title=Sample download failed::Zenodo or NIH download failed, see the log above"
+            exit 1
+          }
+      - name: Seed and analyse the samples
+        timeout-minutes: 30
+        run: |
+          python tools/seed_samples.py --samples "$RUNNER_TEMP/samples" --analyse || {
+            echo "::error title=Sample seeding failed::Uploading or analysing the samples failed, see the log above"
+            exit 1
+          }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Playwright
+        timeout-minutes: 10
+        working-directory: frontend
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Run the tour
+        timeout-minutes: 25
+        working-directory: frontend
+        env:
+          TOUR_OUT: ${{ runner.temp }}/shots
+          TOUR_SAMPLES: ${{ runner.temp }}/samples
+          E2E_BASE_URL: http://localhost:8088
+        run: node node_modules/@playwright/test/cli.js test --config playwright.tour.config.ts
+      - name: Make the GIF and shrink the PNGs
+        timeout-minutes: 10
+        working-directory: ${{ runner.temp }}/shots
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg pngquant
+          # Cues are ms from the video start; endMs is when the MPR is drawn. Cut the last 7 s
+          # before it and 1 s after (8 s at most), so the click and the MPR are always inside.
+          python3 - <<'PY' > cut.txt
+          import json, sys
+          c = json.load(open('3d-cues.json'))
+          s, e = c.get('startMs'), c.get('endMs')
+          if not isinstance(s, (int, float)) or not isinstance(e, (int, float)) or e <= s:
+              sys.exit('bad 3d-cues.json: %r' % c)
+          frm = max(s, e - 7000)
+          print(frm / 1000, (e + 1000 - frm) / 1000)
+          PY
+          read -r start dur < cut.txt
+          rm -f cut.txt
+          ffmpeg -y -ss "$start" -t "$dur" -i 3d.webm \
+            -vf "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4" \
+            -loop 0 03-ct-3d.gif
+          pngquant --quality=80-95 --strip --skip-if-larger --ext .png --force *.png || { rc=$?; [ "$rc" -eq 98 ] || [ "$rc" -eq 99 ]; }
+          rm -f 3d.webm 3d-cues.json
+      - name: Check the images
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}/shots
+        run: |
+          fail=0
+          expected="01-xray-viewer.png 02-ct-mpr.png 03-ct-3d.png 04-review-report.png 05-samples.png 06-admin.png 07-dashboard.png 03-ct-3d.gif"
+          total=0
+          : > sizes.txt
+          { echo "| File | Bytes | Limit |"; echo "| --- | ---: | ---: |"; } > "$RUNNER_TEMP/table.md"
+          for f in $expected; do
+            if [ ! -f "$f" ]; then
+              echo "::error title=Missing image::$f was not produced"; fail=1; continue
+            fi
+            size=$(stat -c %s "$f")
+            total=$((total + size))
+            case "$f" in *.gif) limit=5242880 ;; *) limit=819200 ;; esac
+            echo "$f $size" >> sizes.txt
+            echo "| $f | $size | $limit |" >> "$RUNNER_TEMP/table.md"
+            if [ "$size" -gt "$limit" ]; then
+              echo "::error title=Image too large::$f is $size bytes, the limit is $limit"; fail=1
+            fi
+          done
+          extra=$(ls | grep -vxF -e sizes.txt $(printf -- '-e %s ' $expected) || true)
+          if [ -n "$extra" ]; then echo "::error title=Unexpected files::$extra"; fail=1; fi
+          echo "total $total" >> sizes.txt
+          echo "| total | $total | 8388608 |" >> "$RUNNER_TEMP/table.md"
+          if [ "$total" -gt 8388608 ]; then
+            echo "::error title=Images too large::total is $total bytes, the limit is 8388608"; fail=1
+          fi
+          cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$fail"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: readme-screenshots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
+          if-no-files-found: error
+      - name: Service logs
+        if: failure()
+        run: |
+          mkdir -p tour-logs
+          $COMPOSE ps -a > tour-logs/ps.txt
+          for s in core-service ai-worker ingest-worker web postgres redis seaweedfs; do
+            $COMPOSE logs --no-color "$s" > "tour-logs/$s.log" 2>&1
+          done
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: tour-debug
+          path: |
+            frontend/test-results/e2e-tour
+            tour-logs
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Stop the stack
+        if: always()
+        run: $COMPOSE down -v

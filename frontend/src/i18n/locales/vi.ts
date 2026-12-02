@@ -376,6 +376,9 @@ export const vi = {
     failure: {
       notEnoughMemory:
         'Máy chủ AI không đủ bộ nhớ trống để bắt đầu trong {{minutes}} phút. Hãy thử lại sau hoặc báo quản trị viên.',
+      segmentationTimeout:
+        'Phân đoạn CT không xong trong {{minutes}} phút nên đã bị dừng. Bạn có thể chạy lại; nếu vẫn lặp lại, hãy báo quản trị viên.',
+      jobTimeout: 'Job AI không xong trong {{minutes}} phút nên đã bị dừng. Bạn có thể chạy lại.',
     },
     history: 'Các lần chạy trước',
     noRuns: 'Chưa có lần chạy nào',

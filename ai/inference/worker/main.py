@@ -16,6 +16,7 @@ from typing import Any
 
 import redis
 
+from worker import diagnostics
 from worker.config import Settings, get_settings
 from worker.consumer import JobConsumer
 from worker.control import ControlReader
@@ -25,9 +26,11 @@ from worker.logging_setup import configure_logging
 from worker.memory import MachineMemory
 from worker.messages import control_key, heartbeat_key, imaging_heartbeat_key
 from worker.pipelines.registry import PipelineRegistry, default_registry
+from worker.processes import configure_processes
 from worker.status import WorkerStatus
 from worker.storage import ObjectStorage, make_s3_client
-from worker.stream_consumer import BLOCK_MS, StreamConsumer
+from worker.stream_consumer import BLOCK_MS, CurrentJob, StreamConsumer
+from worker.watchdog import JobWatchdog, sweep_job_dirs
 
 log = logging.getLogger("worker")
 
@@ -111,8 +114,11 @@ def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) 
 
 
 def main() -> int:
+    configure_processes()  # before any thread or model exists
+    diagnostics.install()
     settings = get_settings()
     configure_logging(settings.log_level)
+    sweep_job_dirs()  # folders (patient images) a dead run left behind
     log.info(
         "starting worker",
         extra={
@@ -149,9 +155,23 @@ def main() -> int:
     )
     heartbeat = Heartbeat(client, role.heartbeat_key, status=status, on_beat=role.on_beat)
     heartbeat.start()
+    watchers: list[diagnostics.LongJobWatch | JobWatchdog] = []
+    if settings.worker_role == "ai":
+
+        def limit_for(job: CurrentJob) -> diagnostics.JobLimits:
+            return diagnostics.limits_for(job.details.get("modelCode"), settings)
+
+        watchers = [
+            diagnostics.LongJobWatch(consumer, limit_for),
+            JobWatchdog(consumer, limit_for, heartbeat=heartbeat),
+        ]
+        for watcher in watchers:
+            watcher.start()
     try:
         consumer.run()
     finally:
+        for watcher in watchers:
+            watcher.stop()
         heartbeat.stop()
         health.stop()
         log.info("worker stopped", extra={"role": settings.worker_role})

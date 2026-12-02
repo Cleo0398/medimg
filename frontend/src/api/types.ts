@@ -367,7 +367,7 @@ export interface PredictionArtifacts {
 }
 
 export interface PredictionErrorReason {
-  code: 'NOT_ENOUGH_MEMORY';
+  code: 'NOT_ENOUGH_MEMORY' | 'SEGMENTATION_TIMEOUT' | 'JOB_TIMEOUT';
   minutes: number;
 }
 

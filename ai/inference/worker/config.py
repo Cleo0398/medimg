@@ -6,7 +6,7 @@ import socket
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,6 +27,17 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     seg_threads: int | None = Field(default=None, ge=1, alias="SEG_THREADS")
     seg_max_grid_voxels: int | None = Field(default=None, ge=1, alias="SEG_MAX_GRID_VOXELS")
+    seg_timeout_seconds: int = Field(default=600, ge=60, le=1080, alias="SEG_TIMEOUT_SECONDS")
+    """Deadline of a `ct-totalseg` job; past it the worker fails the job and restarts. Must end
+    before core's 3D running timeout (20 min) and stay well above the slowest accepted CT."""
+    seg_running_long_seconds: int = Field(default=300, ge=30, alias="SEG_RUNNING_LONG_SECONDS")
+    """A `ct-totalseg` job running longer than this is logged with every stack."""
+
+    @model_validator(mode="after")
+    def _running_long_below_deadline(self) -> Settings:
+        if self.seg_running_long_seconds >= self.seg_timeout_seconds:
+            raise ValueError("SEG_RUNNING_LONG_SECONDS must be below SEG_TIMEOUT_SECONDS")
+        return self
 
 
 @lru_cache(maxsize=1)

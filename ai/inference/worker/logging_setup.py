@@ -11,14 +11,18 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
-_job: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar("job", default=None)
+_job: contextvars.ContextVar[tuple[str, str, int | None] | None] = contextvars.ContextVar(
+    "job", default=None
+)
 
 _STD_ATTRS = set(vars(logging.LogRecord("", 0, "", 0, "", None, None))) | {"message", "asctime"}
 
 
 @contextmanager
-def job_context(job_id: str | None, key: str = "jobId") -> Iterator[None]:
-    token = _job.set((key, job_id) if job_id else None)
+def job_context(
+    job_id: str | None, key: str = "jobId", attempt: int | None = None
+) -> Iterator[None]:
+    token = _job.set((key, job_id, attempt) if job_id else None)
     try:
         yield
     finally:
@@ -36,6 +40,8 @@ class JsonFormatter(logging.Formatter):
         job = _job.get()
         if job:
             entry[job[0]] = job[1]
+            if job[2] is not None:
+                entry["attempt"] = job[2]
         for key, value in vars(record).items():
             if key not in _STD_ATTRS and not key.startswith("_"):
                 entry[key] = value

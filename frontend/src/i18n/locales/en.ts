@@ -379,6 +379,10 @@ export const en: Messages = {
     failure: {
       notEnoughMemory:
         'Not enough free memory on the AI server to start within {{minutes}} min. Try again later or ask an administrator.',
+      segmentationTimeout:
+        'The CT segmentation did not finish within {{minutes}} min and was stopped. You can run it again; if it keeps happening, ask an administrator.',
+      jobTimeout:
+        'The AI job did not finish within {{minutes}} min and was stopped. You can run it again.',
     },
     history: 'Previous runs',
     noRuns: 'No runs yet',
