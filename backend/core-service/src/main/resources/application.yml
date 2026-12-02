@@ -133,6 +133,10 @@ app:
     zone: ${app.zone}
   audit:
     zone: ${app.zone}
+  # Worker queue settings are mirrored to Redis (control:ai, control:ingest) when they change and again every
+  # control-republish-ms, so a Redis that lost its data is filled again.
+  workers:
+    control-republish-ms: 15000
   # Job and ingest dispatches are written to the outbox_message table with the state change that causes them and
   # relayed to the Redis streams.
   outbox:

@@ -92,6 +92,7 @@ public abstract class IntegrationTest {
         // small enough for a test file to go in parts; S3 parts other than the last are at least 5 MiB
         r.add("app.imaging.multipart.threshold", () -> "6MB");
         r.add("app.imaging.multipart.part-size", () -> "5MB");
+        r.add("app.workers.control-republish-ms", () -> "1000");
         r.add("app.outbox.poll-interval", () -> "200ms");
         r.add("app.outbox.publish-backoff", () -> "200ms");
         r.add("app.outbox.max-publish-backoff", () -> "1s");
