@@ -870,7 +870,7 @@ export interface AuditQuery {
 
 // --- Resources (admin) ---------------------------------------------------------------------------
 
-export type WorkerState = 'idle' | 'busy' | 'stopping' | 'unknown';
+export type WorkerState = 'idle' | 'busy' | 'paused' | 'stopping' | 'unknown';
 
 /** The job a worker runs now: an AI job (with its model) or an upload being ingested. */
 export interface RunningJobDto {
@@ -922,4 +922,44 @@ export interface ResourcesDto {
 export interface SettingsDto {
   /** IANA zone in which the server counts days (dashboard, audit log). */
   zone: string;
+}
+
+// --- Worker queue settings ---------------------------------------------------------------------
+
+export type WorkerQueueName = 'ai' | 'ingest';
+
+/** One queue as an admin sees it; `version` goes back with every update. */
+export interface QueueSettingsDto {
+  queue: 'AI' | 'INGEST';
+  paused: boolean;
+  pausedAt: IsoDateTime | null;
+  /** Null while running, or when the admin who paused it no longer exists. */
+  pausedBy: UserRef | null;
+  resumedAt: IsoDateTime | null;
+  /** Not used yet: always null. */
+  threads: number | null;
+  /** Not used yet: always null. */
+  minFreeMemoryBytes: number | null;
+  version: number;
+  updatedAt: IsoDateTime;
+}
+
+/** `GET /admin/workers/settings` (ADMIN). */
+export interface WorkerSettingsDto {
+  ai: QueueSettingsDto;
+  ingest: QueueSettingsDto;
+}
+
+/** The full new setting of one queue (`PUT /admin/workers/settings/{queue}`). */
+export interface UpdateQueueSettingsRequest {
+  paused: boolean;
+  threads: number | null;
+  minFreeMemoryBytes: number | null;
+  version: number;
+}
+
+/** `GET /workers/state` (every signed-in role): only whether work waits for a paused queue. */
+export interface WorkersStateDto {
+  aiPaused: boolean;
+  ingestPaused: boolean;
 }

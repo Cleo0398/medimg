@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { authHttp, http } from './http';
 import type {
+  QueueSettingsDto,
   ResourcesDto,
   SettingsDto,
   AdminModelDto,
@@ -49,9 +50,13 @@ import type {
   UpdatePatientRequest,
   UpdateReportRequest,
   UpdateUserRequest,
+  UpdateQueueSettingsRequest,
   UploadDto,
   UserDto,
   Uuid,
+  WorkerQueueName,
+  WorkerSettingsDto,
+  WorkersStateDto,
 } from './types';
 
 // ---------- Auth ----------
@@ -268,6 +273,16 @@ export const adminUsersApi = {
 
 export const adminResourcesApi = {
   get: () => http.get<ResourcesDto>('/admin/resources').then((r) => r.data),
+};
+
+export const adminWorkersApi = {
+  settings: () => http.get<WorkerSettingsDto>('/admin/workers/settings').then((r) => r.data),
+  update: (queue: WorkerQueueName, body: UpdateQueueSettingsRequest) =>
+    http.put<QueueSettingsDto>(`/admin/workers/settings/${queue}`, body).then((r) => r.data),
+};
+
+export const workersApi = {
+  state: () => http.get<WorkersStateDto>('/workers/state').then((r) => r.data),
 };
 
 export const settingsApi = {
