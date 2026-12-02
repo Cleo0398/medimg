@@ -14,6 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import com.medimg.imaging.domain.UploadFile;
 import com.medimg.imaging.domain.UploadSession;
 import com.medimg.imaging.infrastructure.UploadSessionRepository;
+import com.medimg.workers.application.PauseState;
+import com.medimg.workers.application.WorkerControl;
+import com.medimg.workers.application.WorkerQueue;
 
 /**
  * Fails uploads that stopped making progress, so the user can upload again:
@@ -21,7 +24,9 @@ import com.medimg.imaging.infrastructure.UploadSessionRepository;
  *   <li>a PNG/JPEG image is processed in memory on the instance that accepted it; if that instance stops (restart,
  *       crash) the upload would stay UPLOADED or PROCESSING forever;</li>
  *   <li>other files are processed by the ingest worker; with no news from it for the volume timeout (no worker
- *       running, worker died) the upload fails and a dispatch that was never published is dropped;</li>
+ *       running, worker died) the upload fails and a dispatch that was never published is dropped. An upload still
+ *       UPLOADED (no worker took it) does not fail while the ingest queue is paused, and its wait is counted from the
+ *       last resume; one already PROCESSING is checked as always, since its worker may have crashed;</li>
  *   <li>a file uploaded in parts whose upload was never completed (tab closed, network lost) would keep its parts in
  *       the object storage forever: its multipart upload is aborted.</li>
  * </ul>
@@ -38,14 +43,16 @@ public class StaleUploadSweeper {
     private final RawUploads rawUploads;
     private final ImagingProperties props;
     private final Clock clock;
+    private final WorkerControl control;
 
     StaleUploadSweeper(UploadSessionRepository uploads, IngestDispatcher dispatcher, RawUploads rawUploads,
-                       ImagingProperties props, Clock clock) {
+                       ImagingProperties props, Clock clock, WorkerControl control) {
         this.uploads = uploads;
         this.dispatcher = dispatcher;
         this.rawUploads = rawUploads;
         this.props = props;
         this.clock = clock;
+        this.control = control;
     }
 
     /** Returns the number of uploads marked FAILED. */
@@ -54,10 +61,18 @@ public class StaleUploadSweeper {
     public int failStaleUploads() {
         Instant now = clock.instant();
         Duration shortest = min(props.processingTimeout(), props.volume().processingTimeout());
+        PauseState ingest = control.pauseState(WorkerQueue.INGEST);
         int failed = 0;
         for (UploadSession upload : uploads.findByStatusInAndUpdatedAtBefore(IN_PROGRESS, now.minus(shortest))) {
             Duration timeout = upload.isIngested() ? props.volume().processingTimeout() : props.processingTimeout();
-            if (!upload.getUpdatedAt().isBefore(now.minus(timeout))) {
+            Instant since = upload.getUpdatedAt();
+            if (upload.isIngested() && upload.getStatus() == UploadSession.Status.UPLOADED) {
+                if (ingest.paused()) {
+                    continue;
+                }
+                since = ingest.waitingSince(since);
+            }
+            if (!since.isBefore(now.minus(timeout))) {
                 continue;
             }
             log.warn("Upload {} was {} for more than {}; marking it FAILED", upload.getId(), upload.getStatus(), timeout);
