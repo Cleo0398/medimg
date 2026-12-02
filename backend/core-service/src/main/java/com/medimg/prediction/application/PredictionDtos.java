@@ -49,10 +49,22 @@ public final class PredictionDtos {
     public record ArtifactsDto(Map<String, URI> heatmaps, URI segmentation, List<MeshDto> meshes) {
     }
 
-    /** {@code params} holds the job parameters as given at creation (e.g. {@code threshold}); empty when none. */
+    /** A failure the client shows in the user's language: {@code code} names it, {@code minutes} fills the text. */
+    public record ErrorReason(String code, int minutes) {
+    }
+
+    /**
+     * {@code params} holds the job parameters as given at creation (e.g. {@code threshold}); empty when none.
+     * {@code errorReason} is set only for failures with a localised text (else the client shows {@code error}).
+     */
     public record PredictionDto(UUID jobId, UUID studyId, UUID seriesId, String status, int progress, int attempt,
                                 ModelRef model, Map<String, Object> params, Integer inferenceMs, String error,
+                                ErrorReason errorReason,
                                 Instant queuedAt, Instant finishedAt, List<FindingDto> findings, ArtifactsDto artifacts) {
+    }
+
+    /** Why a queued job has not started: {@code waitingForMemory} while a worker holds it for free memory. */
+    public record WaitInfo(boolean waitingForMemory, int queuedTimeoutMinutes) {
     }
 
     public record CreatedJob(UUID jobId, String status, long queuePosition) {

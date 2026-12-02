@@ -34,6 +34,7 @@ import com.medimg.prediction.application.PredictionDtos.ModelDto;
 import com.medimg.prediction.application.PredictionDtos.ModelRef;
 import com.medimg.prediction.application.PredictionDtos.PredictionChanged;
 import com.medimg.prediction.application.PredictionDtos.PredictionDto;
+import com.medimg.prediction.application.PredictionDtos.WaitInfo;
 import com.medimg.prediction.domain.AiModel;
 import com.medimg.prediction.domain.Finding;
 import com.medimg.prediction.domain.JobStatus;
@@ -73,11 +74,12 @@ public class PredictionService {
     private final ApplicationEventPublisher events;
     private final TransactionTemplate tx;
     private final Clock clock;
+    private final PredictionProperties props;
 
     PredictionService(PredictionJobRepository jobs, PredictionResultRepository results, FindingRepository findings,
                       FindingMapper findingMapper, AiModelRepository models, StudyService studies, JobOutbox outbox,
                       JobQueuePort queue, ObjectStoragePort storage, ObjectMapper json, ApplicationEventPublisher events,
-                      TransactionTemplate tx, Clock clock) {
+                      TransactionTemplate tx, Clock clock, PredictionProperties props) {
         this.jobs = jobs;
         this.results = results;
         this.findings = findings;
@@ -91,6 +93,7 @@ public class PredictionService {
         this.events = events;
         this.tx = tx;
         this.clock = clock;
+        this.props = props;
     }
 
     @Transactional(readOnly = true)
@@ -153,6 +156,24 @@ public class PredictionService {
         return toDtos(List.of(job)).getFirst();
     }
 
+    /**
+     * Whether the job waits because a worker holds it for free memory: only while it is QUEUED and the worker's marker
+     * for the current attempt exists. A Redis error counts as not waiting; the note is then simply not shown.
+     */
+    @Transactional(readOnly = true)
+    public WaitInfo waitInfo(UUID jobId) {
+        PredictionJob job = require(jobId);
+        boolean waiting = false;
+        if (job.getStatus() == JobStatus.QUEUED) {
+            try {
+                waiting = queue.isHeldForMemory(jobId, job.getAttempt());
+            } catch (RuntimeException e) {
+                log.warn("Could not tell whether job {} is held for memory", jobId, e);
+            }
+        }
+        return new WaitInfo(waiting, (int) props.queuedTimeout().toMinutes());
+    }
+
     @Transactional(readOnly = true)
     public List<PredictionDto> listByStudy(UUID studyId) {
         studies.requireExists(studyId);
@@ -211,7 +232,7 @@ public class PredictionService {
             throw ApiException.conflict(e.getMessage());
         }
         outbox.discardPending(jobId);
-        markCancelledAfterCommit(jobId);
+        markCancelledAfterCommit(jobId, job.getAttempt());
         events.publishEvent(new PredictionChanged(job.getId(), job.getStatus().name(), job.getProgress()));
         return toDtos(List.of(job)).getFirst();
     }
@@ -220,14 +241,14 @@ public class PredictionService {
      * The flag covers a message that was already published. It is best effort: if it cannot be set, a worker may still
      * run the job, and its results are ignored because the job is cancelled.
      */
-    private void markCancelledAfterCommit(UUID jobId) {
+    private void markCancelledAfterCommit(UUID jobId, int attempt) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 try {
-                    queue.markCancelled(jobId);
+                    queue.markCancelled(jobId, attempt);
                 } catch (RuntimeException e) {
-                    log.warn("Could not set the cancel flag of job {}", jobId, e);
+                    log.warn("Could not set the cancel flag of job {} attempt {}", jobId, attempt, e);
                 }
             }
         });
@@ -290,7 +311,8 @@ public class PredictionService {
                     job.getProgress(), job.getAttempt(),
                     model == null ? null : new ModelRef(model.getCode(), model.getVersion()),
                     job.getParams() == null ? Map.of() : json.readValue(job.getParams(), OBJECT_MAP),
-                    result == null ? null : result.getInferenceMs(), job.getErrorMessage(), job.getQueuedAt(), finished,
+                    result == null ? null : result.getInferenceMs(), job.getErrorMessage(),
+                    JobFailureReason.parse(job.getErrorMessage()).orElse(null), job.getQueuedAt(), finished,
                     fs, artifacts(result));
         }).toList();
     }

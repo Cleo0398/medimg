@@ -152,13 +152,31 @@ class UploadAndPredictionIT extends IntegrationTest {
 
         Response cancelled = post("/predictions/" + jobId + "/cancel", doctor, null);
         assertThat(cancelled.body().get("status").asString()).isEqualTo("CANCELLED");
-        await().atMost(Duration.ofSeconds(5)).until(() -> "1".equals(redis.opsForValue().get("ai:job:" + jobId + ":cancelled")));
+        await().atMost(Duration.ofSeconds(5)).until(() -> "1".equals(redis.opsForValue().get("ai:job:" + jobId + ":1:cancelled")));
 
         Response retried = post("/predictions/" + jobId + "/retry", doctor, null);
         assertThat(retried.body().get("status").asString()).isEqualTo("QUEUED");
         assertThat(retried.body().get("attempt").asInt()).isEqualTo(2);
         assertThat(post("/predictions", doctor, Map.of("studyId", ids[0], "seriesId", ids[1], "modelCode", "nope")).status())
                 .isEqualTo(400);
+    }
+
+    @Test
+    void theWaitEndpointReportsAHeldQueuedJobOnlyToWhoMaySeeIt() throws Exception {
+        String doctor = login("doctor");
+        String[] ids = uploadStudy(doctor, createCase(doctor));
+        String jobId = post("/predictions", doctor, Map.of("studyId", ids[0], "seriesId", ids[1], "modelCode", "cxr-multilabel"))
+                .body().get("jobId").asString();
+
+        Response before = get("/predictions/" + jobId + "/wait", doctor);
+        assertThat(before.status()).isEqualTo(200);
+        assertThat(before.body().get("waitingForMemory").asBoolean()).isFalse();
+        assertThat(before.body().get("queuedTimeoutMinutes").asInt()).isPositive();
+
+        redis.opsForValue().set("ai:job:" + jobId + ":1:held", "1", Duration.ofSeconds(30));
+        assertThat(get("/predictions/" + jobId + "/wait", doctor).body().get("waitingForMemory").asBoolean()).isTrue();
+        assertThat(get("/predictions/" + jobId + "/wait", null).status()).isEqualTo(401);
+        redis.delete("ai:job:" + jobId + ":1:held");
     }
 
     @Test
