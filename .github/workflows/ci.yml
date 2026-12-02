@@ -27,7 +27,7 @@ jobs:
       frontend: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.frontend == 'true' }}
       tools: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.tools == 'true' }}
       stack: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.stack == 'true' }}
-      samples: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.samples == 'true' }}
+      samples: ${{ steps.filter.outputs.samples == 'true' }}
     steps:
       - id: scope
         run: echo "full=${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}" >> "$GITHUB_OUTPUT"
@@ -146,7 +146,6 @@ jobs:
           tags: medimg-ai-worker:test
           load: true
           cache-from: type=gha,scope=ai-worker
-          cache-to: type=gha,scope=ai-worker,mode=max
       - name: Fetch the X-ray samples
         run: python tools/fetch_samples.py --only xray --dest "$RUNNER_TEMP/samples"
       - name: Score the samples with the model
