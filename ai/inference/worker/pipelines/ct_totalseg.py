@@ -79,12 +79,13 @@ class CtTotalSegPipeline:
         params: dict[str, Any],
         progress_cb: ProgressCallback,
         workdir: Path,
+        threads: int | None = None,
     ) -> PipelineOutput:
         volume = load_volume(input_path)
         lut = merge_lut(self._segmenter.class_map)
         progress_cb(PROGRESS_PREPROCESSED)
 
-        raw = self._segmenter.segment(volume)
+        raw = self._segmenter.segment(volume, threads)
         if raw.shape != volume.shape:
             raise RuntimeError(f"segmenter returned shape {raw.shape} for {volume.shape}")
         labels = lut[raw.astype(np.uint8, copy=False)]

@@ -49,7 +49,12 @@ class FakeCt:
         self._loaded = True
 
     def run_file(
-        self, input_path: Path, params: dict[str, Any], progress_cb: ProgressCallback, workdir: Path
+        self,
+        input_path: Path,
+        params: dict[str, Any],
+        progress_cb: ProgressCallback,
+        workdir: Path,
+        threads: int | None = None,
     ) -> PipelineOutput:
         self.calls.append(input_path)
         progress_cb(50)

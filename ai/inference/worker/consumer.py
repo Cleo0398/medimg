@@ -9,15 +9,17 @@ be held before it starts, while the machine has too little free memory (see
 
 from __future__ import annotations
 
+import logging
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import redis
 
 from worker import messages
-from worker.control import ControlReader
+from worker.control import Control, ControlReader
 from worker.errors import UnknownModelError
 from worker.memory import MachineMemory
 from worker.messages import CONSUMER_GROUP, JobMessage
@@ -30,6 +32,9 @@ from worker.stream_consumer import (
     StreamConsumer,
     reported_attempt,
 )
+from worker.threads import JobThreads, ThreadPolicy, set_torch_threads
+
+log = logging.getLogger(__name__)
 
 __all__ = ["BLOCK_MS", "AiJobWorkload", "JobConsumer", "reported_attempt", "sanitize_label"]
 
@@ -58,8 +63,18 @@ class AiJobWorkload:
     results = messages.AI_RESULTS
 
     def __init__(
-        self, client: redis.Redis, storage: ObjectStorage, registry: PipelineRegistry, kind: str
+        self,
+        client: redis.Redis,
+        storage: ObjectStorage,
+        registry: PipelineRegistry,
+        kind: str,
+        threads: ThreadPolicy | None = None,
+        set_threads: Callable[[int], None] = set_torch_threads,
     ) -> None:
+        self.threads = threads or ThreadPolicy(None)
+        self.set_threads = set_threads
+        self.running_threads: int | None = None
+        """Thread count of the job being executed, None between jobs (for the heartbeat)."""
         self.client = client
         self.storage = storage
         self.registry = registry
@@ -90,8 +105,29 @@ class AiJobWorkload:
             "meshes": len(artifacts.get("meshes", [])),
         }
 
-    def execute(self, job: JobMessage, progress: ProgressCallback) -> dict[str, Any]:
+    def execute(
+        self, job: JobMessage, progress: ProgressCallback, control: Control
+    ) -> dict[str, Any]:
         pipeline = self.registry.get(job.model_code)
+        is_file = isinstance(pipeline, FilePipeline)
+        chosen = (
+            self.threads.for_ct(control.threads)
+            if is_file
+            else self.threads.for_xray(control.threads)
+        )
+        _log_threads(chosen)
+        # torch's thread count is process-wide: set it before every job, so clearing the admin
+        # value brings the default back and a CT job does not leave its count to the next one.
+        self.set_threads(chosen.count)
+        self.running_threads = chosen.count
+        try:
+            return self._run_pipeline(job, pipeline, progress, chosen.count)
+        finally:
+            self.running_threads = None
+
+    def _run_pipeline(
+        self, job: JobMessage, pipeline: Any, progress: ProgressCallback, threads: int
+    ) -> dict[str, Any]:
         if isinstance(pipeline, FilePipeline):
             with tempfile.TemporaryDirectory(prefix="job-") as tmp:
                 workdir = Path(tmp)
@@ -99,7 +135,9 @@ class AiJobWorkload:
                 self.storage.download_file(job.input_uri, input_path)
                 progress(PROGRESS_LOADED)
                 t0 = time.perf_counter()
-                output = pipeline.run_file(input_path, job.params, progress, workdir)
+                output = pipeline.run_file(
+                    input_path, job.params, progress, workdir, threads=threads
+                )
                 inference_ms = round((time.perf_counter() - t0) * 1000)
                 progress(PROGRESS_UPLOAD)
                 return self.upload_artifacts(job, output, inference_ms)
@@ -157,6 +195,18 @@ class AiJobWorkload:
         return payload
 
 
+def _log_threads(chosen: JobThreads) -> None:
+    log.info(
+        "job threads capped to the container's cores" if chosen.capped else "job threads",
+        extra={
+            "threads": chosen.count,
+            "source": chosen.source,
+            "requested": chosen.requested,
+            "cores": chosen.cores,
+        },
+    )
+
+
 def _finding(f: Finding) -> dict[str, Any]:
     out: dict[str, Any] = {
         "label": f.label,
@@ -184,8 +234,10 @@ class JobConsumer(StreamConsumer[JobMessage]):
         control: ControlReader | None = None,
         pause_recheck: float = PAUSE_RECHECK_SECONDS,
         memory: MachineMemory | None = None,
+        threads: ThreadPolicy | None = None,
+        set_threads: Callable[[int], None] = set_torch_threads,
     ) -> None:
-        self.ai_workload = AiJobWorkload(client, storage, registry, kind)
+        self.ai_workload = AiJobWorkload(client, storage, registry, kind, threads, set_threads)
         super().__init__(
             client, self.ai_workload, worker_id, block_ms, control, pause_recheck, memory
         )

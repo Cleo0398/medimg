@@ -13,7 +13,8 @@ from worker.heartbeat import Heartbeat
 from worker.memory import MemorySample
 from worker.pipelines.registry import PipelineRegistry
 from worker.resources import ResourceMeter
-from worker.status import WorkerStatus
+from worker.status import WorkerStatus, ai_threads_reporter
+from worker.threads import ThreadPolicy
 
 GIB = 1024**3
 
@@ -284,3 +285,49 @@ def test_unreadable_or_missing_machine_memory_is_null(consumer, meter):
 
 def test_an_idle_worker_has_no_held_jobs(consumer, meter):
     assert WorkerStatus(consumer, WORKER_ID, "ai", "cpu", meter)()["heldJobs"] == []
+
+
+def test_status_reports_the_threads_callable_and_defaults_to_omp(
+    redis_client, controlled, meter, monkeypatch
+):
+    monkeypatch.setenv("OMP_NUM_THREADS", "3")
+    assert WorkerStatus(controlled, WORKER_ID, "ingest", None, meter)()["threads"] == 3
+    status = WorkerStatus(controlled, WORKER_ID, "ai", "cpu", meter, threads=lambda: 7)
+    assert status()["threads"] == 7
+
+
+def ai_threads(consumer: JobConsumer, cores: int = 3, seg: int | None = None):
+    return ai_threads_reporter(consumer, ThreadPolicy(seg, cores=lambda: cores, torch_default=2))
+
+
+def test_ai_threads_follow_the_running_job_then_the_next_one(
+    redis_client, controlled, pipeline, put_input, meter
+):
+    report = ai_threads(controlled)
+    status = WorkerStatus(controlled, WORKER_ID, "ai", "cpu", meter, threads=report)
+    redis_client.set("control:ai", '{"paused":false,"threads":2,"version":1}')
+    controlled.check_paused()
+    seen: list[int | None] = []
+    pipeline.before_run = lambda: seen.append(status()["threads"])
+    put_input()
+    redis_client.xadd("ai.jobs.cpu", job_fields())
+    controlled.poll_once()
+    assert seen == [2]
+
+    redis_client.set("control:ai", '{"paused":false,"threads":1,"version":2}')
+    controlled.check_paused()
+    assert status()["threads"] == 1  # idle: what the next job gets
+
+
+def test_idle_ai_threads_without_an_admin_value_are_the_cores(redis_client, controlled):
+    assert ai_threads(controlled)() == 3  # control never read
+    redis_client.set("control:ai", '{"paused":false,"threads":null,"version":1}')
+    controlled.check_paused()
+    assert ai_threads(controlled)() == 3
+    assert ai_threads(controlled, seg=2)() == 2
+
+
+def test_idle_ai_threads_are_capped_to_the_cores(redis_client, controlled):
+    redis_client.set("control:ai", '{"paused":false,"threads":64,"version":1}')
+    controlled.check_paused()
+    assert ai_threads(controlled, cores=3)() == 3

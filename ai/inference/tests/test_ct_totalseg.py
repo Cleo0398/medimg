@@ -36,11 +36,13 @@ class FakeSegmenter:
 
     def __init__(self) -> None:
         self.seen: list[nib.Nifti1Image] = []
+        self.threads_seen: list[int | None] = []
 
     def prepare(self) -> None:
         pass
 
-    def segment(self, volume: nib.Nifti1Image) -> np.ndarray:
+    def segment(self, volume: nib.Nifti1Image, threads: int | None = None) -> np.ndarray:
+        self.threads_seen.append(threads)
         self.seen.append(volume)
         out = np.zeros(volume.shape, dtype=np.uint8)
         out[5:15, 5:15, 5:15] = ID["liver"]
@@ -158,7 +160,7 @@ def test_pipeline_outputs(volume_file, tmp_path):
 
 def test_segmenter_must_return_the_input_grid(volume_file, tmp_path):
     class WrongShape(FakeSegmenter):
-        def segment(self, volume):
+        def segment(self, volume, threads=None):
             return np.zeros((2, 2, 2), dtype=np.uint8)
 
     with pytest.raises(RuntimeError, match="shape"):

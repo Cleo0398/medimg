@@ -23,6 +23,7 @@ from typing import Any
 import nibabel as nib
 
 from worker import messages
+from worker.control import Control
 from worker.errors import BadInputError
 from worker.geometry import ras_affine_from_lps
 from worker.ingest import dicom
@@ -195,7 +196,9 @@ class IngestWorkload:
             "modality": payload["modality"],
         }
 
-    def execute(self, job: IngestJob, progress: ProgressCallback) -> dict[str, Any]:
+    def execute(
+        self, job: IngestJob, progress: ProgressCallback, control: Control
+    ) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="ingest-") as tmp:
             workdir = Path(tmp)
             upload = workdir / "upload"
