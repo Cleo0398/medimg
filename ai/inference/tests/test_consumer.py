@@ -25,19 +25,27 @@ def pending_count(redis_client) -> int:
 
 
 def record_calls(consumer: JobConsumer) -> list[tuple[str, str]]:
-    """Spy on XADD-to-results and XACK, in call order."""
+    """Spy on XADD-to-results and XACK, in call order (the final result and the ACK go through
+    one transaction, `emit_and_ack`)."""
     calls: list[tuple[str, str]] = []
-    emit, ack = consumer.emit, consumer.ack
+    emit, emit_and_ack, ack = consumer.emit, consumer.emit_and_ack, consumer.ack
 
     def spy_emit(fields):
         calls.append(("XADD", fields["type"]))
         emit(fields)
+
+    def spy_emit_and_ack(entry_id, result):
+        if result is not None:
+            calls.append(("XADD", result["type"]))
+        calls.append(("XACK", entry_id))
+        emit_and_ack(entry_id, result)
 
     def spy_ack(entry_id):
         calls.append(("XACK", entry_id))
         ack(entry_id)
 
     consumer.emit = spy_emit  # type: ignore[method-assign]
+    consumer.emit_and_ack = spy_emit_and_ack  # type: ignore[method-assign]
     consumer.ack = spy_ack  # type: ignore[method-assign]
     return calls
 

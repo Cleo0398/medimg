@@ -32,9 +32,12 @@ log = logging.getLogger(__name__)
 
 BLOCK_MS = 5000
 PAUSE_RECHECK_SECONDS = 2.0
-MAX_DELIVERIES = 3
-"""A pending entry delivered this many times is failed instead of run again: a job that keeps
-killing the worker must not loop restarts."""
+MAX_STARTS = 2
+"""A pending entry whose job already started this many times is failed instead of run again: a job
+that keeps killing the worker must not loop restarts. Starts are counted, not Redis deliveries, so
+an entry that was only read (held, paused, drained) is never failed by this rule."""
+STARTS_TTL_SECONDS = 24 * 3600
+"""How long the start counter of an entry is kept."""
 
 
 class Job(Protocol):
@@ -113,9 +116,9 @@ class CurrentJob:
     started_at: datetime
     details: dict[str, Any]
     progress: _Progress
-    entry_id: str = ""
-    attempt: int = 0
-    started_mono: float = 0.0
+    entry_id: str
+    attempt: int
+    started_mono: float
     """`time.monotonic()` when the job started; the deadline is measured from here."""
 
     def to_json(self) -> dict[str, Any]:
@@ -239,38 +242,57 @@ class StreamConsumer[JobT: Job]:
         entries = response[0][1]
         return [(entry_id, fields) for entry_id, fields in entries]
 
-    def delivery_count(self, entry_id: str) -> int:
-        rows = self.client.xpending_range(self.stream, self.group, entry_id, entry_id, 1)
-        return int(rows[0]["times_delivered"]) if rows else 0
+    def starts_key(self, entry_id: str) -> str:
+        return f"ai:job-starts:{self.stream}:{self.group}:{entry_id}"
+
+    def start_count(self, entry_id: str) -> int:
+        """How many times the job of this entry started (see `record_start`)."""
+        return int(self.client.get(self.starts_key(entry_id)) or 0)
+
+    def record_start(self, entry_id: str) -> int:
+        key = self.starts_key(entry_id)
+        pipe = self.client.pipeline(transaction=True)
+        pipe.incr(key)
+        pipe.expire(key, STARTS_TTL_SECONDS)
+        return int(pipe.execute()[0])
 
     def fail_if_poison(self, entry_id: str, fields: dict[str, str] | None) -> bool:
-        """Fail (retryable) and ack a pending entry that was delivered too many times."""
+        """Fail (retryable) and ack a pending entry whose job already started MAX_STARTS times."""
         if not fields:
             return False
-        deliveries = self.delivery_count(entry_id)
-        if deliveries < MAX_DELIVERIES:
+        starts = self.start_count(entry_id)
+        if starts < MAX_STARTS:
             return False
         job_id = fields.get(self.results.id_field)
         log.error(
-            "job delivered too many times, failing it instead of running it again",
-            extra={"entryId": entry_id, "deliveries": deliveries, "jobId": job_id},
+            "job started too many times, failing it instead of running it again",
+            extra={"entryId": entry_id, "starts": starts, "jobId": job_id},
         )
-        if job_id:
-            self.emit(
-                self.results.failed(
-                    job_id,
-                    reported_attempt(fields.get("attempt")),
-                    self.worker_id,
-                    f"The job was started {deliveries} times and never finished",
-                    retryable=True,
-                )
+        self.emit_and_ack(
+            entry_id,
+            self.results.failed(
+                job_id,
+                reported_attempt(fields.get("attempt")),
+                self.worker_id,
+                f"The job was started {starts} times and never finished",
+                retryable=True,
             )
-        self.ack(entry_id)
+            if job_id
+            else None,
+        )
         return True
 
     # ------------------------------------------------------------------ redis helpers
     def emit(self, fields: dict[str, str]) -> None:
         self.client.xadd(self.results.stream, fields)
+
+    def emit_and_ack(self, entry_id: str, result: dict[str, str] | None) -> None:
+        """Write the result (if any) and ack in one transaction: both happen or neither does."""
+        pipe = self.client.pipeline(transaction=True)
+        if result is not None:
+            pipe.xadd(self.results.stream, result)
+        pipe.xack(self.stream, self.group, entry_id)
+        pipe.execute()
 
     def ack(self, entry_id: str) -> None:
         self.client.xack(self.stream, self.group, entry_id)
@@ -293,17 +315,18 @@ class StreamConsumer[JobT: Job]:
                 job = self.workload.parse(fields)
             except InvalidJobError as exc:
                 log.error("invalid job message: %s", exc, extra={"entryId": entry_id})
-                if job_id:
-                    self.emit(
-                        self.results.failed(
-                            job_id,
-                            reported_attempt(fields.get("attempt")),
-                            self.worker_id,
-                            str(exc),
-                            retryable=False,
-                        )
+                self.emit_and_ack(
+                    entry_id,
+                    self.results.failed(
+                        job_id,
+                        reported_attempt(fields.get("attempt")),
+                        self.worker_id,
+                        str(exc),
+                        retryable=False,
                     )
-                self.ack(entry_id)
+                    if job_id
+                    else None,
+                )
                 return
             self.process(entry_id, job)
 
@@ -319,6 +342,7 @@ class StreamConsumer[JobT: Job]:
             "job started",
             extra={**self.workload.describe(job), "attempt": job.attempt, "entryId": entry_id},
         )
+        self.record_start(entry_id)  # before STARTED: a crash from here on counts as a start
         self.emit(self.results.started(job.id, job.attempt, self.worker_id))
         with self.result_lock:
             self.abandoned = False
@@ -342,9 +366,7 @@ class StreamConsumer[JobT: Job]:
         with self.result_lock:
             if self.abandoned:
                 return False
-            if result is not None:
-                self.emit(result)
-            self.ack(entry_id)
+            self.emit_and_ack(entry_id, result)
             self.current = None
             return True
 

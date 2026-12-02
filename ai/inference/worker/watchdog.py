@@ -1,7 +1,7 @@
 """Deadline watchdog: a job that hangs must not stop the queue.
 
 A daemon thread watches the job the consumer is running. Past the job's deadline it
-1. sends SIGUSR1 to every process in the container (faulthandler dumps their stacks),
+1. sends SIGUSR1 to every process that handles it (faulthandler dumps their stacks),
 2. takes the consumer's `result_lock` and marks the job abandoned, so the main thread, if it ever
    wakes up, writes nothing,
 3. writes one retryable FAILED result and acks the entry,
@@ -102,7 +102,7 @@ class JobWatchdog(threading.Thread):
         lock_timeout: float = 30.0,
         exit_fn: Callable[[int], object] = os._exit,
         kill: Callable[[int, int], object] = os.kill,
-        list_pids: Callable[[], list[int]] = diagnostics.pids,
+        list_pids: Callable[[], list[int]] = diagnostics.stack_dump_pids,
         sigusr1: int | None = getattr(signal, "SIGUSR1", None),
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], object] = time.sleep,
@@ -175,16 +175,24 @@ class JobWatchdog(threading.Thread):
 
         consumer = self._consumer
         locked = consumer.result_lock.acquire(timeout=self._lock_timeout)
-        try:
-            if locked and consumer.current is not current:
+        if not locked:
+            # The main thread holds the lock, so it may be writing its own result right now: write
+            # nothing. The entry stays pending (or is acked by the main thread) and the restarted
+            # worker replays it.
+            log.error(
+                "result lock not acquired, restarting without writing a result",
+                extra={"jobId": current.id, "attempt": current.attempt},
+            )
+        else:
+            try:
+                if consumer.current is not current:
+                    consumer.result_lock.release()
+                    return False  # the main thread finished the job meanwhile; its result stands
+                consumer.abandoned = True
+                self._write_failure(current, limits)
+            except BaseException:
                 consumer.result_lock.release()
-                return False  # the main thread finished the job meanwhile; its result stands
-            consumer.abandoned = True
-            self._write_failure(current, limits)
-        except BaseException:
-            if locked:
-                consumer.result_lock.release()
-            raise
+                raise
 
         sweep_job_dirs(self._temp_root)
         if self._heartbeat is not None:
@@ -206,7 +214,8 @@ class JobWatchdog(threading.Thread):
     def _write_failure(self, current: CurrentJob, limits: JobLimits) -> None:
         consumer = self._consumer
         try:
-            consumer.emit(
+            consumer.emit_and_ack(
+                current.entry_id,
                 consumer.results.failed(
                     current.id,
                     current.attempt,
@@ -214,12 +223,11 @@ class JobWatchdog(threading.Thread):
                     deadline_message(current.details.get("modelCode"), limits.deadline),
                     retryable=True,
                     pct=current.progress.last,
-                )
+                ),
             )
-            consumer.ack(current.entry_id)
         except redis.RedisError:
-            # The entry stays pending: the restarted worker replays it, and fails it after
-            # MAX_DELIVERIES deliveries.
+            # The entry stays pending: the restarted worker replays it, and fails it once the job
+            # has started MAX_STARTS times.
             log.exception("could not write the deadline failure")
 
     def _dump_all_stacks(self) -> None:

@@ -37,15 +37,30 @@ here without changing core-service too.
 5. SIGTERM: finishes the current job, then exits.
 6. Job deadline (`worker/watchdog.py`): a job still running at its deadline is failed and the worker
    restarts. The deadline is `SEG_TIMEOUT_SECONDS` (default 10 min) for `ct-totalseg` and 5 min for
-   X-ray. At the deadline the worker dumps every process's stack to the log (SIGUSR1), writes a
+   X-ray. At the deadline the worker asks every process that handles SIGUSR1 (itself and every
+   Python helper; `sitecustomize.py` installs the handler in each interpreter of the image) to
+   dump its threads' stacks to the log, writes a
    retryable `FAILED` (`CT segmentation did not finish within 10 min`), ACKs the entry, removes the
    job's temporary folders and exits with status 75. Docker's restart policy starts the worker
    again; the next job runs within about a minute.
 7. Job running long (`worker/diagnostics.py`): a CT job that runs past `SEG_RUNNING_LONG_SECONDS`
-   (300 s) is logged once with the `/proc` state and the stacks of every process. `kill -USR1 <pid>`
-   dumps the stacks of a worker on demand.
-8. A pending entry delivered three times (a job that keeps killing the worker before it can finish)
-   is failed as retryable instead of run again, so it cannot restart the worker in a loop.
+   (300 s) is logged once with the `/proc` state of every process and the stacks of the worker's threads and
+   of every Python helper. `python -m worker.dump_stacks` (or `kill -USR1 <pid>` for one Python
+   process) dumps the stacks on demand; never send SIGUSR1 to a process that does not handle it
+   (a shell, a non-Python program), it ends it.
+8. A pending entry whose job already started twice (it keeps killing the worker before it can
+   finish) is failed as retryable instead of run a third time, so it cannot restart the worker in a
+   loop. Starts are counted in Redis (`ai:job-starts:<stream>:<group>:<entryId>`, 1 day TTL,
+   incremented right before `STARTED`), not Redis deliveries: an entry that was only read again
+   (drain, reconnect, held or paused) is never failed by this rule. The result and the ACK are
+   written in one Redis transaction. If the watchdog cannot take the result lock within 30 s it
+   writes nothing and restarts the worker; the entry stays pending and is replayed.
+9. The startup sweep removes every `job-*` folder in the temp directory, so it assumes one worker
+   per `/tmp` (one container). Two AI workers sharing a `/tmp` (for example CPU and GPU workers
+   run outside Docker) would delete each other's live job folders.
+10. A watchdog that cannot run (a C extension holds the GIL) is covered by a C-level timer 60 s
+    after the deadline: the worker exits without a `FAILED`, the entry is replayed once, and core's
+    generic job timeout answers if the replay hangs again.
 
 `retryable=false` for bad input (malformed message, unknown `modelCode`, undecodable or invalid
 image/volume, missing input object); `true` for storage, Redis, network and unexpected errors
@@ -260,7 +275,9 @@ TotalSegmentator's `force_split` (three z-chunks) was measured worse (5.9 GB, sl
 cropping to the body only shrinks the grid by ~25 %, so neither is used.
 
 CI measures the same path with the compose limits (6 GB, 3 CPUs): the largest accepted field of
-view peaks at 5.40 GiB, about 51 s; a small CT takes about 12 s.
+view peaks at 5.40 GiB in 51-68 s; a small CT takes 12-14 s. In the CI restart test the queued
+X-ray started about 6 s after the worker exited at the deadline, and the CT job ran again as
+attempt 2 about 30 s after the exit.
 
 ## Configuration
 

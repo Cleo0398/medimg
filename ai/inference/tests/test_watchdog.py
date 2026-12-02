@@ -6,6 +6,7 @@ import sys
 import textwrap
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from worker.diagnostics import JobLimits
 from worker.heartbeat import Heartbeat
 from worker.messages import CONSUMER_GROUP
 from worker.pipelines.registry import PipelineRegistry
+from worker.stream_consumer import STARTS_TTL_SECONDS, CurrentJob
 from worker.watchdog import EXIT_CODE, JobWatchdog, deadline_message, sweep_job_dirs
 
 STREAM = "ai.jobs.cpu"
@@ -136,6 +138,33 @@ def test_hung_job_fails_once_with_the_contract_message_and_the_worker_exits(env)
     assert pending_count(env.redis) == 0
 
 
+def test_lock_timeout_writes_no_result_and_still_restarts(env):
+    env.watchdog._lock_timeout = 0.05
+    thread = env.start_job()
+    env.now += 101
+    holder_ready, holder_go = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with env.consumer.result_lock:  # the main thread, busy writing its own result
+            holder_ready.set()
+            holder_go.wait(5)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    assert holder_ready.wait(5)
+
+    assert env.watchdog.check() is True
+
+    holder_go.set()
+    holder.join(5)
+    assert kinds(env.redis) == ["STARTED"]  # no second result without the lock
+    assert env.consumer.abandoned is False
+    assert pending_count(env.redis) == 1  # replayed after the restart
+    assert env.exits == [EXIT_CODE]
+    env.release.set()
+    thread.join(5)
+
+
 def test_xray_deadline_uses_the_generic_message(redis_client, storage, put_input, tmp_path):
     env = Env(redis_client, storage, put_input, tmp_path, model_code="cxr-multilabel")
     thread = env.start_job()
@@ -151,15 +180,15 @@ def test_xray_deadline_uses_the_generic_message(redis_client, storage, put_input
 def test_job_finishing_during_the_deadline_gives_exactly_one_result(env):
     emitting = threading.Event()
     proceed = threading.Event()
-    real_emit = env.consumer.emit
+    real = env.consumer.emit_and_ack
 
-    def slow_emit(fields):
-        if fields["type"] == "DONE":
+    def slow_emit_and_ack(entry_id, result):
+        if result is not None and result["type"] == "DONE":
             emitting.set()
             proceed.wait(5)
-        real_emit(fields)
+        real(entry_id, result)
 
-    env.consumer.emit = slow_emit  # type: ignore[method-assign]
+    env.consumer.emit_and_ack = slow_emit_and_ack  # type: ignore[method-assign]
     env.release.set()  # the pipeline returns at once
     thread = env.start_job()
     assert emitting.wait(5)  # the main thread holds result_lock and is writing DONE
@@ -184,11 +213,11 @@ def test_job_finishing_during_the_deadline_gives_exactly_one_result(env):
 def test_redis_failure_while_failing_the_job_still_exits(env):
     import redis
 
-    def boom(_fields):
+    def boom(_entry_id, _result):
         raise redis.ConnectionError("down")
 
     thread = env.start_job()
-    env.consumer.emit = boom  # type: ignore[method-assign]
+    env.consumer.emit_and_ack = boom  # type: ignore[method-assign]
     env.now += 101
     assert env.watchdog.check() is True
     assert env.exits == [EXIT_CODE]
@@ -235,26 +264,77 @@ def test_sweep_removes_only_job_dirs(tmp_path):
 
 # ------------------------------------------------------------------ poison entries
 def read_again(redis_client, count: int) -> None:
-    """Deliver the pending entry `count` more times, as restarts do."""
+    """Deliver the pending entry `count` more times, as restarts, drains and holds do."""
     for _ in range(count):
         redis_client.xreadgroup(CONSUMER_GROUP, WORKER_ID, {STREAM: "0"}, count=10)
 
 
-def test_entry_delivered_three_times_is_failed_not_run(redis_client, consumer, pipeline):
+def test_job_started_twice_is_failed_not_run_a_third_time(redis_client, consumer, pipeline):
     redis_client.xadd(STREAM, job_fields())
     redis_client.xreadgroup(CONSUMER_GROUP, WORKER_ID, {STREAM: ">"}, count=1)
-    read_again(redis_client, 1)
-    assert consumer.delivery_count(redis_client.xrange(STREAM)[0][0]) == 2
-    read_again(redis_client, 1)  # the third delivery
+    entry_id = redis_client.xrange(STREAM)[0][0]
+    consumer.record_start(entry_id)
+    consumer.record_start(entry_id)  # two earlier runs that never finished
 
-    consumer.drain_pending()  # the fourth read; it must not run the job
+    consumer.drain_pending()
 
     out = results(redis_client)
     assert [m["type"] for m in out] == ["FAILED"]
     assert out[0]["retryable"] == "true"
     assert out[0]["attempt"] == "1"
+    assert "started 2 times" in out[0]["error"]
     assert pipeline.calls == []
     assert pending_count(redis_client) == 0
+
+
+def test_entry_read_many_times_but_never_started_still_runs(
+    redis_client, consumer, pipeline, put_input
+):
+    put_input()
+    redis_client.xadd(STREAM, job_fields())
+    redis_client.xreadgroup(CONSUMER_GROUP, WORKER_ID, {STREAM: ">"}, count=1)
+    read_again(redis_client, 5)  # held, paused or drained: read, never started
+    entry_id = redis_client.xrange(STREAM)[0][0]
+    assert consumer.start_count(entry_id) == 0
+
+    consumer.drain_pending()
+
+    assert kinds(redis_client) == ["STARTED", "DONE"]
+    assert len(pipeline.calls) == 1
+
+
+def test_a_start_is_counted_before_started_and_expires(redis_client, consumer, put_input):
+    put_input()
+    redis_client.xadd(STREAM, job_fields())
+    consumer.poll_once()
+    entry_id = redis_client.xrange(STREAM)[0][0]
+    assert consumer.start_count(entry_id) == 1
+    assert 0 < redis_client.ttl(consumer.starts_key(entry_id)) <= STARTS_TTL_SECONDS
+
+
+def test_result_and_ack_are_written_in_one_transaction(redis_client, consumer, monkeypatch):
+    redis_client.xadd(STREAM, job_fields())
+    redis_client.xreadgroup(CONSUMER_GROUP, WORKER_ID, {STREAM: ">"}, count=1)
+    entry_id = redis_client.xrange(STREAM)[0][0]
+    seen = {}
+    real = redis_client.pipeline
+
+    def spy(transaction=True, **kw):
+        pipe = real(transaction=transaction, **kw)
+        seen["transaction"] = transaction
+        return pipe
+
+    monkeypatch.setattr(redis_client, "pipeline", spy)
+    consumer.emit_and_ack(entry_id, consumer.results.failed("j1", 1, WORKER_ID, "x", True))
+
+    assert seen == {"transaction": True}
+    assert kinds(redis_client) == ["FAILED"]
+    assert pending_count(redis_client) == 0
+
+
+def test_current_job_requires_entry_attempt_and_start_time():
+    with pytest.raises(TypeError):
+        CurrentJob("j1", datetime.now(UTC), {}, None)  # type: ignore[call-arg]
 
 
 def test_entry_delivered_twice_still_runs(redis_client, consumer, pipeline, put_input):

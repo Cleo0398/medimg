@@ -61,8 +61,9 @@ services:
       redis: { condition: service_healthy }
       seaweedfs: { condition: service_started }
     restart: unless-stopped
-    # Measured peak with TotalSegmentator --fast on CPU: 5.1 GB for a 47 x 47 x 65 cm field of
-    # view (larger ones are refused, see SEG_MAX_GRID_VOXELS), ~3 min; a torso takes 35-80 s.
+    # Measured peak with TotalSegmentator --fast on CPU: 5.1 GB on a laptop and 5.40 GiB in CI for
+    # the largest accepted field of view, about 47 x 47 x 65 cm (larger ones are refused, see
+    # SEG_MAX_GRID_VOXELS); ~3 min on a laptop, about 1 min in CI; a torso takes 35-80 s.
     deploy: { resources: { limits: { memory: 6g, cpus: "3.0" } } }
 
   ingest-worker:
