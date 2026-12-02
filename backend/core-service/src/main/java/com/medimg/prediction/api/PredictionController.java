@@ -22,6 +22,7 @@ import com.medimg.prediction.application.PredictionDtos.CreatePrediction;
 import com.medimg.prediction.application.PredictionDtos.CreatedJob;
 import com.medimg.prediction.application.PredictionDtos.ModelDto;
 import com.medimg.prediction.application.PredictionDtos.PredictionDto;
+import com.medimg.prediction.application.PredictionDtos.WaitInfo;
 import com.medimg.prediction.application.PredictionService;
 import com.medimg.prediction.application.PredictionSseHub;
 import com.medimg.shared.security.AccessPolicy;
@@ -68,6 +69,11 @@ class PredictionController {
     @GetMapping("/predictions/{id}")
     PredictionDto get(@PathVariable UUID id) {
         return predictions.get(id);
+    }
+
+    @GetMapping("/predictions/{id}/wait")
+    WaitInfo wait(@PathVariable UUID id) {
+        return predictions.waitInfo(id);
     }
 
     @GetMapping("/studies/{studyId}/predictions")

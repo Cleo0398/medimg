@@ -3,6 +3,7 @@ package com.medimg.prediction.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -40,6 +42,7 @@ import com.medimg.prediction.application.PredictionDtos.CreatePrediction;
 import com.medimg.prediction.application.PredictionDtos.CreatedJob;
 import com.medimg.prediction.application.PredictionDtos.ErrorReason;
 import com.medimg.prediction.application.PredictionDtos.PredictionDto;
+import com.medimg.prediction.application.PredictionDtos.WaitInfo;
 import com.medimg.prediction.domain.AiModel;
 import com.medimg.prediction.domain.JobStatus;
 import com.medimg.prediction.domain.PredictionJob;
@@ -65,7 +68,9 @@ class PredictionServiceTest {
     private final PredictionService service = new PredictionService(jobs, mock(PredictionResultRepository.class),
             mock(FindingRepository.class), mock(FindingMapper.class), models, studies, outbox, queue,
             mock(ObjectStoragePort.class), JsonMapper.builder().build(), mock(ApplicationEventPublisher.class),
-            new TransactionTemplate(mock(PlatformTransactionManager.class)), Clock.fixed(NOW, ZoneOffset.UTC));
+            new TransactionTemplate(mock(PlatformTransactionManager.class)), Clock.fixed(NOW, ZoneOffset.UTC),
+            new PredictionProperties(3, List.of(Duration.ofSeconds(30)), Duration.ofMinutes(2), Duration.ofMinutes(20),
+                    Duration.ofMinutes(30), Duration.ofSeconds(15), Duration.ofMinutes(30)));
 
     private final UUID studyId = UUID.randomUUID();
     private final UUID seriesId = UUID.randomUUID();
@@ -198,21 +203,82 @@ class PredictionServiceTest {
         assertThat(service.cancel(job.getId()).status()).isEqualTo("CANCELLED");
 
         verify(outbox).discardPending(job.getId());
-        verify(queue, never()).markCancelled(any());
+        verify(queue, never()).markCancelled(any(), anyInt());
         TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
-        verify(queue).markCancelled(job.getId());
+        verify(queue).markCancelled(job.getId(), 1);
+    }
+
+    @Test
+    void aRetryAfterACancelRunsOnANewAttemptThatIsNotFlagged() {
+        PredictionJob job = existingJob();
+        TransactionSynchronizationManager.initSynchronization();
+        service.cancel(job.getId());
+        PredictionDto retried = service.retry(job.getId());
+        TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+
+        assertThat(retried.attempt()).isEqualTo(2);
+        verify(queue).markCancelled(job.getId(), 1);
+        verify(queue, never()).markCancelled(job.getId(), 2);
     }
 
     @Test
     void cancelSucceedsWhenTheCancelFlagCannotBeSet() {
         PredictionJob job = existingJob();
-        doThrow(new IllegalStateException("Redis is down")).when(queue).markCancelled(job.getId());
+        doThrow(new IllegalStateException("Redis is down")).when(queue).markCancelled(job.getId(), 1);
         TransactionSynchronizationManager.initSynchronization();
 
         service.cancel(job.getId());
 
         TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
-        verify(queue).markCancelled(job.getId());
+        verify(queue).markCancelled(job.getId(), 1);
+    }
+
+    @Test
+    void aQueuedJobWithAHeldMarkerIsWaitingForMemory() {
+        PredictionJob job = existingJob();
+        when(queue.isHeldForMemory(job.getId(), 1)).thenReturn(true);
+
+        assertThat(service.waitInfo(job.getId())).isEqualTo(new WaitInfo(true, 30));
+    }
+
+    @Test
+    void aRunningJobIsNeverWaitingForMemoryEvenWithAStaleMarker() {
+        PredictionJob job = existingJob();
+        job.markRunning("w1", NOW);
+        when(queue.isHeldForMemory(job.getId(), 1)).thenReturn(true);
+
+        assertThat(service.waitInfo(job.getId()).waitingForMemory()).isFalse();
+        verify(queue, never()).isHeldForMemory(any(), anyInt());
+    }
+
+    @Test
+    void aQueuedJobWithoutAMarkerOrWithARedisErrorIsNotWaiting() {
+        PredictionJob job = existingJob();
+        assertThat(service.waitInfo(job.getId())).isEqualTo(new WaitInfo(false, 30));
+
+        when(queue.isHeldForMemory(job.getId(), 1)).thenThrow(new IllegalStateException("Redis is down"));
+        assertThat(service.waitInfo(job.getId()).waitingForMemory()).isFalse();
+    }
+
+    @Test
+    void aJobTheCallerCannotSeeHasNoWaitInfoEither() {
+        PredictionJob job = existingJob();
+        when(studies.exists(studyId)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.waitInfo(job.getId()))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(queue, never()).isHeldForMemory(any(), anyInt());
+    }
+
+    @Test
+    void aJobFailedForMemoryCarriesAnErrorReasonAndOthersDoNot() {
+        PredictionJob held = existingJob();
+        held.fail(JobFailureReason.notEnoughMemory(30), false, 3, NOW);
+        PredictionJob other = existingJob();
+        other.fail("No AI worker picked up the job within 30 min", false, 3, NOW);
+
+        assertThat(service.get(held.getId()).errorReason()).isEqualTo(new ErrorReason("NOT_ENOUGH_MEMORY", 30));
+        assertThat(service.get(other.getId()).errorReason()).isNull();
     }
 
     @Test

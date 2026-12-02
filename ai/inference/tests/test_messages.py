@@ -112,7 +112,8 @@ def test_key_and_stream_names():
     assert messages.RESULTS_STREAM == "ai.results"
     assert messages.CONSUMER_GROUP == "ai-workers"
     assert messages.heartbeat_key("cpu", "w1") == "ai:worker:cpu:w1"
-    assert messages.cancelled_key("j1") == "ai:job:j1:cancelled"
+    assert messages.cancelled_key("j1", 2) == "ai:job:j1:2:cancelled"
+    assert messages.held_key("j1", 2) == "ai:job:j1:2:held"
 
 
 def test_imaging_results_use_upload_id():

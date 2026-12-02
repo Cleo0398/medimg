@@ -4,6 +4,8 @@ import java.time.Instant;
 
 import com.medimg.identity.application.UserRef;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
 /** Requests and views of the worker queue settings. */
@@ -20,8 +22,12 @@ public final class WorkerSettingsDtos {
     public record WorkerSettingsDto(QueueSettingsDto ai, QueueSettingsDto ingest) {
     }
 
-    /** The full new setting of one queue. {@code threads} and {@code minFreeMemoryBytes} must be null for now. */
-    public record UpdateQueueSettings(@NotNull Boolean paused, Integer threads, Long minFreeMemoryBytes,
+    /**
+     * The full new setting of one queue. {@code threads} must be null for now; {@code minFreeMemoryBytes} (AI queue
+     * only, null = off) is 0.5 to 64 GB.
+     */
+    public record UpdateQueueSettings(@NotNull Boolean paused, Integer threads,
+                                      @Min(536_870_912L) @Max(68_719_476_736L) Long minFreeMemoryBytes,
                                       @NotNull Long version) {
     }
 

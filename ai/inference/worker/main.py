@@ -23,6 +23,7 @@ from worker.control import ControlReader
 from worker.health import HealthServer, health_status, ingest_health_status
 from worker.heartbeat import Heartbeat
 from worker.logging_setup import configure_logging
+from worker.memory import MachineMemory
 from worker.messages import control_key, heartbeat_key, imaging_heartbeat_key
 from worker.pipelines.registry import PipelineRegistry, default_registry
 from worker.processes import configure_processes
@@ -63,6 +64,8 @@ class Role:
     heartbeat_key: str
     status: Callable[[], dict[str, Any]]
     warmup: Callable[[], None]
+    memory: MachineMemory | None = None
+    on_beat: Callable[[], None] | None = None
 
 
 def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) -> Role:
@@ -85,6 +88,7 @@ def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) 
     registry = default_registry(
         settings.worker_kind, settings.seg_threads, settings.seg_max_grid_voxels
     )
+    memory = MachineMemory()
     consumer = JobConsumer(
         client,
         storage,
@@ -92,6 +96,7 @@ def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) 
         settings.worker_kind,
         settings.worker_id,
         control=ControlReader(client, control_key("ai")),
+        memory=memory,
     )
     return Role(
         consumer=consumer,
@@ -103,6 +108,8 @@ def build_role(settings: Settings, client: redis.Redis, storage: ObjectStorage) 
             is_running=lambda: not consumer.stopping,
         ),
         warmup=lambda: warmup(registry),
+        memory=memory,
+        on_beat=consumer.refresh_hold_markers,
     )
 
 
@@ -143,8 +150,10 @@ def main() -> int:
     role.warmup()
 
     kind = None if settings.worker_role == "ingest" else settings.worker_kind
-    status = WorkerStatus(consumer, settings.worker_id, settings.worker_role, kind)
-    heartbeat = Heartbeat(client, role.heartbeat_key, status=status)
+    status = WorkerStatus(
+        consumer, settings.worker_id, settings.worker_role, kind, memory=role.memory
+    )
+    heartbeat = Heartbeat(client, role.heartbeat_key, status=status, on_beat=role.on_beat)
     heartbeat.start()
     watchers: list[diagnostics.LongJobWatch | JobWatchdog] = []
     if settings.worker_role == "ai":

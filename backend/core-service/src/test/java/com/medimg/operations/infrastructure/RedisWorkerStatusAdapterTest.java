@@ -42,6 +42,50 @@ class RedisWorkerStatusAdapterTest {
     }
 
     @Test
+    void readsTheMemoryGuardFieldsOfAnAiWorker() {
+        WorkerDto w = adapter.parse("ai:worker:cpu:abc123", """
+                {"workerId":"abc123","role":"ai","kind":"cpu","state":"waitingForMemory",
+                 "control":{"version":4,"minFreeMemoryBytes":6442450944},
+                 "heldJobs":[{"id":"j1","modelCode":"ct-totalseg","heldSince":"2026-12-02T10:00:00+00:00"},
+                             {"id":"j2","modelCode":"ct-totalseg","heldSince":"2026-12-02T10:01:00+00:00"}],
+                 "machineMemory":{"availableBytes":2147483648,"totalBytes":16777216000}}
+                """);
+
+        assertThat(w.state()).isEqualTo("waitingForMemory");
+        assertThat(w.minFreeMemoryBytes()).isEqualTo(6_442_450_944L);
+        assertThat(w.heldJobs()).hasSize(2);
+        assertThat(w.heldJobs().getFirst().id()).isEqualTo("j1");
+        assertThat(w.heldJobs().getFirst().modelCode()).isEqualTo("ct-totalseg");
+        assertThat(w.heldJobs().getFirst().heldSince()).isEqualTo(Instant.parse("2026-12-02T10:00:00Z"));
+        assertThat(w.machineMemory().availableBytes()).isEqualTo(2_147_483_648L);
+        assertThat(w.machineMemory().totalBytes()).isEqualTo(16_777_216_000L);
+    }
+
+    @Test
+    void anOlderStatusWithoutTheMemoryGuardFieldsGivesNoHeldJobsAndNulls() {
+        WorkerDto w = adapter.parse("ai:worker:cpu:abc123", """
+                {"workerId":"abc123","role":"ai","kind":"cpu","state":"idle","job":null}
+                """);
+
+        assertThat(w.heldJobs()).isEmpty();
+        assertThat(w.minFreeMemoryBytes()).isNull();
+        assertThat(w.machineMemory()).isNull();
+        assertThat(adapter.parse("ai:worker:cpu:x", "1").heldJobs()).isEmpty();
+    }
+
+    @Test
+    void aWorkerThatCannotReadItsMemoryReportsNullAndTheGuardMayBeOff() {
+        WorkerDto w = adapter.parse("imaging:worker:i1", """
+                {"workerId":"i1","role":"ingest","state":"idle","control":{"version":1,"minFreeMemoryBytes":null},
+                 "heldJobs":[],"machineMemory":null}
+                """);
+
+        assertThat(w.heldJobs()).isEmpty();
+        assertThat(w.minFreeMemoryBytes()).isNull();
+        assertThat(w.machineMemory()).isNull();
+    }
+
+    @Test
     void unknownFiguresStayNull() {
         WorkerDto w = adapter.parse("imaging:worker:i1", """
                 {"workerId":"i1","role":"ingest","kind":null,"state":"idle","job":null,

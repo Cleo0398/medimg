@@ -17,6 +17,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useEffect } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { auditApi } from '@/api/endpoints';
@@ -24,6 +25,7 @@ import { errorMessage } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { AuditEntryDto, AuditOutcome, AuditQuery } from '@/api/types';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
+import { bytesToGb } from '../resources/resources';
 import { checkRange, parseDay, toDay } from '@/shared/lib/dateRange';
 import { downloadBlob, formatDateTime } from '@/shared/lib/format';
 import { useAppToday } from '@/shared/lib/appToday';
@@ -35,6 +37,8 @@ import {
   AUDIT_PAGE_SIZES,
   auditStateFromParams,
   prettyDetail,
+  workerSettingsChanges,
+  type SettingsChangeField,
 } from './auditFilters';
 
 interface FilterForm {
@@ -57,9 +61,24 @@ function formValues(filters: AuditQuery): FilterForm {
   };
 }
 
+/** One value of a settings change in words: Off, Yes / No, or memory in GB. */
+function changeValue(
+  field: SettingsChangeField,
+  value: unknown,
+  t: TFunction,
+  language: string,
+): string {
+  if (field === 'paused')
+    return t(value === true ? 'admin.audit.detail.yes' : 'admin.audit.detail.no');
+  if (typeof value === 'number') return `${bytesToGb(value, language)} GB`;
+  return t('admin.audit.detail.off');
+}
+
 function EntryDetail({ entry }: { entry: AuditEntryDto }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const detail = prettyDetail(entry.detail);
+  const changes =
+    entry.action === 'WORKER_SETTINGS_CHANGED' ? workerSettingsChanges(entry.detail) : [];
   return (
     <Descriptions size="small" column={1} bordered>
       <Descriptions.Item label={t('admin.audit.detail.userId')}>
@@ -68,6 +87,17 @@ function EntryDetail({ entry }: { entry: AuditEntryDto }) {
       <Descriptions.Item label={t('admin.audit.detail.userAgent')}>
         {entry.userAgent ?? t('common.none')}
       </Descriptions.Item>
+      {changes.length > 0 && (
+        <Descriptions.Item label={t('admin.audit.detail.changes')}>
+          <ul data-testid="audit-changes" style={{ margin: 0, paddingLeft: 16 }}>
+            {changes.map((c) => (
+              <li key={c.field}>
+                {`${t(`admin.audit.detail.fields.${c.field}`)}: ${changeValue(c.field, c.from, t, i18n.language)} → ${changeValue(c.field, c.to, t, i18n.language)}`}
+              </li>
+            ))}
+          </ul>
+        </Descriptions.Item>
+      )}
       <Descriptions.Item label={t('admin.audit.detail.detail')}>
         {detail ? (
           <pre className="audit-detail" data-testid="audit-detail">

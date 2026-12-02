@@ -367,8 +367,14 @@ export interface PredictionArtifacts {
 }
 
 export interface PredictionErrorReason {
-  code: 'SEGMENTATION_TIMEOUT' | 'JOB_TIMEOUT';
+  code: 'NOT_ENOUGH_MEMORY' | 'SEGMENTATION_TIMEOUT' | 'JOB_TIMEOUT';
   minutes: number;
+}
+
+/** `GET /predictions/{jobId}/wait`: why a queued job has not started. */
+export interface PredictionWaitDto {
+  waitingForMemory: boolean;
+  queuedTimeoutMinutes: number;
 }
 
 export interface PredictionDto {
@@ -877,7 +883,7 @@ export interface AuditQuery {
 
 // --- Resources (admin) ---------------------------------------------------------------------------
 
-export type WorkerState = 'idle' | 'busy' | 'paused' | 'stopping' | 'unknown';
+export type WorkerState = 'idle' | 'busy' | 'paused' | 'waitingForMemory' | 'stopping' | 'unknown';
 
 /** The job a worker runs now: an AI job (with its model) or an upload being ingested. */
 export interface RunningJobDto {
@@ -908,6 +914,24 @@ export interface WorkerDto {
   threads: number | null;
   startedAt: string | null;
   reportedAt: string | null;
+  /** CT jobs the worker holds until the machine has enough free memory; empty when none. */
+  heldJobs: HeldJobDto[];
+  /** The guard the worker applies, null when it is off. */
+  minFreeMemoryBytes: number | null;
+  /** Free and total memory of the machine the worker sees; null when it cannot read it. */
+  machineMemory: MachineMemoryDto | null;
+}
+
+/** A job a worker has taken but not started yet, waiting for free memory. */
+export interface HeldJobDto {
+  id: string;
+  modelCode: string | null;
+  heldSince: string | null;
+}
+
+export interface MachineMemoryDto {
+  availableBytes: number;
+  totalBytes: number;
 }
 
 export interface QueueDto {
@@ -945,7 +969,7 @@ export interface QueueSettingsDto {
   resumedAt: IsoDateTime | null;
   /** Not used yet: always null. */
   threads: number | null;
-  /** Not used yet: always null. */
+  /** Minimum free memory before a CT job starts, in bytes; null = off (AI queue only). */
   minFreeMemoryBytes: number | null;
   version: number;
   updatedAt: IsoDateTime;

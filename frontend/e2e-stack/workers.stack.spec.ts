@@ -26,17 +26,32 @@ type QueueSettings = {
 };
 
 /**
- * Resumes both queues through the API, so a failed test never leaves the stack paused. It fails
- * loudly (a queue left paused would make every later spec time out far from the cause); a 409
+ * Resumes both queues and clears the memory guard through the API, so a failed test never leaves
+ * the stack paused or holding CT jobs. It fails loudly (a queue left paused would make every later
+ * spec time out far from the cause); a 409
  * (stale version) re-reads the settings and retries the PUT once.
  */
-async function resumeAllQueues(request: APIRequestContext) {
+async function adminHeaders(request: APIRequestContext) {
   const login = await request.post('/api/v1/auth/login', {
     data: { username: 'admin', password: DEMO_PASSWORD },
   });
   await expect(login, 'admin login for queue cleanup').toBeOK();
   const { accessToken } = (await login.json()) as { accessToken: string };
-  const headers = { Authorization: `Bearer ${accessToken}` };
+  return { Authorization: `Bearer ${accessToken}` };
+}
+
+/** Cancels a job through the API the UI uses; a 409 means it already finished, which is fine. */
+async function cancelJob(request: APIRequestContext, jobId: string) {
+  const cancel = await request.post(`/api/v1/predictions/${jobId}/cancel`, {
+    headers: await adminHeaders(request),
+  });
+  if (cancel.status() !== 409) {
+    await expect(cancel, `cancel the CT job ${jobId}`).toBeOK();
+  }
+}
+
+async function restoreQueues(request: APIRequestContext) {
+  const headers = await adminHeaders(request);
 
   const readSettings = async () => {
     const read = await request.get('/api/v1/admin/workers/settings', { headers });
@@ -46,14 +61,18 @@ async function resumeAllQueues(request: APIRequestContext) {
 
   let settings = await readSettings();
   for (const queue of ['ai', 'ingest'] as const) {
-    for (let attempt = 1; settings[queue].paused; attempt++) {
+    for (
+      let attempt = 1;
+      settings[queue].paused || settings[queue].minFreeMemoryBytes !== null;
+      attempt++
+    ) {
       const row = settings[queue];
       const put = await request.put(`/api/v1/admin/workers/settings/${queue}`, {
         headers,
         data: {
           paused: false,
           threads: row.threads,
-          minFreeMemoryBytes: row.minFreeMemoryBytes,
+          minFreeMemoryBytes: null,
           version: row.version,
         },
       });
@@ -61,7 +80,7 @@ async function resumeAllQueues(request: APIRequestContext) {
         settings = await readSettings();
         continue;
       }
-      await expect(put, `resume the ${queue} queue`).toBeOK();
+      await expect(put, `restore the ${queue} queue`).toBeOK();
       break;
     }
   }
@@ -83,8 +102,19 @@ async function resumeQueue(page: Page, card: RegExp, queueTitle: string) {
   await expect(region.getByText('Running', { exact: true })).toBeVisible();
 }
 
+/** Set by the guard test once its CT job exists; cancelled before the cleanup clears the guard. */
+let heldCtJobId: string | null = null;
+
 test.afterEach(async ({ request }) => {
-  await resumeAllQueues(request);
+  try {
+    if (heldCtJobId) {
+      const jobId = heldCtJobId;
+      heldCtJobId = null;
+      await cancelJob(request, jobId);
+    }
+  } finally {
+    await restoreQueues(request);
+  }
 });
 
 test('a paused AI queue keeps a doctor’s job waiting, then runs it after the admin resumes', async ({
@@ -204,6 +234,108 @@ test('a paused import queue keeps a CT upload waiting, then processes it after t
     expect(techProblems).toEqual([]);
   } finally {
     await techContext.close();
+  }
+  expect(problems).toEqual([]);
+});
+
+test('the memory guard holds a CT job while an X-ray job still runs, and releases it when cleared', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(900_000);
+  const problems = watchForErrors(page);
+  const doctorContext = await browser.newContext({
+    baseURL,
+    locale: 'en-US',
+    timezoneId: 'Pacific/Honolulu',
+    viewport: { width: 1600, height: 900 },
+  });
+  try {
+    const doctor = await doctorContext.newPage();
+    const doctorProblems = watchForErrors(doctor);
+
+    // 64 GB is above the free memory of any runner, so no CT job can start.
+    await signInToDashboard(page, 'admin');
+    await page.goto('/admin/resources');
+    const aiCard = page.getByRole('region', { name: /^AI jobs$/ });
+    await aiCard.getByLabel('Minimum free memory to start a CT job (GB)').fill('64');
+    await aiCard.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('AI settings saved')).toBeVisible();
+    // The worker has applied it once its own report carries the 64 GB guard (the machine memory
+    // line is shown even with the guard off).
+    const headers = await adminHeaders(page.request);
+    await expect
+      .poll(
+        async () => {
+          const res = await page.request.get('/api/v1/admin/resources', { headers });
+          if (!res.ok()) return null;
+          const body = (await res.json()) as {
+            workers: { role: string; minFreeMemoryBytes: number | null }[];
+          };
+          return body.workers.find((w) => w.role === 'ai')?.minFreeMemoryBytes ?? null;
+        },
+        { intervals: [1_000], timeout: WORKER_APPLIED_MS },
+      )
+      .toBe(68719476736);
+
+    await signInToDashboard(doctor, 'doctor');
+    const ctCase = await createCase(doctor, uniqueCode('E2E-GUARD-CT'), 'end-to-end memory guard');
+    await upload(
+      doctor,
+      ctCase,
+      { name: 'torso.nii.gz', mimeType: 'application/gzip', buffer: syntheticTorsoNifti() },
+      'CT volume is ready',
+    );
+    await doctor.getByRole('button', { name: 'Run AI' }).click();
+    await expect(doctor).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
+    const ctUrl = doctor.url();
+    heldCtJobId = new URL(ctUrl).searchParams.get('job');
+    await expect(doctor.getByText('Queued', { exact: true }).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(
+      doctor.getByText(/Waiting for the AI server to have enough free memory/),
+    ).toBeVisible({ timeout: 60_000 });
+    await expect(
+      page.getByRole('region', { name: /AI worker \(CPU\)/ }).getByText('Waiting for free memory'),
+    ).toBeVisible({ timeout: WORKER_APPLIED_MS });
+
+    // An X-ray job is not held: it finishes while the CT job waits.
+    // Same browser context as the CT page: the doctor is already signed in (the session is in localStorage).
+    const xrayPage = await doctorContext.newPage();
+    await xrayPage.goto('/');
+    await expect(xrayPage.getByRole('heading', { name: 'Dashboard' })).toBeVisible({
+      timeout: 30_000,
+    });
+    const xrayCase = await createCase(xrayPage, uniqueCode('E2E-GUARD-CXR'), 'x-ray beside guard');
+    await upload(
+      xrayPage,
+      xrayCase,
+      { name: 'chest.png', mimeType: 'image/png', buffer: syntheticChestXray(512) },
+      'Image is ready',
+    );
+    await xrayPage.getByRole('button', { name: 'Run AI' }).click();
+    await expect(xrayPage.getByText('Done', { exact: true }).first()).toBeVisible({
+      timeout: 180_000,
+    });
+    await xrayPage.close();
+    await doctor.goto(ctUrl);
+    await expect(doctor.getByText('Queued', { exact: true }).first()).toBeVisible();
+
+    // The admin clears the guard: the held CT job starts and finishes.
+    await aiCard.getByLabel('Minimum free memory to start a CT job (GB)').fill('');
+    await aiCard.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('AI settings saved')).toBeVisible();
+    await expect(doctor.getByText('Done', { exact: true }).first()).toBeVisible({
+      timeout: 480_000,
+    });
+    await expect(
+      doctor.getByText(/Waiting for the AI server to have enough free memory/),
+    ).toHaveCount(0);
+    expect(doctorProblems).toEqual([]);
+  } finally {
+    await doctorContext.close();
   }
   expect(problems).toEqual([]);
 });

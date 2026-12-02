@@ -12,8 +12,12 @@ import com.medimg.prediction.application.PredictionDtos.ErrorReason;
  */
 final class JobFailureReason {
 
+    static final String NOT_ENOUGH_MEMORY = "NOT_ENOUGH_MEMORY";
     static final String SEGMENTATION_TIMEOUT = "SEGMENTATION_TIMEOUT";
     static final String JOB_TIMEOUT = "JOB_TIMEOUT";
+
+    private static final String MEMORY_PREFIX = "Not enough free memory on the AI server to start within ";
+    private static final Pattern MEMORY = Pattern.compile("^" + Pattern.quote(MEMORY_PREFIX) + "(\\d{1,4}) min$");
 
     private static final String SEGMENTATION_PREFIX = "CT segmentation did not finish within ";
     private static final Pattern SEGMENTATION = Pattern.compile("^" + Pattern.quote(SEGMENTATION_PREFIX) + "(\\d{1,4}) min$");
@@ -23,6 +27,10 @@ final class JobFailureReason {
     private static final Pattern JOB = Pattern.compile("^" + Pattern.quote(JOB_PREFIX) + "(\\d{1,4})" + Pattern.quote(JOB_SUFFIX) + "$");
 
     private JobFailureReason() {
+    }
+
+    static String notEnoughMemory(int minutes) {
+        return MEMORY_PREFIX + minutes + " min";
     }
 
     static String segmentationTimeout(int minutes) {
@@ -37,7 +45,11 @@ final class JobFailureReason {
         if (message == null) {
             return Optional.empty();
         }
-        Matcher m = SEGMENTATION.matcher(message);
+        Matcher m = MEMORY.matcher(message);
+        if (m.matches()) {
+            return Optional.of(new ErrorReason(NOT_ENOUGH_MEMORY, Integer.parseInt(m.group(1))));
+        }
+        m = SEGMENTATION.matcher(message);
         if (m.matches()) {
             return Optional.of(new ErrorReason(SEGMENTATION_TIMEOUT, Integer.parseInt(m.group(1))));
         }

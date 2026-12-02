@@ -2,7 +2,9 @@
 
 Stream mechanics (ordering, PEL replay, XADD before XACK) live in `worker.stream_consumer`; this
 module fetches the input, runs the pipeline and uploads its artifacts. Cancelled jobs
-(`ai:job:{jobId}:cancelled`) are ACKed without a result.
+(`ai:job:{jobId}:{attempt}:cancelled`, per attempt) are ACKed without a result. A 3D job may
+be held before it starts, while the machine has too little free memory (see
+`worker.stream_consumer`).
 """
 
 from __future__ import annotations
@@ -16,6 +18,8 @@ import redis
 
 from worker import messages
 from worker.control import ControlReader
+from worker.errors import UnknownModelError
+from worker.memory import MachineMemory
 from worker.messages import CONSUMER_GROUP, JobMessage
 from worker.pipelines.base import FilePipeline, Finding, PipelineOutput, ProgressCallback
 from worker.pipelines.registry import PipelineRegistry
@@ -65,7 +69,14 @@ class AiJobWorkload:
         return JobMessage.parse(fields)
 
     def is_cancelled(self, job: JobMessage) -> bool:
-        return bool(self.client.exists(messages.cancelled_key(job.job_id)))
+        return bool(self.client.exists(messages.cancelled_key(job.job_id, job.attempt)))
+
+    def needs_free_memory(self, job: JobMessage) -> bool:
+        """3D (file) pipelines are the heavy ones; an unknown model fails at once, not held."""
+        try:
+            return isinstance(self.registry.get(job.model_code), FilePipeline)
+        except UnknownModelError:
+            return False
 
     def describe(self, job: JobMessage) -> dict[str, Any]:
         return {"modelCode": job.model_code}
@@ -172,9 +183,12 @@ class JobConsumer(StreamConsumer[JobMessage]):
         block_ms: int = BLOCK_MS,
         control: ControlReader | None = None,
         pause_recheck: float = PAUSE_RECHECK_SECONDS,
+        memory: MachineMemory | None = None,
     ) -> None:
         self.ai_workload = AiJobWorkload(client, storage, registry, kind)
-        super().__init__(client, self.ai_workload, worker_id, block_ms, control, pause_recheck)
+        super().__init__(
+            client, self.ai_workload, worker_id, block_ms, control, pause_recheck, memory
+        )
         self.kind = kind
 
     @property

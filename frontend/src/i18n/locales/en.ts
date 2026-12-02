@@ -377,6 +377,8 @@ export const en: Messages = {
     noHeatmap: 'No heatmap (only generated for findings at or above the threshold)',
     progressLabel: 'AI analysis progress',
     failure: {
+      notEnoughMemory:
+        'Not enough free memory on the AI server to start within {{minutes}} min. Try again later or ask an administrator.',
       segmentationTimeout:
         'The CT segmentation did not finish within {{minutes}} min and was stopped. You can run it again; if it keeps happening, ask an administrator.',
       jobTimeout:
@@ -794,6 +796,7 @@ export const en: Messages = {
         idle: 'Idle',
         busy: 'Busy',
         paused: 'Paused',
+        waitingForMemory: 'Waiting for free memory',
         stopping: 'Stopping',
         unknown: 'Unknown',
       },
@@ -807,6 +810,23 @@ export const en: Messages = {
       memoryNoLimit: '{{used}} (no limit)',
       peak: 'Peak {{peak}}',
       notReported: 'Not reported by this worker',
+      held: {
+        one: 'Holding a CT job until {{min}} is free',
+        many: 'Holding {{count}} CT jobs until {{min}} is free',
+      },
+      machineMemory: 'Machine memory: {{free}} free of {{total}}',
+      machineMemoryNone: 'Machine memory: not reported',
+      memoryGuard: {
+        label: 'Minimum free memory to start a CT job (GB)',
+        placeholder: 'Off',
+        help: 'A worker starts a CT job only when the machine has at least this much free memory; until then the job waits in the queue. Leave empty to turn it off.',
+        helpXray: 'X-ray jobs are not affected.',
+        save: 'Save',
+        toast: 'AI settings saved',
+        saveError: 'Could not save the AI settings.',
+        fieldError: 'Enter a number from 0.5 to 64, or leave it empty.',
+        aboveTotal: "More than this machine's total memory ({{total}}): CT jobs would never start.",
+      },
       job: {
         model: 'Running model {{model}}',
         input: 'Processing {{type}}',
@@ -1013,6 +1033,14 @@ export const en: Messages = {
         userAgent: 'User agent',
         detail: 'Detail',
         none: 'No detail',
+        changes: 'Changes',
+        fields: {
+          paused: 'Paused',
+          minFreeMemoryBytes: 'Minimum free memory for CT jobs',
+        },
+        off: 'Off',
+        yes: 'Yes',
+        no: 'No',
       },
       total: '{{count}} entries',
       empty: 'No entry matches these filters',
@@ -1022,6 +1050,8 @@ export const en: Messages = {
     },
   },
   workers: {
+    memoryNote:
+      'Waiting for the AI server to have enough free memory. The job will start on its own; if memory does not free up within {{minutes}} min, it fails and you can retry it.',
     pausedNote: {
       ai: 'AI processing is paused by an administrator. The job will start when it is resumed.',
       ingest:

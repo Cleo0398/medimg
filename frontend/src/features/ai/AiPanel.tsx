@@ -20,6 +20,7 @@ import type { CreatePredictionResponse, InputType, PredictionDto, Uuid } from '@
 import { useCan } from '@/features/auth/permissions';
 import { ManualFindings, type SelectedAnnotation } from '@/features/review/ManualFindings';
 import { PausedNote } from '@/features/workers/PausedNote';
+import { MemoryNote } from './MemoryNote';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
 import { failureText } from './failureReason';
@@ -312,6 +313,7 @@ function RunDetails({
             )}
           </div>
           <PausedNote queue="ai" waiting={p.status === 'QUEUED'} />
+          <MemoryNote jobId={jobId} waiting={p.status === 'QUEUED'} />
         </>
       )}
 

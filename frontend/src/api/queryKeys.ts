@@ -30,6 +30,8 @@ export const queryKeys = {
   predictions: {
     detail: (jobId: Uuid) => ['predictions', jobId] as const,
   },
+  // Outside the ['predictions'] tree: everything under that prefix is a run (see the review hook).
+  predictionWait: (jobId: Uuid) => ['predictionWait', jobId] as const,
   dashboard: (from: IsoDate, to: IsoDate) => ['dashboard', from, to] as const,
   settings: ['settings'] as const,
   workersState: ['workers', 'state'] as const,

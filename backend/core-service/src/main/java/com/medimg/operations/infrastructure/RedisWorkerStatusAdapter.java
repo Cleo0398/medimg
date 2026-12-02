@@ -14,6 +14,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import com.medimg.operations.application.ResourcesDtos.CpuDto;
+import com.medimg.operations.application.ResourcesDtos.HeldJobDto;
+import com.medimg.operations.application.ResourcesDtos.MachineMemoryDto;
 import com.medimg.operations.application.ResourcesDtos.MemoryDto;
 import com.medimg.operations.application.ResourcesDtos.RunningJobDto;
 import com.medimg.operations.application.ResourcesDtos.WorkerDto;
@@ -80,13 +82,32 @@ class RedisWorkerStatusAdapter implements WorkerStatusPort {
                         new CpuDto(decimal(cpu, "usedCores"), decimal(cpu, "limitCores")),
                         new MemoryDto(whole(memory, "usedBytes"), whole(memory, "limitBytes"),
                                 whole(memory, "peakBytes")),
-                        integer(s, "threads"), instant(s, "startedAt"), instant(s, "reportedAt"));
+                        integer(s, "threads"), instant(s, "startedAt"), instant(s, "reportedAt"), heldJobs(s),
+                        whole(s.path("control"), "minFreeMemoryBytes"), machineMemory(s.path("machineMemory")));
             }
         } catch (JacksonException e) {
             log.debug("heartbeat {} holds no JSON status", key);
         }
         return new WorkerDto(idFromKey(key), roleFromKey(key), kindFromKey(key), null, "unknown", null,
-                new CpuDto(null, null), new MemoryDto(null, null, null), null, null, null);
+                new CpuDto(null, null), new MemoryDto(null, null, null), null, null, null, List.of(), null, null);
+    }
+
+    private static List<HeldJobDto> heldJobs(JsonNode s) {
+        JsonNode held = s.path("heldJobs");
+        if (!held.isArray()) {
+            return List.of();
+        }
+        List<HeldJobDto> out = new ArrayList<>();
+        for (JsonNode j : held) {
+            if (j.isObject()) {
+                out.add(new HeldJobDto(text(j, "id", null), text(j, "modelCode", null), instant(j, "heldSince")));
+            }
+        }
+        return out;
+    }
+
+    private static MachineMemoryDto machineMemory(JsonNode m) {
+        return m.isObject() ? new MachineMemoryDto(whole(m, "availableBytes"), whole(m, "totalBytes")) : null;
     }
 
     private static String idFromKey(String key) {

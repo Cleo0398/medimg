@@ -2,6 +2,7 @@ package com.medimg.prediction.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -43,9 +44,10 @@ class JobWatchdogTest {
             Duration.ofMinutes(2), Duration.ofMinutes(20), Duration.ofMinutes(30), Duration.ofSeconds(15),
             Duration.ofMinutes(30));
     private final WorkerControl control = mock(WorkerControl.class);
+    private final JobQueuePort queue = mock(JobQueuePort.class);
     private final JobWatchdog watchdog = new JobWatchdog(jobs, models, outbox, results, props,
             new TransactionTemplate(mock(PlatformTransactionManager.class)), mock(ApplicationEventPublisher.class),
-            Clock.fixed(NOW, ZoneOffset.UTC), control);
+            Clock.fixed(NOW, ZoneOffset.UTC), control, queue);
 
     JobWatchdogTest() {
         when(control.pauseState(WorkerQueue.AI)).thenReturn(new PauseState(false, null));
@@ -61,6 +63,55 @@ class JobWatchdogTest {
         assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
         assertThat(job.getErrorMessage()).contains("No AI worker");
         verify(outbox).discardPending(job.getId());
+    }
+
+    @Test
+    void aJobHeldForMemoryFailsWithThatReasonAndItsAttemptIsFlagged() {
+        PredictionJob job = job(NOW.minus(Duration.ofMinutes(31)));
+        when(queue.isHeldForMemory(job.getId(), 1)).thenReturn(true);
+        when(jobs.findByStatusAndQueuedAtBefore(eq(JobStatus.QUEUED), any())).thenReturn(List.of(job));
+
+        watchdog.watchdog();
+
+        assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(job.getErrorMessage()).isEqualTo("Not enough free memory on the AI server to start within 30 min");
+        verify(queue).markCancelled(job.getId(), 1);
+    }
+
+    @Test
+    void aJobNotHeldKeepsTheOldMessageAndIsFlaggedToo() {
+        PredictionJob job = job(NOW.minus(Duration.ofMinutes(31)));
+        when(jobs.findByStatusAndQueuedAtBefore(eq(JobStatus.QUEUED), any())).thenReturn(List.of(job));
+
+        watchdog.watchdog();
+
+        assertThat(job.getErrorMessage()).isEqualTo("No AI worker picked up the job within 30 min");
+        verify(queue).markCancelled(job.getId(), 1);
+    }
+
+    @Test
+    void aRedisErrorOnTheMarkerStillFailsTheJobWithTheOldMessage() {
+        PredictionJob job = job(NOW.minus(Duration.ofMinutes(31)));
+        when(queue.isHeldForMemory(any(), anyInt())).thenThrow(new IllegalStateException("Redis is down"));
+        when(jobs.findByStatusAndQueuedAtBefore(eq(JobStatus.QUEUED), any())).thenReturn(List.of(job));
+
+        watchdog.watchdog();
+
+        assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
+        assertThat(job.getErrorMessage()).contains("No AI worker");
+        verify(queue).markCancelled(job.getId(), 1);
+    }
+
+    @Test
+    void aPausedQueueReadsAndFailsNothing() {
+        when(control.pauseState(WorkerQueue.AI)).thenReturn(new PauseState(true, null));
+        PredictionJob job = job(NOW.minus(Duration.ofHours(2)));
+        when(jobs.findByStatusAndQueuedAtBefore(eq(JobStatus.QUEUED), any())).thenReturn(List.of(job));
+
+        watchdog.watchdog();
+
+        verify(queue, never()).isHeldForMemory(any(), anyInt());
+        verify(queue, never()).markCancelled(any(), anyInt());
     }
 
     @Test

@@ -6,9 +6,11 @@ from pathlib import Path
 import pytest
 
 from tests.helpers import WORKER_ID, job_fields
+from tests.test_memory_guard import FakeCt
 from worker.consumer import JobConsumer
 from worker.control import ControlReader
 from worker.heartbeat import Heartbeat
+from worker.memory import MemorySample
 from worker.pipelines.registry import PipelineRegistry
 from worker.resources import ResourceMeter
 from worker.status import WorkerStatus
@@ -162,7 +164,7 @@ def test_status_of_a_paused_idle_worker_and_its_control_version(redis_client, co
     controlled.check_paused()
     reported = status()
     assert reported["state"] == "paused"
-    assert reported["control"] == {"version": 3}
+    assert reported["control"] == {"version": 3, "minFreeMemoryBytes": None}
 
 
 def test_a_paused_worker_with_a_running_job_is_busy(
@@ -193,4 +195,92 @@ def test_a_resumed_worker_is_idle(redis_client, controlled, meter):
     redis_client.set("control:ai", '{"paused":false,"version":4}')
     controlled.check_paused()
     reported = WorkerStatus(controlled, WORKER_ID, "ai", "cpu", meter)()
-    assert (reported["state"], reported["control"]) == ("idle", {"version": 4})
+    assert (reported["state"], reported["control"]) == (
+        "idle",
+        {"version": 4, "minFreeMemoryBytes": None},
+    )
+
+
+GUARD = '{"paused":false,"minFreeMemoryBytes":6442450944,"version":5}'
+GUARD_PAUSED = '{"paused":true,"minFreeMemoryBytes":6442450944,"version":6}'
+CT_ID = "cccccccc-0000-0000-0000-00000000000a"
+
+
+class FakeMemory:
+    def __init__(self, sample: MemorySample | None) -> None:
+        self.sample = sample
+
+    def read(self) -> MemorySample | None:
+        return self.sample
+
+
+@pytest.fixture
+def holding(redis_client, storage, pipeline, put_input):
+    """A consumer with the guard on, a machine short of memory and one CT job held."""
+    memory = FakeMemory(MemorySample(2 * GIB, 16 * GIB))
+    ct = FakeCt()
+    c = JobConsumer(
+        redis_client,
+        storage,
+        PipelineRegistry([pipeline, ct]),
+        "cpu",
+        WORKER_ID,
+        block_ms=50,
+        control=ControlReader(redis_client, "control:ai"),
+        memory=memory,  # type: ignore[arg-type]
+    )
+    c.ensure_group()
+    put_input()
+    redis_client.set("control:ai", GUARD)
+    redis_client.xadd("ai.jobs.cpu", job_fields(CT_ID, modelCode="ct-fake", task="SEGMENTATION_3D"))
+    c.check_paused()
+    c.poll_once()
+    assert len(c.held_jobs) == 1
+    return c, memory
+
+
+def test_a_held_job_makes_an_idle_worker_wait_for_memory(holding, meter):
+    consumer, memory = holding
+    reported = WorkerStatus(consumer, WORKER_ID, "ai", "cpu", meter, memory)()  # type: ignore[arg-type]
+    assert reported["state"] == "waitingForMemory"
+    assert reported["control"] == {"version": 5, "minFreeMemoryBytes": 6 * GIB}
+    assert [(h["id"], h["modelCode"]) for h in reported["heldJobs"]] == [(CT_ID, "ct-fake")]
+    assert reported["heldJobs"][0]["heldSince"] <= reported["reportedAt"]
+    assert set(reported["heldJobs"][0]) == {"id", "modelCode", "heldSince"}
+    assert reported["machineMemory"] == {"availableBytes": 2 * GIB, "totalBytes": 16 * GIB}
+
+
+def test_pause_wins_over_waiting_for_memory(redis_client, holding, meter):
+    consumer, _ = holding
+    redis_client.set("control:ai", GUARD_PAUSED)
+    consumer.check_paused()
+    reported = WorkerStatus(consumer, WORKER_ID, "ai", "cpu", meter)()
+    assert reported["state"] == "paused"
+    assert len(reported["heldJobs"]) == 1
+
+
+def test_a_running_xray_job_is_busy_while_a_ct_job_is_held(redis_client, holding, pipeline, meter):
+    consumer, _ = holding
+    status = WorkerStatus(consumer, WORKER_ID, "ai", "cpu", meter)
+    seen: list[dict] = []
+    pipeline.before_run = lambda: seen.append(status())
+    redis_client.xadd("ai.jobs.cpu", job_fields("dddddddd-0000-0000-0000-000000000001"))
+    consumer.poll_once()
+    assert seen[0]["state"] == "busy"
+    assert len(seen[0]["heldJobs"]) == 1
+
+
+def test_stopping_wins_over_waiting_for_memory(holding, meter):
+    consumer, _ = holding
+    consumer.stop()
+    assert WorkerStatus(consumer, WORKER_ID, "ai", "cpu", meter)()["state"] == "stopping"
+
+
+def test_unreadable_or_missing_machine_memory_is_null(consumer, meter):
+    unreadable = WorkerStatus(consumer, WORKER_ID, "ai", "cpu", meter, FakeMemory(None))  # type: ignore[arg-type]
+    assert unreadable()["machineMemory"] is None
+    assert WorkerStatus(consumer, WORKER_ID, "ai", "cpu", meter)()["machineMemory"] is None
+
+
+def test_an_idle_worker_has_no_held_jobs(consumer, meter):
+    assert WorkerStatus(consumer, WORKER_ID, "ai", "cpu", meter)()["heldJobs"] == []

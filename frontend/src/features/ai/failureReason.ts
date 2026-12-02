@@ -1,21 +1,25 @@
 import type { TFunction } from 'i18next';
-import type { PredictionDto } from '@/api/types';
+import type { PredictionDto, PredictionErrorReason } from '@/api/types';
 
-/** One i18n key per failure code under `ai.failure.*`; a code missing here shows the raw message. */
+/** One i18n key per failure code under `ai.failure.*`; a new code fails the type check until it has one. */
 const FAILURE_KEYS = {
+  NOT_ENOUGH_MEMORY: 'ai.failure.notEnoughMemory',
   SEGMENTATION_TIMEOUT: 'ai.failure.segmentationTimeout',
   JOB_TIMEOUT: 'ai.failure.jobTimeout',
-} as const;
+} as const satisfies Record<PredictionErrorReason['code'], `ai.failure.${string}`>;
+
+type FailureKey = (typeof FAILURE_KEYS)[keyof typeof FAILURE_KEYS];
 
 /** The text of a failed run: the localised reason when core sent a known code, else `error`. */
 export function failureText(
   t: TFunction,
   p: Pick<PredictionDto, 'error' | 'errorReason'>,
 ): string | undefined {
-  const key = p.errorReason
-    ? (FAILURE_KEYS as Record<string, string | undefined>)[p.errorReason.code]
+  const reason = p.errorReason;
+  // A code this client does not know yet (newer core) is looked up too: it finds no key.
+  const key = reason
+    ? (FAILURE_KEYS as Partial<Record<string, FailureKey>>)[reason.code]
     : undefined;
-  return key === 'ai.failure.segmentationTimeout' || key === 'ai.failure.jobTimeout'
-    ? t(key, { minutes: p.errorReason?.minutes })
-    : (p.error ?? undefined);
+  if (reason && key) return t(key, { minutes: reason.minutes });
+  return p.error ?? undefined;
 }

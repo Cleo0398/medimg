@@ -63,6 +63,10 @@ public final class PredictionDtos {
                                 Instant queuedAt, Instant finishedAt, List<FindingDto> findings, ArtifactsDto artifacts) {
     }
 
+    /** Why a queued job has not started: {@code waitingForMemory} while a worker holds it for free memory. */
+    public record WaitInfo(boolean waitingForMemory, int queuedTimeoutMinutes) {
+    }
+
     public record CreatedJob(UUID jobId, String status, long queuePosition) {
     }
 

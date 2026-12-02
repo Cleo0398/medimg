@@ -20,6 +20,10 @@ const defaults = [
   mock.get(`${API}/workers/state`, () =>
     HttpResponse.json({ aiPaused: false, ingestPaused: false }),
   ),
+  // Nothing holds a job for memory, so a queued job shows no memory note unless a test says so.
+  mock.get(`${API}/predictions/:id/wait`, () =>
+    HttpResponse.json({ waitingForMemory: false, queuedTimeoutMinutes: 30 }),
+  ),
   mock.get(`${API}/admin/workers/settings`, () =>
     HttpResponse.json({
       ai: runningQueue('AI'),

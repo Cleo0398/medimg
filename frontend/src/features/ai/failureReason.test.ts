@@ -33,6 +33,21 @@ describe('failureText', () => {
     );
   });
 
+  it('writes the memory guard failure in both languages', async () => {
+    const p = failed({
+      error: 'Not enough free memory on the AI server to start within 30 min',
+      errorReason: { code: 'NOT_ENOUGH_MEMORY', minutes: 30 },
+    });
+    await i18n.changeLanguage('en');
+    expect(failureText(i18n.t, p)).toBe(
+      'Not enough free memory on the AI server to start within 30 min. Try again later or ask an administrator.',
+    );
+    await i18n.changeLanguage('vi');
+    expect(failureText(i18n.t, p)).toBe(
+      'Máy chủ AI không đủ bộ nhớ trống để bắt đầu trong 30 phút. Hãy thử lại sau hoặc báo quản trị viên.',
+    );
+  });
+
   it('falls back to the raw message without a reason or with an unknown code', async () => {
     await i18n.changeLanguage('en');
     expect(failureText(i18n.t, failed({ error: 'Worker crashed' }))).toBe('Worker crashed');

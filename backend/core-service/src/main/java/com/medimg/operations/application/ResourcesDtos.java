@@ -25,9 +25,21 @@ public final class ResourcesDtos {
      * @param kind       cpu or gpu for an AI worker, null for the ingest worker
      * @param threads    the worker's OMP_NUM_THREADS, null if unset
      * @param reportedAt when the worker wrote this report; older than a few seconds means it is stuck or slow
+     * @param heldJobs   CT jobs the worker holds until the machine has enough free memory; empty when none
+     * @param minFreeMemoryBytes the minimum free memory the worker applies before a CT job, null when the guard is off
+     * @param machineMemory free and total memory of the machine the worker sees; null when it cannot read it
      */
     public record WorkerDto(String workerId, String role, String kind, String stream, String state, RunningJobDto job,
-                            CpuDto cpu, MemoryDto memory, Integer threads, Instant startedAt, Instant reportedAt) {
+                            CpuDto cpu, MemoryDto memory, Integer threads, Instant startedAt, Instant reportedAt,
+                            List<HeldJobDto> heldJobs, Long minFreeMemoryBytes, MachineMemoryDto machineMemory) {
+    }
+
+    /** A job a worker has taken but not started yet, waiting for free memory. */
+    public record HeldJobDto(String id, String modelCode, Instant heldSince) {
+    }
+
+    /** Memory of the machine (or the Docker VM) a worker runs on, in bytes. */
+    public record MachineMemoryDto(Long availableBytes, Long totalBytes) {
     }
 
     /**

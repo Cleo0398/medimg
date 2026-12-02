@@ -87,6 +87,83 @@ describe('AuditPage', () => {
     expect(screen.getByText('Mozilla/5.0 (test)')).toBeInTheDocument();
   });
 
+  describe('a worker settings change', () => {
+    function settingsBackend(detail: unknown) {
+      server.use(
+        mock.get(`${API}/admin/audit`, () =>
+          HttpResponse.json(
+            page(
+              [
+                auditEntry({
+                  id: 7,
+                  action: 'WORKER_SETTINGS_CHANGED',
+                  entityType: 'WORKER_QUEUE',
+                  entityId: 'AI',
+                  detail,
+                }),
+              ],
+              { totalElements: 1, size: 50 },
+            ),
+          ),
+        ),
+        mock.get(`${API}/admin/audit/actions`, () =>
+          HttpResponse.json(['WORKER_SETTINGS_CHANGED']),
+        ),
+      );
+    }
+
+    async function expand() {
+      const user = userEvent.setup();
+      renderAudit();
+      const row = await rowOf('Worker settings changed');
+      await user.click(within(row).getByRole('button', { name: /expand row/i }));
+    }
+
+    it('lists each field with a label and readable values above the raw JSON', async () => {
+      settingsBackend({
+        paused: { from: false, to: true },
+        minFreeMemoryBytes: { from: null, to: 6442450944 },
+      });
+      await expand();
+
+      const changes = await screen.findByTestId('audit-changes');
+      expect(
+        within(changes).getByText('Minimum free memory for CT jobs: Off → 6 GB'),
+      ).toBeInTheDocument();
+      expect(within(changes).getByText('Paused: No → Yes')).toBeInTheDocument();
+      expect(screen.getByTestId('audit-detail')).toBeInTheDocument();
+    });
+
+    it('shows a value going back to off', async () => {
+      settingsBackend({ minFreeMemoryBytes: { from: 536870912, to: null } });
+      await expand();
+
+      expect(
+        within(await screen.findByTestId('audit-changes')).getByText(
+          'Minimum free memory for CT jobs: 0.5 GB → Off',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('falls back to the raw JSON for a field it does not know', async () => {
+      settingsBackend({ threads: { from: null, to: 4 } });
+      await expand();
+
+      expect(await screen.findByTestId('audit-detail')).toBeInTheDocument();
+      expect(screen.queryByTestId('audit-changes')).not.toBeInTheDocument();
+    });
+
+    it('adds nothing for another action', async () => {
+      const user = userEvent.setup();
+      auditBackend();
+      renderAudit();
+      const row = await rowOf('USER_LOCKED');
+      await user.click(within(row).getByRole('button', { name: /expand row/i }));
+      await screen.findByTestId('audit-detail');
+      expect(screen.queryByTestId('audit-changes')).not.toBeInTheDocument();
+    });
+  });
+
   it('fills the action dropdown with the actions of the period and filters by it', async () => {
     const user = userEvent.setup();
     const { lists, actions } = auditBackend();

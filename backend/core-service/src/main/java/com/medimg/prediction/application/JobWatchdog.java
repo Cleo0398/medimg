@@ -41,9 +41,11 @@ class JobWatchdog {
     private final ApplicationEventPublisher events;
     private final Clock clock;
     private final WorkerControl control;
+    private final JobQueuePort queue;
 
     JobWatchdog(PredictionJobRepository jobs, AiModelRepository models, JobOutbox outbox, ResultHandler results,
-                PredictionProperties props, TransactionTemplate tx, ApplicationEventPublisher events, Clock clock, WorkerControl control) {
+                PredictionProperties props, TransactionTemplate tx, ApplicationEventPublisher events, Clock clock, WorkerControl control,
+                JobQueuePort queue) {
         this.jobs = jobs;
         this.models = models;
         this.outbox = outbox;
@@ -53,6 +55,7 @@ class JobWatchdog {
         this.events = events;
         this.clock = clock;
         this.control = control;
+        this.queue = queue;
     }
 
     @Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
@@ -74,14 +77,45 @@ class JobWatchdog {
             if (ai.waitingSince(job.getQueuedAt()).plus(props.queuedTimeout()).isAfter(now)) {
                 continue;
             }
-            tx.executeWithoutResult(s -> jobs.findById(job.getId())
-                    .filter(j -> j.getStatus() == JobStatus.QUEUED && j.getAttempt() == job.getAttempt())
-                    .ifPresent(j -> {
-                        j.fail("No AI worker picked up the job within " + props.queuedTimeout().toMinutes() + " min",
-                                false, props.maxAttempts(), now);
-                        outbox.discardPending(j.getId());
-                        events.publishEvent(new PredictionChanged(j.getId(), j.getStatus().name(), j.getProgress()));
-                    }));
+            failQueued(job, now);
+        }
+    }
+
+    /**
+     * Fails a job nobody started. If a worker is holding it for lack of free memory (its marker exists), the failure
+     * says so. The attempt's cancel flag is set after the commit either way: the attempt is dead, and a worker that
+     * still holds or receives it must drop it.
+     */
+    private void failQueued(PredictionJob job, Instant now) {
+        int attempt = job.getAttempt();
+        boolean held = isHeldForMemory(job);
+        boolean[] failed = {false};
+        tx.executeWithoutResult(s -> jobs.findById(job.getId())
+                .filter(j -> j.getStatus() == JobStatus.QUEUED && j.getAttempt() == attempt)
+                .ifPresent(j -> {
+                    int minutes = (int) props.queuedTimeout().toMinutes();
+                    j.fail(held ? JobFailureReason.notEnoughMemory(minutes)
+                            : "No AI worker picked up the job within " + minutes + " min", false, props.maxAttempts(), now);
+                    outbox.discardPending(j.getId());
+                    events.publishEvent(new PredictionChanged(j.getId(), j.getStatus().name(), j.getProgress()));
+                    failed[0] = true;
+                }));
+        if (failed[0]) {
+            try {
+                queue.markCancelled(job.getId(), attempt);
+            } catch (RuntimeException e) {
+                log.warn("Could not set the cancel flag of job {} attempt {}", job.getId(), attempt, e);
+            }
+        }
+    }
+
+    /** A Redis error counts as not held: the job still fails, with the general reason. */
+    private boolean isHeldForMemory(PredictionJob job) {
+        try {
+            return queue.isHeldForMemory(job.getId(), job.getAttempt());
+        } catch (RuntimeException e) {
+            log.warn("Could not tell whether job {} attempt {} is held for memory", job.getId(), job.getAttempt(), e);
+            return false;
         }
     }
 }

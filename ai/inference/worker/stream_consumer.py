@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -25,13 +26,16 @@ import redis
 from worker.control import Control, ControlReader
 from worker.errors import InvalidJobError, JobCancelled, JobError, classify
 from worker.logging_setup import job_context
-from worker.messages import ResultSchema
+from worker.memory import MachineMemory
+from worker.messages import ResultSchema, held_key
 from worker.pipelines.base import ProgressCallback
 
 log = logging.getLogger(__name__)
 
 BLOCK_MS = 5000
 PAUSE_RECHECK_SECONDS = 2.0
+MEMORY_RECHECK_SECONDS = 5.0
+HELD_MARKER_TTL_SECONDS = 30
 MAX_STARTS = 2
 """A pending entry whose job already started this many times is failed instead of run again: a job
 that keeps killing the worker must not loop restarts. Starts are counted, not Redis deliveries, so
@@ -61,6 +65,10 @@ class Workload[JobT: Job](Protocol):
 
     def is_cancelled(self, job: JobT) -> bool: ...
 
+    def needs_free_memory(self, job: JobT) -> bool:
+        """True for a heavy job that the free-memory guard may hold before it starts."""
+        ...
+
     def execute(self, job: JobT, progress: ProgressCallback) -> dict[str, Any]:
         """Process the job and return the DONE payload. Exceptions become FAILED results."""
         ...
@@ -87,6 +95,24 @@ def reported_attempt(raw: str | None) -> int:
 def _attempt_or_none(raw: str | None) -> int | None:
     attempt = reported_attempt(raw)
     return attempt or None
+
+
+@dataclass(frozen=True)
+class HeldJob:
+    """A job read but not started for lack of free memory (no patient data)."""
+
+    entry_id: str
+    job: Any
+    held_since: datetime
+    details: dict[str, Any]
+
+    @property
+    def id(self) -> str:
+        return str(self.job.id)
+
+    @property
+    def attempt(self) -> int:
+        return int(self.job.attempt)
 
 
 @dataclass
@@ -139,6 +165,7 @@ class StreamConsumer[JobT: Job]:
         block_ms: int = BLOCK_MS,
         control: ControlReader | None = None,
         pause_recheck: float = PAUSE_RECHECK_SECONDS,
+        memory: MachineMemory | None = None,
     ) -> None:
         self.client = client
         self.workload = workload
@@ -149,7 +176,13 @@ class StreamConsumer[JobT: Job]:
         self.block_ms = block_ms
         self.control = control
         self.pause_recheck = pause_recheck
+        self.memory = memory
         self.paused = False
+        self.backlog: deque[tuple[str, dict[str, str]]] = deque()
+        """This consumer's own pending entries, oldest first, loaded by `drain_pending`."""
+        self._held: deque[HeldJob] = deque()
+        self.held_jobs: tuple[HeldJob, ...] = ()
+        """Snapshot of `_held` for the heartbeat thread; replaced as a whole, never changed."""
         self.control_state: Control | None = None
         """Last control read, for the heartbeat thread; replaced as a whole, never changed."""
         self._stop = threading.Event()
@@ -178,7 +211,10 @@ class StreamConsumer[JobT: Job]:
         return self._stop.is_set()
 
     def run(self) -> None:
-        """Main loop: own pending entries first, then new ones, until stop() is called."""
+        """Main loop: own pending entries first, then new ones, until stop() is called.
+
+        Step order: stop, drop held jobs that were cancelled, pause (nothing starts while
+        paused), backlog, the oldest held job if memory allows, a new entry."""
         needs_group = needs_drain = True
         while not self._stop.is_set():
             try:
@@ -190,10 +226,16 @@ class StreamConsumer[JobT: Job]:
                     # still in this consumer's PEL and must be retried before taking new work.
                     self.drain_pending()
                     needs_drain = False
-                if self.check_paused():
+                paused = self.check_paused()
+                self._drop_cancelled_held()  # also while paused: a cancelled job leaves at once
+                if paused:
                     self._stop.wait(self.pause_recheck)
                     continue
-                self.poll_once()
+                if self.handle_next_backlog():
+                    continue
+                if self._start_oldest_held():
+                    continue
+                self.poll_once(block=self._poll_block())
             except (redis.ConnectionError, redis.TimeoutError) as exc:
                 log.warning("redis unavailable, retrying: %s", exc)
                 needs_drain = True
@@ -211,23 +253,43 @@ class StreamConsumer[JobT: Job]:
         return state.paused
 
     def drain_pending(self) -> int:
-        """Re-process entries delivered to this consumer before a crash/restart."""
-        handled = 0
+        """Load the entries delivered to this consumer before a crash/restart into `backlog`.
+
+        Nothing is processed here, so a paused queue starts nothing. The read moves a cursor
+        past the last id seen: entries that stay un-ACKed (a held job) must not come back."""
+        self.backlog.clear()
+        self._held.clear()  # held jobs come back through the backlog and the same gate
+        self._publish_held()
+        cursor = "0"
         while not self._stop.is_set():
-            batch = self._read(start_id="0", block=None, count=10)
+            batch = self._read(start_id=cursor, block=None, count=10)
             if not batch:
                 break
             for entry_id, fields in batch:
-                if not self.fail_if_poison(entry_id, fields):
+                cursor = entry_id
+                if fields:
+                    self.backlog.append((entry_id, fields))
+                else:  # entry was trimmed/deleted while pending
                     self.handle(entry_id, fields)
-                handled += 1
-        if handled:
-            log.info("processed pending entries", extra={"count": handled})
-        return handled
+        if self.backlog:
+            log.info("pending entries to process", extra={"count": len(self.backlog)})
+        return len(self.backlog)
 
-    def poll_once(self) -> bool:
+    def handle_next_backlog(self) -> bool:
+        """Handle the oldest pending entry. Returns False when there is none.
+
+        The poison check is here, where a pending job is about to start, not in the drain: a
+        held job is re-read on every drain but only its real starts count."""
+        if not self.backlog:
+            return False
+        entry_id, fields = self.backlog.popleft()
+        if not self.fail_if_poison(entry_id, fields):
+            self.handle(entry_id, fields)
+        return True
+
+    def poll_once(self, block: int | None = None) -> bool:
         """Read and process at most one new job. Returns True if a job was handled."""
-        batch = self._read(start_id=">", block=self.block_ms, count=1)
+        batch = self._read(start_id=">", block=block or self.block_ms, count=1)
         for entry_id, fields in batch:
             self.handle(entry_id, fields)
         return bool(batch)
@@ -330,12 +392,78 @@ class StreamConsumer[JobT: Job]:
                 return
             self.process(entry_id, job)
 
+    # ------------------------------------------------------------------ free-memory guard
+    def _min_free_memory(self) -> int | None:
+        state = self.control_state
+        return state.min_free_memory_bytes if state is not None else None
+
+    def _memory_short(self, minimum: int) -> bool:
+        """True when the machine has less than `minimum` free; an unreadable value fails open."""
+        sample = self.memory.read() if self.memory is not None else None
+        return sample is not None and sample.available_bytes < minimum
+
+    def _publish_held(self) -> None:
+        self.held_jobs = tuple(self._held)
+
+    def _poll_block(self) -> int:
+        """Wake up often enough to re-check held jobs while waiting for a new entry."""
+        if self._held:
+            return min(self.block_ms, int(MEMORY_RECHECK_SECONDS * 1000))
+        return self.block_ms
+
+    def refresh_hold_markers(self) -> None:
+        """Called by the heartbeat thread: tells core which attempts are held right now."""
+        for held in self.held_jobs:
+            self.client.set(held_key(held.id, held.attempt), "1", ex=HELD_MARKER_TTL_SECONDS)
+
+    def _release(self, held: HeldJob) -> None:
+        self._held.remove(held)
+        self._publish_held()
+        self.client.delete(held_key(held.id, held.attempt))
+
+    def _drop_cancelled_held(self) -> None:
+        for held in list(self._held):
+            if self.workload.is_cancelled(held.job):
+                with job_context(held.id, self.results.id_field, held.attempt):
+                    log.info("held job cancelled, dropping without a result")
+                self._release(held)
+                # Never started, so never `current`: the watchdog cannot be writing for it.
+                with self.result_lock:
+                    self.emit_and_ack(held.entry_id, None)
+
+    def _start_oldest_held(self) -> bool:
+        if not self._held:
+            return False
+        minimum = self._min_free_memory()
+        if minimum is not None and self._memory_short(minimum):
+            return False
+        held = self._held[0]
+        self._release(held)
+        with job_context(held.id, self.results.id_field, held.attempt):
+            self._start(held.entry_id, held.job)  # counts the start, right before STARTED
+        return True
+
+    def _hold_for_memory(self, job: JobT) -> bool:
+        """The gate: True when a heavy job must wait (older held jobs go first, in order)."""
+        minimum = self._min_free_memory()
+        if minimum is None or not self.workload.needs_free_memory(job):
+            return False
+        return bool(self._held) or self._memory_short(minimum)
+
     def process(self, entry_id: str, job: JobT) -> None:
         if self.workload.is_cancelled(job):
             log.info("job cancelled before start, skipping")
             self.ack(entry_id)
             return
+        if self._hold_for_memory(job):
+            details = self.workload.describe(job)
+            self._held.append(HeldJob(entry_id, job, datetime.now(UTC), details))
+            self._publish_held()
+            log.info("not enough free memory, holding the job", extra=details)
+            return
+        self._start(entry_id, job)
 
+    def _start(self, entry_id: str, job: JobT) -> None:
         progress = _Progress(self, job)
         started_at = time.monotonic()
         log.info(

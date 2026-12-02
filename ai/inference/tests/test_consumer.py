@@ -130,8 +130,36 @@ def test_job_cancelled_before_start_is_acked_without_results(
 ):
     put_input()
     job = job_fields()
-    redis_client.set(messages.cancelled_key(job["jobId"]), "1", ex=86400)
+    redis_client.set(messages.cancelled_key(job["jobId"], 1), "1", ex=86400)
     add_job(redis_client)
+
+    consumer.poll_once()
+
+    assert results(redis_client) == []
+    assert pipeline.calls == []
+    assert pending_count(redis_client) == 0
+
+
+def test_a_cancel_of_an_earlier_attempt_does_not_stop_the_retry(redis_client, consumer, put_input):
+    put_input()
+    job = job_fields(attempt="2")
+    redis_client.set(messages.cancelled_key(job["jobId"], 1), "1", ex=86400)
+    add_job(redis_client, attempt="2")
+
+    consumer.poll_once()
+
+    types = [m["type"] for m in results(redis_client)]
+    assert (types[0], types[-1]) == ("STARTED", "DONE")
+    assert pending_count(redis_client) == 0
+
+
+def test_a_cancel_of_the_running_attempt_is_acked_without_results(
+    redis_client, consumer, pipeline, put_input
+):
+    put_input()
+    job = job_fields(attempt="2")
+    redis_client.set(messages.cancelled_key(job["jobId"], 2), "1", ex=86400)
+    add_job(redis_client, attempt="2")
 
     consumer.poll_once()
 
@@ -143,7 +171,7 @@ def test_job_cancelled_before_start_is_acked_without_results(
 def test_job_cancelled_mid_run_stops_without_done(redis_client, consumer, pipeline, put_input):
     put_input()
     job = job_fields()
-    pipeline.before_run = lambda: redis_client.set(messages.cancelled_key(job["jobId"]), "1")
+    pipeline.before_run = lambda: redis_client.set(messages.cancelled_key(job["jobId"], 1), "1")
     add_job(redis_client)
 
     consumer.poll_once()
@@ -273,6 +301,8 @@ def test_pending_entries_are_processed_first(redis_client, consumer, pipeline, p
     assert pending_count(redis_client) == 1
 
     assert consumer.drain_pending() == 1
+    assert consumer.handle_next_backlog() is True
+    assert consumer.handle_next_backlog() is False
     consumer.poll_once()
 
     done_ids = [m["jobId"] for m in results(redis_client) if m["type"] == "DONE"]

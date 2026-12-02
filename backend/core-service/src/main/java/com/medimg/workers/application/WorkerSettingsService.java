@@ -3,6 +3,7 @@ package com.medimg.workers.application;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -73,28 +74,47 @@ public class WorkerSettingsService implements WorkerControl {
     public QueueSettingsDto update(WorkerQueue queue, UpdateQueueSettings cmd) {
         QueueSettings row = require(queue);
         ExpectedVersion.check("Worker queue settings", queue, cmd.version(), row.getVersion());
-        if (cmd.threads() != null || cmd.minFreeMemoryBytes() != null) {
-            throw ApiException.unprocessable(queue == WorkerQueue.AI
-                    ? "Thread count and memory limit are not available yet"
-                    : "Thread count and memory limit apply only to the AI queue");
+        if (queue == WorkerQueue.INGEST && (cmd.threads() != null || cmd.minFreeMemoryBytes() != null)) {
+            throw ApiException.unprocessable("Thread count and memory limit apply only to the AI queue");
+        }
+        if (cmd.threads() != null) {
+            throw ApiException.unprocessable("Thread count is not available yet");
         }
         boolean paused = Boolean.TRUE.equals(cmd.paused());
-        if (paused == row.isPaused()) {
+        boolean pausedChanged = paused != row.isPaused();
+        boolean memoryChanged = !Objects.equals(cmd.minFreeMemoryBytes(), row.getMinFreeMemoryBytes());
+        if (!pausedChanged && !memoryChanged) {
             return toDto(row, names(row));
         }
         // PostgreSQL keeps microseconds: what is returned is then what a later read returns.
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         UUID admin = CurrentUser.id();
-        if (paused) {
-            row.pause(admin, now);
-        } else {
-            row.resume(admin, now);
+        Map<String, Object> detail = new LinkedHashMap<>();
+        if (pausedChanged) {
+            if (paused) {
+                row.pause(admin, now);
+            } else {
+                row.resume(admin, now);
+            }
+            detail.put("paused", change(!paused, paused));
+        }
+        if (memoryChanged) {
+            detail.put("minFreeMemoryBytes", change(row.getMinFreeMemoryBytes(), cmd.minFreeMemoryBytes()));
+            row.setMinFreeMemoryBytes(cmd.minFreeMemoryBytes(), admin, now);
         }
         repository.saveAndFlush(row);
         events.publishEvent(AuditEvents.current("WORKER_SETTINGS_CHANGED", "WORKER_QUEUE", queue.name(),
-                Outcome.SUCCESS, Map.of("paused", Map.of("from", !paused, "to", paused))));
+                Outcome.SUCCESS, detail));
         events.publishEvent(new WorkerSettingsChanged(queue));
         return toDto(row, names(row));
+    }
+
+    /** {@code from} may be null (guard was off), so no {@code Map.of}. */
+    private static Map<String, Object> change(Object from, Object to) {
+        Map<String, Object> change = new LinkedHashMap<>();
+        change.put("from", from);
+        change.put("to", to);
+        return change;
     }
 
     private QueueSettings require(WorkerQueue queue) {

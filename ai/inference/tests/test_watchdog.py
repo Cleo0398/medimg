@@ -269,6 +269,13 @@ def read_again(redis_client, count: int) -> None:
         redis_client.xreadgroup(CONSUMER_GROUP, WORKER_ID, {STREAM: "0"}, count=10)
 
 
+def run_pending(consumer) -> None:
+    """What `run` does after a restart: load the pending entries, then handle them in order."""
+    consumer.drain_pending()
+    while consumer.handle_next_backlog():
+        pass
+
+
 def test_job_started_twice_is_failed_not_run_a_third_time(redis_client, consumer, pipeline):
     redis_client.xadd(STREAM, job_fields())
     redis_client.xreadgroup(CONSUMER_GROUP, WORKER_ID, {STREAM: ">"}, count=1)
@@ -276,7 +283,7 @@ def test_job_started_twice_is_failed_not_run_a_third_time(redis_client, consumer
     consumer.record_start(entry_id)
     consumer.record_start(entry_id)  # two earlier runs that never finished
 
-    consumer.drain_pending()
+    run_pending(consumer)
 
     out = results(redis_client)
     assert [m["type"] for m in out] == ["FAILED"]
@@ -297,7 +304,7 @@ def test_entry_read_many_times_but_never_started_still_runs(
     entry_id = redis_client.xrange(STREAM)[0][0]
     assert consumer.start_count(entry_id) == 0
 
-    consumer.drain_pending()
+    run_pending(consumer)
 
     assert kinds(redis_client) == ["STARTED", "DONE"]
     assert len(pipeline.calls) == 1
@@ -342,7 +349,7 @@ def test_entry_delivered_twice_still_runs(redis_client, consumer, pipeline, put_
     redis_client.xadd(STREAM, job_fields())
     redis_client.xreadgroup(CONSUMER_GROUP, WORKER_ID, {STREAM: ">"}, count=1)
 
-    consumer.drain_pending()  # second delivery
+    run_pending(consumer)  # second delivery
 
     assert kinds(redis_client) == ["STARTED", "DONE"]
     assert len(pipeline.calls) == 1

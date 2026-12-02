@@ -63,11 +63,33 @@ class ResourcesIT extends IntegrationTest {
         assertThat(ingest.get("role").asString()).isEqualTo("ingest");
         assertThat(ingest.get("state").asString()).isEqualTo("unknown");
         assertThat(ingest.get("cpu").get("usedCores").isNull()).isTrue();
+        assertThat(ingest.get("heldJobs").size()).isZero();
+        assertThat(ingest.get("machineMemory").isNull()).isTrue();
+        assertThat(ai.get("heldJobs").size()).isZero();
 
         // AI workers are listed before ingest workers
         int aiIndex = index(body, "it-resources-ai");
         int ingestIndex = index(body, "it-resources-ingest");
         assertThat(aiIndex).isLessThan(ingestIndex);
+    }
+
+    @Test
+    void heldJobsAndMachineMemoryPassThrough() {
+        redis.opsForValue().set(AI_KEY, """
+                {"workerId":"it-resources-ai","role":"ai","kind":"cpu","state":"waitingForMemory",
+                 "control":{"version":4,"minFreeMemoryBytes":6442450944},
+                 "heldJobs":[{"id":"job-9","modelCode":"ct-totalseg","heldSince":"2026-12-02T10:00:00+00:00"}],
+                 "machineMemory":{"availableBytes":2147483648,"totalBytes":16777216000}}
+                """, Duration.ofSeconds(30));
+
+        JsonNode ai = worker(get("/admin/resources", login("admin")).body(), "it-resources-ai");
+
+        assertThat(ai.get("state").asString()).isEqualTo("waitingForMemory");
+        assertThat(ai.get("minFreeMemoryBytes").asLong()).isEqualTo(6_442_450_944L);
+        assertThat(ai.get("heldJobs").get(0).get("id").asString()).isEqualTo("job-9");
+        assertThat(ai.get("heldJobs").get(0).get("modelCode").asString()).isEqualTo("ct-totalseg");
+        assertThat(ai.get("machineMemory").get("availableBytes").asLong()).isEqualTo(2_147_483_648L);
+        assertThat(ai.get("machineMemory").get("totalBytes").asLong()).isEqualTo(16_777_216_000L);
     }
 
     @Test

@@ -33,6 +33,9 @@ function worker(overrides: Partial<WorkerDto> = {}): WorkerDto {
     threads: 3,
     startedAt: '2026-12-01T09:00:00Z',
     reportedAt: '2026-12-01T10:04:58Z',
+    heldJobs: [],
+    minFreeMemoryBytes: null,
+    machineMemory: { availableBytes: 8 * GB, totalBytes: 16 * GB },
     ...overrides,
   };
 }
@@ -204,6 +207,7 @@ function settingsBackend(initial: Partial<WorkerSettingsDto> = {}) {
       rows[queue] = {
         ...row,
         paused: body.paused,
+        minFreeMemoryBytes: body.minFreeMemoryBytes,
         pausedAt: body.paused ? new Date().toISOString() : null,
         pausedBy: body.paused ? { id: admin.id, fullName: admin.fullName } : null,
         version: row.version + 1,
@@ -460,6 +464,255 @@ describe('ResourcesPage pause and resume', () => {
 
     const ai = await screen.findByRole('region', { name: /AI worker/ });
     expect(within(ai).getByText('Paused')).toBeInTheDocument();
+  });
+});
+
+describe('ResourcesPage memory guard input', () => {
+  async function aiCard() {
+    return screen.findByRole('region', { name: 'AI jobs' });
+  }
+
+  it('is on the AI card only, empty with an Off placeholder, and Save starts disabled', async () => {
+    settingsBackend();
+    renderWith(resources());
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText('Minimum free memory to start a CT job (GB)');
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', 'Off');
+    expect(within(card).getByText(/X-ray jobs are not affected\./)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    const ingest = screen.getByRole('region', { name: /Uploads to process/ });
+    expect(within(ingest).queryByLabelText(/Minimum free memory/)).not.toBeInTheDocument();
+    expect(within(ingest).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  });
+
+  it('saves the value in bytes with the current pause and version, then shows it', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend({ ai: queueSettings({ version: 4 }) });
+    renderWith(resources());
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText(/Minimum free memory/);
+    await user.type(input, '6');
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('AI settings saved')).toBeInTheDocument();
+    expect(puts).toEqual([
+      {
+        queue: 'ai',
+        body: { paused: false, threads: null, minFreeMemoryBytes: 6 * GB, version: 4 },
+      },
+    ]);
+    expect(input).toHaveValue('6');
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'Save' })).toBeDisabled());
+  });
+
+  it('takes a comma as the decimal mark', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend();
+    renderWith(resources());
+
+    const card = await aiCard();
+    await user.type(await within(card).findByLabelText(/Minimum free memory/), '0,5');
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+
+    await screen.findByText('AI settings saved');
+    expect(puts[0]?.body.minFreeMemoryBytes).toBe(536870912);
+  });
+
+  it('turns the guard off by saving an empty field', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend({ ai: queueSettings({ minFreeMemoryBytes: 6 * GB }) });
+    renderWith(resources());
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText(/Minimum free memory/);
+    await waitFor(() => expect(input).toHaveValue('6'));
+    await user.clear(input);
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+
+    await screen.findByText('AI settings saved');
+    expect(puts[0]?.body.minFreeMemoryBytes).toBeNull();
+  });
+
+  it('shows a field error and sends nothing for a value out of range', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend();
+    renderWith(resources());
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText(/Minimum free memory/);
+    for (const bad of ['0.4', '65', '1.25', 'abc']) {
+      await user.clear(input);
+      await user.type(input, bad);
+      expect(
+        within(card).getByText('Enter a number from 0.5 to 64, or leave it empty.'),
+      ).toBeInTheDocument();
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(within(card).getByRole('button', { name: 'Save' })).toBeDisabled();
+    }
+    expect(puts).toHaveLength(0);
+  });
+
+  it('warns, but still allows Save, above the total memory an AI worker reports', async () => {
+    const user = userEvent.setup();
+    settingsBackend();
+    renderWith(resources({ workers: [worker()] }));
+
+    const card = await aiCard();
+    const input = await within(card).findByLabelText(/Minimum free memory/);
+    await user.type(input, '16');
+    expect(within(card).queryByText(/CT jobs would never start/)).not.toBeInTheDocument();
+    await user.type(input, '.5');
+    expect(
+      within(card).getByText(
+        "More than this machine's total memory (16 GB): CT jobs would never start.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('gives no warning when no AI worker reports its memory', async () => {
+    const user = userEvent.setup();
+    settingsBackend();
+    renderWith(resources({ workers: [worker({ machineMemory: null })] }));
+
+    const card = await aiCard();
+    await user.type(await within(card).findByLabelText(/Minimum free memory/), '64');
+    expect(within(card).queryByText(/CT jobs would never start/)).not.toBeInTheDocument();
+  });
+
+  it('shows a 409 with Reload, and another failure as a problem', async () => {
+    const user = userEvent.setup();
+    settingsBackend();
+    let status = 409;
+    server.use(
+      mock.put(`${API}/admin/workers/settings/:queue`, () =>
+        HttpResponse.json({ status, detail: 'Nope' }, { status }),
+      ),
+    );
+    renderWith(resources());
+
+    const card = await aiCard();
+    await user.type(await within(card).findByLabelText(/Minimum free memory/), '6');
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+    expect(
+      await within(card).findByText(
+        'Someone else changed these settings. Reload to see the latest.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+
+    status = 500;
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+    expect(await within(card).findByText('Could not save the AI settings.')).toBeInTheDocument();
+    expect(screen.queryByText('AI settings saved')).not.toBeInTheDocument();
+  });
+
+  it('keeps the saved guard in the body when the queue is paused afterwards', async () => {
+    const user = userEvent.setup();
+    const { puts } = settingsBackend({ ai: queueSettings({ minFreeMemoryBytes: 6 * GB }) });
+    renderWith(resources());
+
+    const card = await aiCard();
+    await user.click(await within(card).findByRole('button', { name: /Pause queue/ }));
+    const confirm = await findModal('Pause the AI queue?');
+    await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
+
+    await screen.findByText('AI queue paused');
+    expect(puts[0]?.body).toEqual({
+      paused: true,
+      threads: null,
+      minFreeMemoryBytes: 6 * GB,
+      version: 0,
+    });
+  });
+});
+
+describe('ResourcesPage worker cards and memory', () => {
+  const held = (id: string) => ({
+    id,
+    modelCode: 'ct-totalseg',
+    heldSince: '2026-12-01T10:00:00Z',
+  });
+
+  it('shows the waiting state, the held line and the machine memory', async () => {
+    settingsBackend();
+    renderWith(
+      resources({
+        workers: [
+          worker({
+            state: 'waitingForMemory',
+            heldJobs: [held('j1')],
+            minFreeMemoryBytes: 6 * GB,
+            machineMemory: { availableBytes: 2 * GB, totalBytes: 16 * GB },
+          }),
+        ],
+      }),
+    );
+
+    const ai = await screen.findByRole('region', { name: /AI worker/ });
+    expect(within(ai).getByText('Waiting for free memory')).toBeInTheDocument();
+    expect(within(ai).getByText('Holding a CT job until 6 GB is free')).toBeInTheDocument();
+    expect(within(ai).getByText('Machine memory: 2 GB free of 16 GB')).toBeInTheDocument();
+  });
+
+  it('counts two or more held jobs', async () => {
+    settingsBackend();
+    renderWith(
+      resources({
+        workers: [
+          worker({
+            state: 'waitingForMemory',
+            heldJobs: [held('j1'), held('j2')],
+            minFreeMemoryBytes: 6 * GB,
+          }),
+        ],
+      }),
+    );
+
+    const ai = await screen.findByRole('region', { name: /AI worker/ });
+    expect(within(ai).getByText('Holding 2 CT jobs until 6 GB is free')).toBeInTheDocument();
+  });
+
+  it('shows Paused, not waiting, when paused with a held job, and still the held line', async () => {
+    settingsBackend();
+    renderWith(
+      resources({
+        workers: [worker({ state: 'paused', heldJobs: [held('j1')], minFreeMemoryBytes: 6 * GB })],
+      }),
+    );
+
+    const ai = await screen.findByRole('region', { name: /AI worker/ });
+    expect(within(ai).getByText('Paused')).toBeInTheDocument();
+    expect(within(ai).queryByText('Waiting for free memory')).not.toBeInTheDocument();
+    expect(within(ai).getByText('Holding a CT job until 6 GB is free')).toBeInTheDocument();
+  });
+
+  it('shows the machine memory without a held job, and says when it is not reported', async () => {
+    settingsBackend();
+    renderWith(
+      resources({
+        workers: [
+          worker(),
+          worker({ workerId: 'zzzzzzzzzzzz9999', machineMemory: null }),
+          worker({ workerId: 'ingest01', role: 'ingest', kind: null, machineMemory: null }),
+        ],
+      }),
+    );
+
+    const [first, second] = await screen.findAllByRole('region', { name: /AI worker/ });
+    expect(
+      within(first as HTMLElement).getByText('Machine memory: 8 GB free of 16 GB'),
+    ).toBeInTheDocument();
+    expect(within(first as HTMLElement).queryByText(/Holding/)).not.toBeInTheDocument();
+    expect(
+      within(second as HTMLElement).getByText('Machine memory: not reported'),
+    ).toBeInTheDocument();
+    const ingest = screen.getByRole('region', { name: /Ingest worker/ });
+    expect(within(ingest).queryByText(/Machine memory/)).not.toBeInTheDocument();
   });
 });
 

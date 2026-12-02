@@ -10,6 +10,7 @@ import {
 } from '@/api/predictionStream';
 import type { CreatePredictionRequest, PredictionDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
+import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/render';
 import {
   ctStudy,
@@ -350,6 +351,111 @@ describe('AiPanel', () => {
     expect(await within(details).findByText('Worker crashed')).toBeInTheDocument();
     expect(within(details).getByRole('button', { name: /Retry job/ })).toBeInTheDocument();
     expect(streamMock).not.toHaveBeenCalled();
+  });
+
+  describe('while a worker holds the job for free memory', () => {
+    const MEMORY_NOTE =
+      'Waiting for the AI server to have enough free memory. The job will start on its own; if memory does not free up within 30 min, it fails and you can retry it.';
+    const PAUSED_NOTE =
+      'AI processing is paused by an administrator. The job will start when it is resumed.';
+
+    function holdBackend(job: PredictionDto, paused: boolean) {
+      server.use(
+        mock.get(`${API}/workers/state`, () =>
+          HttpResponse.json({ aiPaused: paused, ingestPaused: false }),
+        ),
+        mock.get(`${API}/predictions/${JOB_ID}/wait`, () =>
+          HttpResponse.json({ waitingForMemory: true, queuedTimeoutMinutes: 30 }),
+        ),
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([job])),
+        mock.get(`${API}/predictions/${JOB_ID}`, () => HttpResponse.json(job)),
+      );
+    }
+
+    it('tells why a queued run waits', async () => {
+      streamMock.mockReturnValue(new Promise<void>(() => undefined));
+      holdBackend(prediction({ status: 'QUEUED', progress: 0 }), false);
+
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByText(MEMORY_NOTE)).toBeInTheDocument();
+      expect(screen.queryByText(PAUSED_NOTE)).not.toBeInTheDocument();
+    });
+
+    it('shows only the paused note when the queue is also paused', async () => {
+      streamMock.mockReturnValue(new Promise<void>(() => undefined));
+      holdBackend(prediction({ status: 'QUEUED', progress: 0 }), true);
+
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByText(PAUSED_NOTE)).toBeInTheDocument();
+      expect(screen.queryByText(MEMORY_NOTE)).not.toBeInTheDocument();
+    });
+
+    it('does not ask for a running run', async () => {
+      streamMock.mockReturnValue(new Promise<void>(() => undefined));
+      let asked = 0;
+      holdBackend(prediction({ status: 'RUNNING', progress: 30 }), false);
+      server.use(
+        mock.get(`${API}/predictions/${JOB_ID}/wait`, () => {
+          asked += 1;
+          return HttpResponse.json({ waitingForMemory: true, queuedTimeoutMinutes: 30 });
+        }),
+      );
+
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByRole('progressbar')).toBeInTheDocument();
+      expect(screen.queryByText(MEMORY_NOTE)).not.toBeInTheDocument();
+      expect(asked).toBe(0);
+    });
+  });
+
+  describe('a run that failed for lack of memory', () => {
+    const failed = prediction({
+      status: 'FAILED',
+      error: 'Not enough free memory on the AI server to start within 30 min',
+      errorReason: { code: 'NOT_ENOUGH_MEMORY', minutes: 30 },
+    });
+
+    function failedBackend() {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+        mock.get(`${API}/predictions/${JOB_ID}`, () => HttpResponse.json(failed)),
+      );
+    }
+
+    it('shows the text in English, not the raw message', async () => {
+      failedBackend();
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const details = await screen.findByTestId('run-details');
+      expect(
+        await within(details).findByText(
+          'Not enough free memory on the AI server to start within 30 min. Try again later or ask an administrator.',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('shows the text in Vietnamese when that is the language', async () => {
+      await i18n.changeLanguage('vi');
+      try {
+        failedBackend();
+        renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+        const details = await screen.findByTestId('run-details');
+        expect(
+          await within(details).findByText(
+            'Máy chủ AI không đủ bộ nhớ trống để bắt đầu trong 30 phút. Hãy thử lại sau hoặc báo quản trị viên.',
+          ),
+        ).toBeInTheDocument();
+      } finally {
+        await i18n.changeLanguage('en');
+      }
+    });
   });
 
   it('shows the localised reason instead of the raw error of a timed-out run', async () => {
