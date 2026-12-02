@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -48,4 +49,4 @@ def test_dump_stacks_signals_handlers_and_spares_the_rest():
         with_handler.kill()
         without.kill()
         if with_handler.stderr:
-            assert "Thread 0x" in with_handler.stderr.read()
+            assert re.search(r"(Current thread|Thread) 0x", with_handler.stderr.read())

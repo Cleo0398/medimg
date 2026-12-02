@@ -73,9 +73,17 @@ def test_nifti_upload_becomes_volume_and_thumbnail(redis_client, ingest, s3):
     put(s3, f"uploads/{UPLOAD_ID}/f1/ct.nii.gz", nifti_bytes(data, affine, descrip=b"secret"))
     entry = redis_client.xadd(IMAGING_JOBS_STREAM, ingest_fields())
     calls: list[str] = []
-    emit, ack = ingest.emit, ingest.ack
+    emit, ack, emit_and_ack = ingest.emit, ingest.ack, ingest.emit_and_ack
+
+    def spy_emit_and_ack(entry_id, result):  # the final result and the ACK: one transaction
+        if result is not None:
+            calls.append(f"XADD {result['type']}")
+        calls.append(f"XACK {entry_id}")
+        emit_and_ack(entry_id, result)
+
     ingest.emit = lambda f: (calls.append(f"XADD {f['type']}"), emit(f))  # type: ignore[method-assign]
     ingest.ack = lambda e: (calls.append(f"XACK {e}"), ack(e))  # type: ignore[method-assign]
+    ingest.emit_and_ack = spy_emit_and_ack  # type: ignore[method-assign]
 
     assert ingest.poll_once()
 
