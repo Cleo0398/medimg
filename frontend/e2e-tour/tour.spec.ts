@@ -1,0 +1,295 @@
+/**
+ * The README screenshot tour. It follows the demo users through the app on the seeded sample
+ * cases (public data only) and saves seven pictures plus a short recording of the 3D view.
+ *
+ * Needs the stack with the samples seeded and analysed; see `playwright.tour.config.ts`.
+ * The shots and what each must show are listed in the tour's shot list; the file names are the
+ * contract with the job that shrinks and publishes them.
+ */
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  createCase,
+  signInToDashboard,
+  signOut,
+  uniqueCode,
+  upload,
+  watchForErrors,
+} from '../e2e-stack/support';
+import { canvasHasContent, outDir, shot, tourPassword } from './shots';
+
+/** Case codes made by `tools/seed_samples.py` from the sample folders. */
+const XRAY_CODE = 'SAMPLE-CXR-00000045_000'; // NIH ChestX-ray14, label "Cardiomegaly"
+const XRAY_FILE = join('cxr-00000045_000', 'xray.png');
+const CT_CODE = 'SAMPLE-S0011'; // TotalSegmentator, neck to pelvis
+const CT_ORGAN = /^Show liver on MPR$/i;
+const VIEWPORT = { width: 1440, height: 900 };
+
+/** Opens a sample case from the gallery, in its viewer on the latest finished run. */
+async function openSample(page: Page, code: string): Promise<void> {
+  await page.goto('/samples');
+  await expect(page.getByRole('heading', { name: 'Sample cases' })).toBeVisible();
+  await expect(page.locator('.ant-skeleton')).toHaveCount(0);
+  const card = page
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('link', { name: `Case ${code}` }) });
+  if ((await card.count()) === 0) throw new Error(`sample ${code} not seeded`);
+  await card.getByRole('button', { name: /^Open / }).click();
+  await expect(page).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
+}
+
+/** Waits until the CT volume and its organ overlay are drawn in the three views. */
+async function waitForCt(page: Page): Promise<void> {
+  await expect(page.getByText('Loading CT volume…')).toBeHidden({ timeout: 120_000 });
+  await expect(page.getByText('Loading segmentation…')).toBeHidden({ timeout: 120_000 });
+  for (const view of ['axial', 'coronal', 'sagittal']) {
+    await expect(page.getByTestId(`mpr-${view}`)).toBeVisible();
+  }
+  await expect(page.getByTestId('structure-controls')).toBeVisible({ timeout: 60_000 });
+}
+
+/** Waits until the 3D scene has drawn something besides its background. */
+async function waitFor3d(page: Page): Promise<void> {
+  await expect(page.getByTestId('mesh-canvas')).toBeVisible({ timeout: 60_000 });
+  await expect
+    .poll(() => canvasHasContent(page, 'mesh-canvas'), {
+      message: '3D view stays empty',
+      timeout: 120_000,
+      intervals: [1_000, 2_000, 5_000],
+    })
+    .toBe(true);
+}
+
+/** Accepts the first three AI findings of the open X-ray study. */
+async function acceptFindings(page: Page): Promise<void> {
+  const accepts = page.getByRole('button', { name: /^Accept / });
+  await expect(accepts.first()).toBeEnabled({ timeout: 60_000 });
+  const names = (await accepts.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))
+    .filter((name): name is string => !!name)
+    .slice(0, 3);
+  expect(names.length, 'findings to accept').toBeGreaterThan(0);
+  for (const name of names) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByText('Accepted', { exact: true }).first()).toBeVisible();
+    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
+  }
+}
+
+/** From the viewer: opens the report, fills it from the accepted findings, signs it. */
+async function signReport(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Open report' }).click();
+  await expect(page).toHaveURL(/\/report$/);
+  await page.getByRole('button', { name: 'Create report' }).click();
+  await expect(page.getByText('Draft, version 1')).toBeVisible();
+  await page
+    .getByLabel('Impression')
+    .fill(
+      'AI findings reviewed on a public sample image. Demonstration report, not a clinical opinion.',
+    );
+  await expect(page.getByTestId('save-state')).toHaveText('All changes saved', { timeout: 15_000 });
+  await page.getByRole('button', { name: /Sign and finalize/ }).click();
+  await page
+    .getByRole('dialog', { name: 'Sign and finalize this report?' })
+    .getByRole('button', { name: 'Sign' })
+    .click();
+  await expect(page.getByText('Signed report, version 1')).toBeVisible({ timeout: 60_000 });
+}
+
+/** The same X-ray as a new case of the doctor's, when the app does not let a sample be reviewed. */
+async function openOwnCopyOfXray(page: Page): Promise<void> {
+  const root = process.env.TOUR_SAMPLES;
+  if (!root) throw new Error('TOUR_SAMPLES is not set: the sample X-ray cannot be uploaded');
+  const caseId = await createCase(page, uniqueCode('TOUR-CXR'), 'README tour copy of a sample');
+  await upload(
+    page,
+    caseId,
+    { name: 'xray.png', mimeType: 'image/png', buffer: readFileSync(join(root, XRAY_FILE)) },
+    'Image is ready',
+  );
+  await page.getByRole('button', { name: 'Run AI' }).click();
+  await expect(page).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
+  await expect(page.getByText('Done', { exact: true }).first()).toBeVisible({ timeout: 180_000 });
+}
+
+test.describe.serial('README screenshot tour', () => {
+  let page: Page;
+  let problems: string[];
+  let ctViewerUrl = '';
+
+  test.beforeAll(async ({ browser }) => {
+    outDir();
+    page = await browser.newPage();
+    problems = watchForErrors(page);
+    await signInToDashboard(page, 'doctor', tourPassword());
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test('05 the sample gallery', async () => {
+    await page.goto('/samples');
+    await expect(page.getByRole('heading', { name: 'Sample cases' })).toBeVisible();
+    await expect(
+      page.getByRole('listitem').filter({ hasText: 'Case SAMPLE-' }).first(),
+    ).toBeVisible();
+    // Every thumbnail drawn, none broken.
+    await expect
+      .poll(() =>
+        page
+          .locator('.sample-card__thumb')
+          .evaluateAll((els) =>
+            els.every((el) => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0),
+          ),
+      )
+      .toBe(true);
+    await shot(page, '05-samples', problems);
+  });
+
+  test('01 the X-ray viewer with a heatmap', async () => {
+    await openSample(page, XRAY_CODE);
+    await expect(page.getByText('Done', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('viewer-loading')).toBeHidden({ timeout: 60_000 });
+    // The finding with a heatmap that the sample's label points at, else the first one with one.
+    const toggles = page.locator('button.finding-toggle');
+    const wanted = toggles.filter({ hasText: /cardiomegaly/i });
+    const toggle = (await wanted.count()) > 0 ? wanted.first() : toggles.first();
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
+    await shot(page, '01-xray-viewer', problems);
+  });
+
+  test('02 and 03 the CT viewer and the 3D view', async () => {
+    await openSample(page, CT_CODE);
+    ctViewerUrl = page.url();
+    await waitForCt(page);
+    // Put the crosshair on the liver, so that the three views show the organ colours.
+    await page.getByRole('button', { name: CT_ORGAN }).click();
+    await expect(page.getByTestId('mpr-crosshair')).toBeVisible();
+    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
+    await shot(page, '02-ct-mpr', problems);
+
+    await page.getByRole('tab', { name: '3D' }).click();
+    await waitFor3d(page);
+    await page.getByRole('button', { name: 'Fit' }).click();
+    await waitFor3d(page);
+    await shot(page, '03-ct-3d', problems);
+  });
+
+  test('04 the signed report', async () => {
+    await openSample(page, XRAY_CODE);
+    try {
+      await acceptFindings(page);
+      await signReport(page);
+    } catch (error) {
+      // The sample belongs to the admin who seeded it; if the app refuses the doctor's review or
+      // report on it, the same picture is reviewed as the doctor's own case instead.
+      console.log(`review on the sample failed (${String(error)}); using an own copy`);
+      await openOwnCopyOfXray(page);
+      await acceptFindings(page);
+      await signReport(page);
+    }
+    await shot(page, '04-review-report', problems);
+  });
+
+  test('07 the dashboard', async () => {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+    await expect(page.getByText('Loading charts…')).toBeHidden({ timeout: 60_000 });
+    await shot(page, '07-dashboard', problems);
+  });
+
+  test('06 the admin users page', async () => {
+    await signOut(page);
+    await signInToDashboard(page, 'admin', tourPassword());
+    await page.goto('/admin/users');
+    await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible();
+    await expect(page.getByRole('row').nth(1)).toBeVisible();
+    await shot(page, '06-admin', problems);
+  });
+
+  test('the 3D clip: turn the organs, click one, land on the MPR', async ({ browser }) => {
+    test.setTimeout(600_000);
+    expect(ctViewerUrl, 'the CT viewer address from the CT shot').not.toBe('');
+    // A second context records the video; it starts signed in as the doctor of the first one.
+    await signOut(page);
+    await signInToDashboard(page, 'doctor', tourPassword());
+    const context = await browser.newContext({
+      viewport: VIEWPORT,
+      deviceScaleFactor: 1,
+      locale: 'en-US',
+      timezoneId: 'Asia/Ho_Chi_Minh',
+      colorScheme: 'light',
+      reducedMotion: 'reduce',
+      storageState: await page.context().storageState(),
+      recordVideo: { dir: mkdtempSync(join(tmpdir(), 'tour-video-')), size: VIEWPORT },
+    });
+    const clipProblems: string[] = [];
+    let startMs = 0;
+    let endMs = 0;
+    const video = await (async () => {
+      const clipPage = await context.newPage();
+      const began = Date.now();
+      watchForErrors(clipPage).forEach((p) => clipProblems.push(p));
+      await clipPage.goto(ctViewerUrl);
+      await waitForCt(clipPage);
+      await clipPage.getByRole('tab', { name: '3D' }).click();
+      await waitFor3d(clipPage);
+      await clipPage.mouse.move(0, 0);
+      await clipPage.waitForTimeout(1_000);
+
+      const box = await clipPage.getByTestId('mesh-canvas').boundingBox();
+      if (!box) throw new Error('3D canvas has no size');
+      const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      startMs = Date.now() - began;
+
+      // A slow turn to the left, about four seconds.
+      await clipPage.mouse.move(centre.x + 120, centre.y);
+      await clipPage.mouse.down();
+      for (let step = 1; step <= 40; step += 1) {
+        await clipPage.mouse.move(centre.x + 120 - step * 6, centre.y + step, { steps: 2 });
+        await clipPage.waitForTimeout(100);
+      }
+      await clipPage.mouse.up();
+      await clipPage.waitForTimeout(500);
+
+      // Click near the middle of the body until a structure is hit and the MPR opens.
+      const spots = [
+        [0, 0],
+        [-40, 10],
+        [40, 10],
+        [0, -50],
+        [0, 50],
+        [-80, 0],
+        [80, 0],
+      ] as const;
+      const mprTab = clipPage.getByRole('tab', { name: 'MPR', selected: true });
+      let landed = false;
+      for (const [dx, dy] of spots) {
+        await clipPage.mouse.click(centre.x + dx, centre.y + dy);
+        landed = await mprTab
+          .waitFor({ state: 'visible', timeout: 2_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (landed) break;
+      }
+      expect(landed, 'a click on the 3D view opens the MPR').toBe(true);
+      await expect(clipPage.getByTestId('mpr-axial')).toBeVisible();
+      await clipPage.waitForTimeout(1_500);
+      endMs = Date.now() - began;
+      return clipPage.video();
+    })();
+    await context.close();
+    expect(clipProblems).toEqual([]);
+    if (!video) throw new Error('no video was recorded');
+    await video.saveAs(join(outDir(), '3d.webm'));
+    await video.delete();
+    writeFileSync(join(outDir(), '3d-cues.json'), JSON.stringify({ startMs, endMs }));
+    expect(endMs).toBeGreaterThan(startMs);
+    expect(problems).toEqual([]);
+  });
+});
