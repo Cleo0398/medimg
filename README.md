@@ -22,7 +22,7 @@ CT in three planes with the AI organ segmentation overlaid and organ volumes in 
 
 3D organ model: turn it, click an organ, and the MPR jumps to it.
 
-![Signed report with accepted findings, an impression and a Download PDF button](.github/assets/04-review-report.png)
+![Signed report with the accepted AI findings and a Download PDF button](.github/assets/04-review-report.png)
 
 Review and report: accepted findings fill the draft; signing makes the PDF.
 

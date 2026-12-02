@@ -115,12 +115,23 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg pngquant
-          start=$(python3 -c "import json;print(json.load(open('3d-cues.json'))['startMs']/1000)")
-          end=$(python3 -c "import json;c=json.load(open('3d-cues.json'));print(min(c['endMs']-c['startMs'],8000)/1000)")
-          ffmpeg -y -ss "$start" -t "$end" -i 3d.webm \
+          # Cues are ms from the video start; endMs is when the MPR is drawn. Cut the last 7 s
+          # before it and 1 s after (8 s at most), so the click and the MPR are always inside.
+          python3 - <<'PY' > cut.txt
+          import json, sys
+          c = json.load(open('3d-cues.json'))
+          s, e = c.get('startMs'), c.get('endMs')
+          if not isinstance(s, (int, float)) or not isinstance(e, (int, float)) or e <= s:
+              sys.exit('bad 3d-cues.json: %r' % c)
+          frm = max(s, e - 7000)
+          print(frm / 1000, (e + 1000 - frm) / 1000)
+          PY
+          read -r start dur < cut.txt
+          rm -f cut.txt
+          ffmpeg -y -ss "$start" -t "$dur" -i 3d.webm \
             -vf "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4" \
             -loop 0 03-ct-3d.gif
-          pngquant --quality=80-95 --strip --skip-if-larger --ext .png --force *.png
+          pngquant --quality=80-95 --strip --skip-if-larger --ext .png --force *.png || { rc=$?; [ "$rc" -eq 98 ] || [ "$rc" -eq 99 ]; }
           rm -f 3d.webm 3d-cues.json
       - name: Check the images
         timeout-minutes: 5

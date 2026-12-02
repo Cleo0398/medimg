@@ -3,7 +3,8 @@
  * cases (public data only) and saves seven pictures plus a short recording of the 3D view.
  *
  * Needs the stack with the samples seeded and analysed; see `playwright.tour.config.ts`.
- * The shots and what each must show are listed in the tour's shot list; the file names are the
+ * The shots: 01 X-ray viewer with a heatmap, 02 CT MPR with the crosshair on the liver, 03 CT 3D
+ * view, 04 signed report, 05 sample gallery, 06 admin users, 07 dashboard. The file names are the
  * contract with the job that shrinks and publishes them.
  */
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -145,7 +146,10 @@ test.describe.serial('README screenshot tour', () => {
           ),
       )
       .toBe(true);
-    await shot(page, '05-samples', problems, { fullPage: true });
+    // A taller window for this shot, so that the side menu and all the cards fit without scrolling.
+    await page.setViewportSize({ width: VIEWPORT.width, height: 1500 });
+    await shot(page, '05-samples', problems);
+    await page.setViewportSize(VIEWPORT);
   });
 
   test('01 the X-ray viewer with a heatmap', async () => {
@@ -232,13 +236,14 @@ test.describe.serial('README screenshot tour', () => {
       storageState: await page.context().storageState(),
       recordVideo: { dir: mkdtempSync(join(tmpdir(), 'tour-video-')), size: VIEWPORT },
     });
-    const clipProblems: string[] = [];
+    let clipProblems: string[] = [];
     let startMs = 0;
     let endMs = 0;
     const video = await (async () => {
-      const clipPage = await context.newPage();
+      // The video starts when the page is made, so the clock starts just before it.
       const began = Date.now();
-      watchForErrors(clipPage).forEach((p) => clipProblems.push(p));
+      const clipPage = await context.newPage();
+      clipProblems = watchForErrors(clipPage);
       await clipPage.goto(ctViewerUrl);
       await waitForCt(clipPage);
       await clipPage.getByRole('tab', { name: '3D' }).click();
@@ -252,15 +257,16 @@ test.describe.serial('README screenshot tour', () => {
       const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       startMs = Date.now() - began;
 
-      // A slow turn to the left, about four seconds.
-      await clipPage.mouse.move(centre.x + 120, centre.y);
+      // A short turn to the left, two seconds by the clock (a slow runner draws fewer steps).
+      await clipPage.mouse.move(centre.x + 100, centre.y);
       await clipPage.mouse.down();
-      for (let step = 1; step <= 40; step += 1) {
-        await clipPage.mouse.move(centre.x + 120 - step * 6, centre.y + step, { steps: 2 });
-        await clipPage.waitForTimeout(100);
+      const turnStart = Date.now();
+      for (let step = 1; Date.now() - turnStart < 2_000; step += 1) {
+        await clipPage.mouse.move(centre.x + 100 - step * 5, centre.y + step);
+        await clipPage.waitForTimeout(60);
       }
       await clipPage.mouse.up();
-      await clipPage.waitForTimeout(500);
+      await clipPage.waitForTimeout(300);
 
       // Click near the middle of the body until a structure is hit and the MPR opens.
       const spots = [
@@ -284,7 +290,9 @@ test.describe.serial('README screenshot tour', () => {
       }
       expect(landed, 'a click on the 3D view opens the MPR').toBe(true);
       await expect(clipPage.getByTestId('mpr-axial')).toBeVisible();
-      await clipPage.waitForTimeout(1_500);
+      await expect(clipPage.getByTestId('mpr-crosshair')).toBeVisible();
+      // Let the slices and the crosshair be drawn, then mark the end: the GIF ends about 1 s after.
+      await clipPage.waitForTimeout(500);
       endMs = Date.now() - began;
       return clipPage.video();
     })();
@@ -294,7 +302,7 @@ test.describe.serial('README screenshot tour', () => {
     await video.saveAs(join(outDir(), '3d.webm'));
     await video.delete();
     writeFileSync(join(outDir(), '3d-cues.json'), JSON.stringify({ startMs, endMs }));
-    expect(endMs).toBeGreaterThan(startMs);
+    expect(endMs, 'the clip ends after it starts').toBeGreaterThan(startMs);
     expect(problems).toEqual([]);
   });
 });
