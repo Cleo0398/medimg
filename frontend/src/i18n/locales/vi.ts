@@ -782,6 +782,7 @@ export const vi = {
       states: {
         idle: 'Rảnh',
         busy: 'Đang chạy',
+        paused: 'Tạm dừng',
         stopping: 'Đang dừng',
         unknown: 'Không rõ',
       },
@@ -800,6 +801,31 @@ export const vi = {
         input: 'Đang xử lý {{type}}',
         elapsed: 'được {{duration}}',
         none: 'Không có job',
+      },
+      pause: {
+        pause: 'Tạm dừng hàng đợi',
+        resume: 'Tiếp tục hàng đợi',
+        pauseLabel: 'Tạm dừng hàng đợi: {{queue}}',
+        resumeLabel: 'Tiếp tục hàng đợi: {{queue}}',
+        confirmOk: 'Tạm dừng',
+        stateRunning: 'Đang chạy',
+        statePaused: 'Đang tạm dừng',
+        aiTitle: 'Tạm dừng hàng đợi AI?',
+        aiBody:
+          'Worker làm xong các job đang chạy nhưng không nhận job mới. Các job đang chờ vẫn nằm trong hàng đợi đến khi bạn tiếp tục; chúng không bị lỗi trong lúc tạm dừng.',
+        ingestTitle: 'Tạm dừng hàng đợi nhập ảnh?',
+        ingestBody:
+          'Worker xử lý xong các ảnh đang làm nhưng không nhận ảnh mới. Các ảnh đang chờ vẫn nằm trong hàng đợi đến khi bạn tiếp tục; chúng không bị lỗi trong lúc tạm dừng.',
+        since: 'Tạm dừng từ {{time}} bởi {{name}}',
+        sinceNoName: 'Tạm dừng từ {{time}}',
+        toastAiPaused: 'Đã tạm dừng hàng đợi AI',
+        toastAiResumed: 'Đã tiếp tục hàng đợi AI',
+        toastIngestPaused: 'Đã tạm dừng hàng đợi nhập ảnh',
+        toastIngestResumed: 'Đã tiếp tục hàng đợi nhập ảnh',
+        conflict: 'Người khác vừa thay đổi các cài đặt này. Hãy tải lại để xem bản mới nhất.',
+        reload: 'Tải lại',
+        loadError: 'Không tải được cài đặt tạm dừng.',
+        saveError: 'Không đổi được hàng đợi.',
       },
       stale: 'Không có báo cáo trong {{duration}}: worker có thể bị treo hoặc quá tải',
       noAiWorker: 'Không có worker AI nào chạy: job AI sẽ chờ tới khi có worker.',
@@ -947,6 +973,9 @@ export const vi = {
       username: 'Tên đăng nhập',
       action: 'Hành động',
       allActions: 'Mọi hành động',
+      actionLabels: {
+        WORKER_SETTINGS_CHANGED: 'Thay đổi cài đặt worker',
+      },
       entityType: 'Loại đối tượng',
       entityId: 'Mã đối tượng',
       outcome: 'Kết quả',
@@ -979,6 +1008,13 @@ export const vi = {
       export: 'Xuất CSV',
       exported: 'Đã lưu CSV thành {{name}}',
       exportFailed: 'Xuất CSV thất bại',
+    },
+  },
+  workers: {
+    pausedNote: {
+      ai: 'Quản trị viên đang tạm dừng xử lý AI. Job sẽ bắt đầu khi được tiếp tục.',
+      ingest:
+        'Quản trị viên đang tạm dừng nhập ảnh. Ảnh bạn tải lên sẽ được xử lý khi được tiếp tục.',
     },
   },
   errors: {
