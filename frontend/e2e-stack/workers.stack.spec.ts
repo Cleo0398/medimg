@@ -18,32 +18,52 @@ import {
 
 const WORKER_APPLIED_MS = 60_000;
 
-/** Resumes both queues through the API, so a failed test never leaves the stack paused. */
+type QueueSettings = {
+  paused: boolean;
+  threads: number | null;
+  minFreeMemoryBytes: number | null;
+  version: number;
+};
+
+/**
+ * Resumes both queues through the API, so a failed test never leaves the stack paused. It fails
+ * loudly (a queue left paused would make every later spec time out far from the cause); a 409
+ * (stale version) re-reads the settings and retries the PUT once.
+ */
 async function resumeAllQueues(request: APIRequestContext) {
   const login = await request.post('/api/v1/auth/login', {
     data: { username: 'admin', password: DEMO_PASSWORD },
   });
-  if (!login.ok()) return;
+  await expect(login, 'admin login for queue cleanup').toBeOK();
   const { accessToken } = (await login.json()) as { accessToken: string };
   const headers = { Authorization: `Bearer ${accessToken}` };
-  const read = await request.get('/api/v1/admin/workers/settings', { headers });
-  if (!read.ok()) return;
-  const settings = (await read.json()) as Record<
-    'ai' | 'ingest',
-    { paused: boolean; threads: number | null; minFreeMemoryBytes: number | null; version: number }
-  >;
+
+  const readSettings = async () => {
+    const read = await request.get('/api/v1/admin/workers/settings', { headers });
+    await expect(read, 'read worker settings for queue cleanup').toBeOK();
+    return (await read.json()) as Record<'ai' | 'ingest', QueueSettings>;
+  };
+
+  let settings = await readSettings();
   for (const queue of ['ai', 'ingest'] as const) {
-    const row = settings[queue];
-    if (!row.paused) continue;
-    await request.put(`/api/v1/admin/workers/settings/${queue}`, {
-      headers,
-      data: {
-        paused: false,
-        threads: row.threads,
-        minFreeMemoryBytes: row.minFreeMemoryBytes,
-        version: row.version,
-      },
-    });
+    for (let attempt = 1; settings[queue].paused; attempt++) {
+      const row = settings[queue];
+      const put = await request.put(`/api/v1/admin/workers/settings/${queue}`, {
+        headers,
+        data: {
+          paused: false,
+          threads: row.threads,
+          minFreeMemoryBytes: row.minFreeMemoryBytes,
+          version: row.version,
+        },
+      });
+      if (put.status() === 409 && attempt === 1) {
+        settings = await readSettings();
+        continue;
+      }
+      await expect(put, `resume the ${queue} queue`).toBeOK();
+      break;
+    }
   }
 }
 
