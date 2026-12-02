@@ -43,7 +43,12 @@ class RedisJobQueueAdapter implements JobQueuePort, OutboxRoute {
     }
 
     @Override
-    public void markCancelled(UUID jobId) {
-        redis.opsForValue().set("ai:job:" + jobId + ":cancelled", "1", Duration.ofDays(1));
+    public void markCancelled(UUID jobId, int attempt) {
+        redis.opsForValue().set("ai:job:" + jobId + ":" + attempt + ":cancelled", "1", Duration.ofDays(1));
+    }
+
+    @Override
+    public boolean isHeldForMemory(UUID jobId, int attempt) {
+        return Boolean.TRUE.equals(redis.hasKey("ai:job:" + jobId + ":" + attempt + ":held"));
     }
 }

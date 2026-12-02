@@ -11,6 +11,9 @@ array `[x, y, z]` mm or empty).
 Results (stream `imaging.results`): the AI result fields with `uploadId` instead of `jobId`; the
 DONE payload names the final input type (DICOM_2D|DICOM_SERIES|IMAGE_STACK|NIFTI).
 
+Per-attempt flags (keys `ai:job:{jobId}:{attempt}:cancelled`, written by core, and
+`ai:job:{jobId}:{attempt}:held`, written by the worker); see `cancelled_key` and `held_key`.
+
 Queue control (keys `control:ai` and `control:ingest`, written by core): JSON with `paused`,
 `threads`, `minFreeMemoryBytes` and `version`; see `worker.control`.
 """
@@ -50,8 +53,14 @@ def control_key(role: str) -> str:
     return f"control:{role}"
 
 
-def cancelled_key(job_id: str) -> str:
-    return f"ai:job:{job_id}:cancelled"
+def cancelled_key(job_id: str, attempt: int) -> str:
+    """Set by core (1 day) when attempt `attempt` of the job is cancelled or timed out."""
+    return f"ai:job:{job_id}:{attempt}:cancelled"
+
+
+def held_key(job_id: str, attempt: int) -> str:
+    """Set by the worker (30 s, refreshed) while it holds the attempt for lack of free memory."""
+    return f"ai:job:{job_id}:{attempt}:held"
 
 
 class ResultType(StrEnum):

@@ -119,7 +119,7 @@ class JobOutboxIT extends IntegrationTest {
         doCallRealMethod().when(streams).publish(any(), any());
         relay.publishDue();
         await().during(Duration.ofMillis(1500)).atMost(Duration.ofSeconds(3)).until(() -> jobMessages(jobId).isEmpty());
-        assertThat(redis.opsForValue().get("ai:job:" + jobId + ":cancelled")).isEqualTo("1");
+        assertThat(redis.opsForValue().get("ai:job:" + jobId + ":1:cancelled")).isEqualTo("1");
     }
 
     private String createJob(Map<String, Object> params) {
