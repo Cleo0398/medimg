@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import signal
 import sys
 import time
@@ -199,4 +200,5 @@ def test_sigusr1_dumps_stacks_and_the_process_lives_on(tmp_path):
             time.sleep(0.2)
         finally:
             faulthandler.unregister(signal.SIGUSR1)
-    assert "Thread" in out.read_text()
+    # One thread prints "Current thread 0x...", several print "Thread 0x...".
+    assert re.search(r"(Current thread|Thread) 0x", out.read_text())

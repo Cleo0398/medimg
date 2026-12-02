@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import textwrap
@@ -326,7 +327,12 @@ def test_hanging_workload_exits_75_within_5_seconds():
     )
     try:
         assert proc.stdout is not None
-        assert proc.stdout.readline().strip() == "running"
+        # The worker's JSON log lines also go to stdout; wait for the script's own marker.
+        before = []
+        while (line := proc.stdout.readline()) and line.strip() != "running":
+            before.append(line)
+            assert len(before) < 50, "".join(before)
+        assert line.strip() == "running", "".join(before)
         t0 = time.monotonic()
         code = proc.wait(timeout=5)
         elapsed = time.monotonic() - t0
@@ -338,4 +344,4 @@ def test_hanging_workload_exits_75_within_5_seconds():
     assert elapsed < 5
     assert "unreachable" not in stdout
     assert "worker restarting" in stdout
-    assert "Thread" in stderr  # the SIGUSR1 stack dump
+    assert re.search(r"(Current thread|Thread) 0x", stderr)  # the SIGUSR1 stack dump
