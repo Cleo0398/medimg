@@ -275,7 +275,8 @@ TotalSegmentator's `force_split` (three z-chunks) was measured worse (5.9 GB, sl
 cropping to the body only shrinks the grid by ~25 %, so neither is used.
 
 CI measures the same path with the compose limits (6 GB, 3 CPUs): the largest accepted field of
-view peaks at 5.40 GiB in 51-68 s; a small CT takes 12-14 s. In the CI restart test the queued
+view peaks at 5.40-5.42 GiB in 51-82 s (with the forkserver start method: 5.42 GiB); a small
+CT takes 12-18 s depending on the runner. In the CI restart test the queued
 X-ray started about 6 s after the worker exited at the deadline, and the CT job ran again as
 attempt 2 about 30 s after the exit.
 
