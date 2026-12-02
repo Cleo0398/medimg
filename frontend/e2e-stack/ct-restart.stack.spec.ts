@@ -171,18 +171,18 @@ test('@ct-restart a frozen CT run ends in a worker restart and the queue moves o
     const tHeartbeat = await until('the heartbeat key back', 120_000, heartbeatBack);
     metrics['exit to heartbeat key back (s)'] = seconds(tExit, tHeartbeat);
 
-    // The CT job failed with the timeout reason and can be retried.
-    await expect(
-      page.getByText(/The CT segmentation did not finish within 1 min and was stopped/),
-    ).toBeVisible({ timeout: 150_000 });
-    await expect(page.getByRole('button', { name: 'Retry job' })).toBeVisible();
-    metrics['exit to CT shown as failed (s)'] = seconds(tExit, Date.now());
-
     // The queued X-ray runs on the restarted worker.
     await expect(xrayPage.getByText('Done', { exact: true }).first()).toBeVisible({
       timeout: 180_000,
     });
     metrics['exit to X-ray job done (s)'] = seconds(tExit, Date.now());
+
+    // The deadline failure is retryable, so core runs the CT job again (attempt 2) on the
+    // restarted worker, whose helpers are not frozen: the doctor gets the result with no action.
+    await expect(page.getByText('Done', { exact: true }).first()).toBeVisible({
+      timeout: 240_000,
+    });
+    metrics['exit to CT retry done (s)'] = seconds(tExit, Date.now());
 
     // The worker log: stacks, the restart lines, the next job's start, no patient data.
     const raw = dc(['logs', '--no-color', '--timestamps', 'ai-worker'], undefined, 120_000);
@@ -198,6 +198,12 @@ test('@ct-restart a frozen CT run ends in a worker restart and the queue moves o
     ).toBe(true);
     const restart = lines.find((l) => l.msg === 'job passed its deadline, worker restarting');
     expect(restart, 'the "worker restarting" record').toBeTruthy();
+    expect(
+      lines.some(
+        (l) => l.msg === 'job done' && l.jobId === restart?.jobId && Number(l.attempt) === 2,
+      ),
+      'the CT job ran again as attempt 2 and finished',
+    ).toBe(true);
     expect(lines.some((l) => l.msg === 'worker restarting after a job deadline')).toBe(true);
     const dumps = raw.match(/most recent call first/g)?.length ?? 0;
     metrics['stack dumps in the log'] = dumps;
