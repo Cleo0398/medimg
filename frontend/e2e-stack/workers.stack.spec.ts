@@ -31,13 +31,27 @@ type QueueSettings = {
  * spec time out far from the cause); a 409
  * (stale version) re-reads the settings and retries the PUT once.
  */
-async function restoreQueues(request: APIRequestContext) {
+async function adminHeaders(request: APIRequestContext) {
   const login = await request.post('/api/v1/auth/login', {
     data: { username: 'admin', password: DEMO_PASSWORD },
   });
   await expect(login, 'admin login for queue cleanup').toBeOK();
   const { accessToken } = (await login.json()) as { accessToken: string };
-  const headers = { Authorization: `Bearer ${accessToken}` };
+  return { Authorization: `Bearer ${accessToken}` };
+}
+
+/** Cancels a job through the API the UI uses; a 409 means it already finished, which is fine. */
+async function cancelJob(request: APIRequestContext, jobId: string) {
+  const cancel = await request.post(`/api/v1/predictions/${jobId}/cancel`, {
+    headers: await adminHeaders(request),
+  });
+  if (cancel.status() !== 409) {
+    await expect(cancel, `cancel the CT job ${jobId}`).toBeOK();
+  }
+}
+
+async function restoreQueues(request: APIRequestContext) {
+  const headers = await adminHeaders(request);
 
   const readSettings = async () => {
     const read = await request.get('/api/v1/admin/workers/settings', { headers });
@@ -88,8 +102,19 @@ async function resumeQueue(page: Page, card: RegExp, queueTitle: string) {
   await expect(region.getByText('Running', { exact: true })).toBeVisible();
 }
 
+/** Set by the guard test once its CT job exists; cancelled before the cleanup clears the guard. */
+let heldCtJobId: string | null = null;
+
 test.afterEach(async ({ request }) => {
-  await restoreQueues(request);
+  try {
+    if (heldCtJobId) {
+      const jobId = heldCtJobId;
+      heldCtJobId = null;
+      await cancelJob(request, jobId);
+    }
+  } finally {
+    await restoreQueues(request);
+  }
 });
 
 test('a paused AI queue keeps a doctor’s job waiting, then runs it after the admin resumes', async ({
@@ -237,12 +262,22 @@ test('the memory guard holds a CT job while an X-ray job still runs, and release
     await aiCard.getByLabel('Minimum free memory to start a CT job (GB)').fill('64');
     await aiCard.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByText('AI settings saved')).toBeVisible();
-    // The worker has applied it once its own card shows the machine memory it reads.
-    await expect(
-      page
-        .getByRole('region', { name: /AI worker \(CPU\)/ })
-        .getByText(/^Machine memory: .* free of /),
-    ).toBeVisible({ timeout: WORKER_APPLIED_MS });
+    // The worker has applied it once its own report carries the 64 GB guard (the machine memory
+    // line is shown even with the guard off).
+    const headers = await adminHeaders(page.request);
+    await expect
+      .poll(
+        async () => {
+          const res = await page.request.get('/api/v1/admin/resources', { headers });
+          if (!res.ok()) return null;
+          const body = (await res.json()) as {
+            workers: { role: string; minFreeMemoryBytes: number | null }[];
+          };
+          return body.workers.find((w) => w.role === 'ai')?.minFreeMemoryBytes ?? null;
+        },
+        { intervals: [1_000], timeout: WORKER_APPLIED_MS },
+      )
+      .toBe(68719476736);
 
     await signInToDashboard(doctor, 'doctor');
     const ctCase = await createCase(doctor, uniqueCode('E2E-GUARD-CT'), 'end-to-end memory guard');
@@ -255,6 +290,7 @@ test('the memory guard holds a CT job while an X-ray job still runs, and release
     await doctor.getByRole('button', { name: 'Run AI' }).click();
     await expect(doctor).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
     const ctUrl = doctor.url();
+    heldCtJobId = new URL(ctUrl).searchParams.get('job');
     await expect(doctor.getByText('Queued', { exact: true }).first()).toBeVisible({
       timeout: 30_000,
     });
