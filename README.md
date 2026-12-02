@@ -101,7 +101,8 @@ The OpenAPI document is served by core-service at `/v3/api-docs` (Swagger UI: `/
 | --- | --- | --- |
 | `ai.jobs.gpu`, `ai.jobs.cpu` | core → worker (group `ai-workers`, created by the worker) | `jobId`, `attempt`, `modelCode`, `modelVersion`, `task`, `inputType`, `inputUri`, `outputPrefix`, `params` (JSON) |
 | `ai.results` | worker → core (group `core`) | `jobId`, `attempt`, `workerId`, `type` (`STARTED`/`PROGRESS`/`DONE`/`FAILED`), `progress`, `payload` (DONE, JSON), `error` + `retryable` (FAILED) |
-| `ai:worker:{kind}:{workerId}`, `imaging:worker:{workerId}` | worker heartbeat every 5 s, TTL 30 s | JSON status: `workerId`, `role`, `kind`, `stream`, `state` (`idle`/`busy`/`stopping`), `job` (`id`, `startedAt`, `progress`, model or input type), `cpu` (`usedCores`, `limitCores`), `memory` (`usedBytes`, `limitBytes`, `peakBytes`) from the container's cgroup, `threads`, `startedAt`, `reportedAt`. Core routes to `gpu` only while a GPU worker is alive, and shows the statuses to admins |
+| `control:ai`, `control:ingest` | core → workers; written after each change to a queue's pause, and again at start-up and every 15 s, no TTL | JSON: `paused`, `threads` and `minFreeMemoryBytes` (both `null` for now), `version` (rises with each change). A worker that cannot read its key keeps the last value it read |
+| `ai:worker:{kind}:{workerId}`, `imaging:worker:{workerId}` | worker heartbeat every 5 s, TTL 30 s | JSON status: `workerId`, `role`, `kind`, `stream`, `state` (`idle`/`busy`/`paused`/`stopping`; `paused` when its queue is paused and it has no job), `control` (`version` of the queue control it last read, or `null`), `job` (`id`, `startedAt`, `progress`, model or input type), `cpu` (`usedCores`, `limitCores`), `memory` (`usedBytes`, `limitBytes`, `peakBytes`) from the container's cgroup, `threads`, `startedAt`, `reportedAt`. Core routes to `gpu` only while a GPU worker is alive, and shows the statuses to admins |
 | `ai:job:{jobId}:cancelled` | core → worker | worker skips the job and ACKs it without a result |
 | `imaging.jobs` | core → ingest-worker (group `ingest-workers`, created by the worker) | `uploadId`, `attempt`, `inputType` (`DICOM_2D`/`ZIP`/`NIFTI`), `inputUri`, `outputPrefix`, `modalityHint`, `bodyPartHint`, `sliceSpacingMm` (JSON `[x,y,z]` or empty) |
 | `imaging.results` | ingest-worker → core (group `core-imaging`) | `uploadId`, `attempt`, `workerId`, `type`, `progress`, `payload` (DONE: the final `inputType` – `DICOM_2D`, `DICOM_SERIES`, `IMAGE_STACK` or `NIFTI` – with `imageUri` for 2D or `volumeUri` and `spacingAssumed` for volumes, plus `thumbnailUri`, `modality`, `dims`, `spacing`), `error` + `retryable` |
@@ -277,6 +278,16 @@ and its total, or every query of the dashboard).
   - Workers report this in their heartbeat, reading their own cgroup. The app never touches Docker
     or the host.
   - The limits themselves are set in `deploy/docker-compose.yml`.
+  - An admin pauses and resumes each queue on the same page through `PUT /api/v1/admin/workers/settings/{queue}`
+    (`ai` or `ingest`); `GET /api/v1/admin/workers/settings` reads both. Pausing asks for confirmation, resuming
+    does not. A change made by another admin in the meantime is refused (HTTP 409) and the page offers a reload.
+    Every real change writes one `WORKER_SETTINGS_CHANGED` audit row with the changed fields.
+  - The setting is kept in PostgreSQL, so it survives restarts. Core writes it to `control:ai` or
+    `control:ingest` in Redis, so the workers see it (again every 15 s, in case Redis lost its data). While a
+    queue is paused its workers take no new job, within about 5 s; a job already running finishes.
+  - Paused jobs and uploads wait and never fail or time out while the queue is paused; their wait counts from
+    the resume. Starting a job or retrying one is still allowed. Every signed-in user can read
+    `GET /api/v1/workers/state` (two booleans) to see whether a queue is paused.
 - The audit log can be searched over at most 93 days. The CSV export is limited to 100 000 rows (larger exports are
   refused), neutralises spreadsheet formulas, and is itself audited.
 

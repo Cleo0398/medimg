@@ -403,6 +403,13 @@ DICOM X-ray, normalised by the worker to an 8-bit PNG) get the canvas viewer; `N
   the CT / DICOM / ZIP uploads waiting and running, with the longest wait. An alert says when no
   AI or ingest worker runs; it is red when work is waiting.
 
+  Each queue card has a "Pause queue" button, and "Resume queue" while the queue is paused. The state is a tag
+  with an icon and a word; a paused queue also shows since when and by whom. Pausing opens a confirm dialog
+  with focus on Cancel, and the change applies when it is confirmed (there is no Save button). If another
+  admin changed the settings first, an alert with a Reload button shows. Worker cards show `paused`. The case
+  page (AI jobs) and the upload page (CT, DICOM, ZIP) show an info note while the user's own work waits in a
+  paused queue. Copy is in English and Vietnamese.
+
 - **Bundle.** The initial load is about 1.49 MB minified, 481 kB gzip (slice 4a added 36 kB / 16 kB
   gzip, mostly its vi/en messages and the password page). The dashboard page is a lazy chunk of
   13 kB (5 kB gzip) and its Recharts charts one more of 420 kB (114 kB gzip), fetched with the

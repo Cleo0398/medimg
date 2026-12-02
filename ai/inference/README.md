@@ -20,13 +20,17 @@ here without changing core-service too.
 
 1. Owns its consumer group: creates it at id `0` with `MKSTREAM` if missing, so jobs queued
    before the first worker starts are not lost. Consumer name = `WORKER_ID`. Re-processes its
-   own pending entries first, then `XREADGROUP ... BLOCK 5000 COUNT 1`.
+   own pending entries first, then `XREADGROUP ... BLOCK 5000 COUNT 1`. Before each read of new
+   work it checks its queue's control (`control:ai` or `control:ingest`, see `worker/control.py`).
+   While the queue is paused it reads no new job and checks again every 2 s; a job already running
+   finishes, and its own pending entries are still processed.
 2. Per job: `STARTED`, `PROGRESS`..., then `DONE` (with `payload`) or `FAILED` (`error`,
    `retryable`), and only then `XACK`. A crash in between leaves the job pending; it is
    reprocessed on restart and core ignores duplicates and stale attempts.
 3. Heartbeat every 5 s with a 30 s TTL: `ai:worker:{kind}:{workerId}` or
    `imaging:worker:{workerId}` (key deleted on shutdown). Its value is the worker's JSON status:
-   state, current job and progress, and CPU and memory used against the container's limits, read
+   state (`idle`, `busy`, `paused` or `stopping`), current job and progress, the version of the
+   queue control it last read, and CPU and memory used against the container's limits, read
    from cgroup v2 (`worker/resources.py`; unknown outside a container).
 4. `GET /health` on `HEALTH_PORT` (used by the image's `HEALTHCHECK`): `{status, workerId, kind,
    modelLoaded, models}` for `ai`, `{status, workerId, role}` for `ingest`.
