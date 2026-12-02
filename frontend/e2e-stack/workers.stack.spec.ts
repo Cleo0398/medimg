@@ -302,8 +302,12 @@ test('the memory guard holds a CT job while an X-ray job still runs, and release
     ).toBeVisible({ timeout: WORKER_APPLIED_MS });
 
     // An X-ray job is not held: it finishes while the CT job waits.
+    // Same browser context as the CT page: the doctor is already signed in (the session is in localStorage).
     const xrayPage = await doctorContext.newPage();
-    await signInToDashboard(xrayPage, 'doctor');
+    await xrayPage.goto('/');
+    await expect(xrayPage.getByRole('heading', { name: 'Dashboard' })).toBeVisible({
+      timeout: 30_000,
+    });
     const xrayCase = await createCase(xrayPage, uniqueCode('E2E-GUARD-CXR'), 'x-ray beside guard');
     await upload(
       xrayPage,
