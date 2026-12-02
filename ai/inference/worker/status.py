@@ -5,13 +5,15 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from worker.consumer import JobConsumer
 from worker.memory import MachineMemory
 from worker.resources import ResourceMeter
 from worker.stream_consumer import StreamConsumer
 from worker.threads import ThreadPolicy
+
+if TYPE_CHECKING:
+    from worker.consumer import JobConsumer
 
 
 def omp_threads() -> int | None:

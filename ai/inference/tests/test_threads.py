@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from worker.threads import JobThreads, ThreadPolicy
+import os
+
+from worker.threads import JobThreads, ThreadPolicy, available_cpus
 
 
 def policy(seg: int | None = None, cores: int = 4, torch_default: int | None = 3) -> ThreadPolicy:
@@ -47,3 +49,21 @@ def test_next_job_is_the_ct_count():
     assert policy(seg=3).next_job(None) == 3
     assert policy(cores=3).next_job(64) == 3
     assert policy().next_job(1) == 1
+
+
+def test_available_cpus_rounds_the_cgroup_quota_up(tmp_path):
+    cpu_max = tmp_path / "cpu.max"
+    cpu_max.write_text("300000 100000")
+    assert available_cpus(cpu_max) == 3
+    cpu_max.write_text("250000 100000")
+    assert available_cpus(cpu_max) == 3
+
+
+def test_available_cpus_without_a_quota_falls_back_to_the_cores(tmp_path):
+    expected = (
+        len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    )
+    cpu_max = tmp_path / "cpu.max"
+    cpu_max.write_text("max 100000")
+    assert available_cpus(cpu_max) == max(1, expected)
+    assert available_cpus(tmp_path / "missing") == max(1, expected)

@@ -73,11 +73,11 @@ def volume_file(tmp_path):
     return path
 
 
-def run(pipeline, volume_file, tmp_path):
+def run(pipeline, volume_file, tmp_path, threads=None):
     progress: list[int] = []
     workdir = tmp_path / "work"
     workdir.mkdir()
-    out = pipeline.run_file(volume_file, {}, progress.append, workdir)
+    out = pipeline.run_file(volume_file, {}, progress.append, workdir, threads=threads)
     return out, progress
 
 
@@ -156,6 +156,18 @@ def test_pipeline_outputs(volume_file, tmp_path):
     assert liver.volume_ml == volumes["liver"]
     center_ras = volume_affine() @ np.array([9.5, 9.5, 9.5, 1.0])
     assert liver.centroid == pytest.approx((-center_ras[0], -center_ras[1], center_ras[2]))
+
+
+def test_pipeline_hands_the_thread_count_to_the_segmenter(volume_file, tmp_path):
+    segmenter = FakeSegmenter()
+    run(CtTotalSegPipeline(segmenter), volume_file, tmp_path, threads=2)
+    assert segmenter.threads_seen == [2]
+
+
+def test_pipeline_without_a_thread_count_passes_none(volume_file, tmp_path):
+    segmenter = FakeSegmenter()
+    run(CtTotalSegPipeline(segmenter), volume_file, tmp_path)
+    assert segmenter.threads_seen == [None]
 
 
 def test_segmenter_must_return_the_input_grid(volume_file, tmp_path):

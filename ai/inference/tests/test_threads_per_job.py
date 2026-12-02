@@ -11,6 +11,7 @@ import redis
 from tests.helpers import WORKER_ID, FakePipeline, job_fields, results
 from worker.consumer import JobConsumer
 from worker.control import ControlReader
+from worker.memory import MemorySample
 from worker.messages import control_key
 from worker.pipelines.base import PipelineOutput, ProgressCallback
 from worker.pipelines.registry import PipelineRegistry
@@ -183,3 +184,51 @@ def test_running_threads_is_set_while_the_job_runs_and_cleared_after(env):
     env.run(ct=True)
     assert during == [2]
     assert env.consumer.ai_workload.running_threads is None
+
+
+def test_a_held_ct_job_gets_its_threads_when_it_starts_not_when_held(
+    redis_client, storage, put_input
+):
+    put_input()
+    GIB = 1024**3
+
+    class FakeMemory:
+        available = 2 * GIB
+
+        def read(self) -> MemorySample:
+            return MemorySample(self.available, 16 * GIB)
+
+    memory = FakeMemory()
+    guard = '{"paused":false,"threads":%s,"minFreeMemoryBytes":6442450944,"version":%d}'
+    ct = RecordingCt()
+    consumer = JobConsumer(
+        redis_client,
+        storage,
+        PipelineRegistry([FakePipeline(), ct]),
+        "cpu",
+        WORKER_ID,
+        block_ms=50,
+        control=ControlReader(redis_client, control_key("ai")),
+        memory=memory,  # type: ignore[arg-type]
+        threads=ThreadPolicy(None, cores=lambda: 4, torch_default=3),
+        set_threads=lambda _: None,
+    )
+    consumer.ensure_group()
+    redis_client.set("control:ai", guard % (2, 1))
+    redis_client.xadd(
+        STREAM,
+        job_fields(
+            "aaaaaaaa-0000-0000-0000-000000000001",
+            modelCode="ct-fake",
+            task="SEGMENTATION_3D",
+        ),
+    )
+    consumer.check_paused()
+    consumer.poll_once()
+    assert len(consumer.held_jobs) == 1
+    assert ct.seen == []
+
+    redis_client.set("control:ai", guard % (1, 2))
+    memory.available = 8 * GIB
+    assert consumer._start_oldest_held() is True
+    assert ct.seen == [1]
