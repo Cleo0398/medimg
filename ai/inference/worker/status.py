@@ -39,8 +39,11 @@ class WorkerStatus:
             state = "stopping"
         elif current is not None:
             state = "busy"
+        elif self._consumer.paused:
+            state = "paused"
         else:
             state = "idle"
+        control = self._consumer.control_state
         return {
             "workerId": self._worker_id,
             "role": self._role,
@@ -48,6 +51,7 @@ class WorkerStatus:
             "stream": self._consumer.stream,
             "state": state,
             "job": current.to_json() if current is not None else None,
+            "control": {"version": control.version} if control is not None else None,
             **self._meter.sample().to_json(),
             "threads": omp_threads(),
             "startedAt": self._started_at.isoformat(timespec="seconds"),
