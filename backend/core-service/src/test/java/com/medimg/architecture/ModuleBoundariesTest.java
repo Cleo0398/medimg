@@ -20,7 +20,7 @@ import com.tngtech.archunit.lang.CompositeArchRule;
 class ModuleBoundariesTest {
 
     private static final List<String> MODULES = List.of("identity", "patient", "imaging", "annotation", "prediction",
-            "report", "sample", "audit", "dashboard", "operations");
+            "report", "sample", "audit", "dashboard", "operations", "workers");
 
     /** Read models: they read the tables (and Redis keys) of other modules, never their classes. */
     private static final List<String> READ_MODELS = List.of("dashboard", "operations");
