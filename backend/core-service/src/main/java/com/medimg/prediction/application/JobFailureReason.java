@@ -16,11 +16,11 @@ final class JobFailureReason {
     static final String JOB_TIMEOUT = "JOB_TIMEOUT";
 
     private static final String SEGMENTATION_PREFIX = "CT segmentation did not finish within ";
-    private static final Pattern SEGMENTATION = Pattern.compile("^" + Pattern.quote(SEGMENTATION_PREFIX) + "(\\d+) min$");
+    private static final Pattern SEGMENTATION = Pattern.compile("^" + Pattern.quote(SEGMENTATION_PREFIX) + "(\\d{1,4}) min$");
 
     private static final String JOB_PREFIX = "The job did not finish within ";
     private static final String JOB_SUFFIX = " min and was stopped";
-    private static final Pattern JOB = Pattern.compile("^" + Pattern.quote(JOB_PREFIX) + "(\\d+)" +Pattern.quote(JOB_SUFFIX) + "$");
+    private static final Pattern JOB = Pattern.compile("^" + Pattern.quote(JOB_PREFIX) + "(\\d{1,4})" + Pattern.quote(JOB_SUFFIX) + "$");
 
     private JobFailureReason() {
     }

@@ -32,4 +32,10 @@ class JobFailureReasonTest {
         assertThat(JobFailureReason.parse("")).isEmpty();
         assertThat(JobFailureReason.parse(null)).isEmpty();
     }
+
+    @Test
+    void anAbsurdNumberOfMinutesIsNotAReason() {
+        assertThat(JobFailureReason.parse("CT segmentation did not finish within 99999999999 min")).isEmpty();
+        assertThat(JobFailureReason.parse("The job did not finish within 99999999999 min and was stopped")).isEmpty();
+    }
 }
