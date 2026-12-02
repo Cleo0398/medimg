@@ -204,6 +204,25 @@ def test_a_ct_job_cancelled_while_held_is_dropped(redis_client, guarded, put_inp
     assert not redis_client.exists(messages.held_key(CT_A, 2))
 
 
+def test_a_held_job_cancelled_during_a_pause_is_dropped_at_once(
+    redis_client, guarded, put_input, running
+):
+    put_input()
+    redis_client.set("control:ai", GUARD)
+    add_ct(redis_client, attempt="2")
+    running()
+    assert wait_for(lambda: held_ids(guarded) == [CT_A], 3)
+    redis_client.set("control:ai", GUARD_PAUSED)
+    time.sleep(0.3)
+
+    redis_client.set(messages.cancelled_key(CT_A, 2), "1", ex=86400)
+
+    assert wait_for(lambda: guarded.held_jobs == (), 3)
+    assert results(redis_client) == []
+    assert pending(redis_client) == 0
+    assert started_ids(redis_client) == []
+
+
 def test_pause_while_held_keeps_the_job_until_resume(
     redis_client, guarded, memory, put_input, running
 ):

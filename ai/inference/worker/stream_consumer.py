@@ -193,8 +193,8 @@ class StreamConsumer[JobT: Job]:
     def run(self) -> None:
         """Main loop: own pending entries first, then new ones, until stop() is called.
 
-        Step order: stop, pause (nothing starts while paused), drop held jobs that were
-        cancelled, backlog, the oldest held job if memory allows, a new entry."""
+        Step order: stop, drop held jobs that were cancelled, pause (nothing starts while
+        paused), backlog, the oldest held job if memory allows, a new entry."""
         needs_group = needs_drain = True
         while not self._stop.is_set():
             try:
@@ -206,10 +206,11 @@ class StreamConsumer[JobT: Job]:
                     # still in this consumer's PEL and must be retried before taking new work.
                     self.drain_pending()
                     needs_drain = False
-                if self.check_paused():
+                paused = self.check_paused()
+                self._drop_cancelled_held()  # also while paused: a cancelled job leaves at once
+                if paused:
                     self._stop.wait(self.pause_recheck)
                     continue
-                self._drop_cancelled_held()
                 if self.handle_next_backlog():
                     continue
                 if self._start_oldest_held():

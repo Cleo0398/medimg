@@ -36,7 +36,7 @@ class BadInputError(JobError):
 
 
 class JobCancelled(Exception):
-    """Raised when `ai:job:{jobId}:cancelled` is seen between pipeline steps."""
+    """Raised when `ai:job:{jobId}:{attempt}:cancelled` is seen between pipeline steps."""
 
 
 _NOT_FOUND_CODES = {"404", "NoSuchKey", "NoSuchBucket", "NotFound"}
