@@ -119,7 +119,54 @@ jobs:
         run: docker run --rm medimg-ai-worker:test sh -c "ruff check . && ruff format --check . && python -m pytest -q -m 'not slow'"
       - name: Lint and all tests, including the real models
         if: needs.changes.outputs.full == 'true'
-        run: docker run --rm medimg-ai-worker:test sh -c "ruff check . && ruff format --check . && python -m pytest -q"
+        run: docker run --rm medimg-ai-worker:test sh -c "ruff check . && ruff format --check . && python -m pytest -q -m 'not ct_isolation'"
+      # Real models, one container per test so the cgroup's memory.peak belongs to one test: eight
+      # X-ray + CT rounds in one process with a busy background thread, and the largest accepted
+      # field of view under the production memory limit. A stuck test cannot block the job: the
+      # test's watchdog dumps every stack and exits after ~4 min per round, and `timeout` is the
+      # backstop (then every Python process in the container is asked for its stacks first).
+      - name: CT isolation proofs
+        if: ${{ !cancelled() && needs.changes.outputs.ai-worker == 'true' }}
+        timeout-minutes: 30
+        run: |
+          mkdir -p "$RUNNER_TEMP/ct-isolation"
+          status=0
+          {
+            echo "### CT isolation proofs"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          for t in test_xray_then_ct_rounds_in_one_process test_largest_accepted_field_of_view_memory; do
+            log="$RUNNER_TEMP/ct-isolation/$t.log"
+            docker rm -f "ct-isolation-$t" > /dev/null 2>&1 || true
+            set +e
+            set -o pipefail
+            timeout 1200 docker run --name "ct-isolation-$t" --memory 6g --memory-swap 6g --cpus 3 \
+              medimg-ai-worker:test python -m pytest -q -s -m ct_isolation -k "$t" 2>&1 | tee "$log"
+            rc=${PIPESTATUS[0]}
+            set +o pipefail
+            set -e
+            if [ "$rc" = 124 ]; then
+              echo "::warning::$t hit the 20 min backstop; asking every Python process that handles SIGUSR1 for its stacks"
+              docker exec "ct-isolation-$t" python -m worker.dump_stacks || true
+              sleep 2
+              docker logs "ct-isolation-$t" > "$log.container" 2>&1 || true
+            fi
+            docker rm -f "ct-isolation-$t" > /dev/null 2>&1 || true
+            {
+              echo "#### $t (exit code $rc)"
+              echo '```'
+              grep -a '^\[ct-isolation\]' "$log" || echo "(no [ct-isolation] lines)"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ "$rc" != 0 ]; then status=1; fi
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && needs.changes.outputs.ai-worker == 'true' }}
+        with:
+          name: ct-isolation-logs
+          path: ${{ runner.temp }}/ct-isolation
+          if-no-files-found: warn
 
   # The sample chest X-rays through the real model: every abnormal one must show its NIH label as
   # a finding above the display threshold. The scores go to the job summary, the heatmaps to an
@@ -267,11 +314,41 @@ jobs:
       - name: End-to-end tests
         working-directory: frontend
         run: npm run e2e:stack
+      # The CT sequence three more times, one worker process serving X-ray and CT jobs in turn.
+      - name: CT sequence, repeated
+        working-directory: frontend
+        timeout-minutes: 30
+        run: npm run e2e:stack -- --grep @ct-sequence --repeat-each=3
+      # A real worker restart, with no hook in the worker: the AI worker gets a 60 s CT deadline,
+      # a CT run starts and its helper processes are frozen (SIGSTOP) from inside the container.
+      # The worker's own watchdog must end the job, restart the worker and let the next job run.
+      - name: Start the AI worker with a short CT deadline
+        timeout-minutes: 5
+        run: |
+          compose="docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.ct-restart.yml --profile full"
+          $compose up -d --no-build --no-deps ai-worker
+          keys=
+          for _ in $(seq 1 60); do
+            keys=$($compose exec -T redis redis-cli --scan --pattern 'ai:worker:*' || true)
+            [ -n "$keys" ] && break
+            sleep 2
+          done
+          [ -n "$keys" ]
+          $compose exec -T ai-worker printenv SEG_TIMEOUT_SECONDS SEG_RUNNING_LONG_SECONDS
+      - name: CT restart proof
+        working-directory: frontend
+        timeout-minutes: 15
+        env:
+          E2E_CT_RESTART: "1"
+        run: npm run e2e:stack -- ct-restart.stack.spec.ts
       - name: Service logs
         if: failure()
         run: |
           mkdir -p e2e-logs
           docker compose -f deploy/docker-compose.yml --profile full ps -a > e2e-logs/ps.txt
+          # Every process that handles SIGUSR1 (the worker and its Python helpers) dumps its stacks first.
+          docker compose -f deploy/docker-compose.yml --profile full exec -T ai-worker python -m worker.dump_stacks || true
+          sleep 2
           for s in core-service ai-worker ingest-worker web postgres redis seaweedfs; do
             docker compose -f deploy/docker-compose.yml --profile full logs --no-color "$s" > "e2e-logs/$s.log" 2>&1
           done

@@ -376,6 +376,12 @@ export const en: Messages = {
     toggleHeatmap: 'Toggle heatmap',
     noHeatmap: 'No heatmap (only generated for findings at or above the threshold)',
     progressLabel: 'AI analysis progress',
+    failure: {
+      segmentationTimeout:
+        'The CT segmentation did not finish within {{minutes}} min and was stopped. You can run it again; if it keeps happening, ask an administrator.',
+      jobTimeout:
+        'The AI job did not finish within {{minutes}} min and was stopped. You can run it again.',
+    },
     history: 'Previous runs',
     noRuns: 'No runs yet',
     inference: 'Inference {{ms}} ms',

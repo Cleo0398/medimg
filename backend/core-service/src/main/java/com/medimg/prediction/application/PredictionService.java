@@ -290,7 +290,8 @@ public class PredictionService {
                     job.getProgress(), job.getAttempt(),
                     model == null ? null : new ModelRef(model.getCode(), model.getVersion()),
                     job.getParams() == null ? Map.of() : json.readValue(job.getParams(), OBJECT_MAP),
-                    result == null ? null : result.getInferenceMs(), job.getErrorMessage(), job.getQueuedAt(), finished,
+                    result == null ? null : result.getInferenceMs(), job.getErrorMessage(),
+                    JobFailureReason.parse(job.getErrorMessage()).orElse(null), job.getQueuedAt(), finished,
                     fs, artifacts(result));
         }).toList();
     }

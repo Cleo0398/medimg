@@ -32,6 +32,12 @@ log = logging.getLogger(__name__)
 
 BLOCK_MS = 5000
 PAUSE_RECHECK_SECONDS = 2.0
+MAX_STARTS = 2
+"""A pending entry whose job already started this many times is failed instead of run again: a job
+that keeps killing the worker must not loop restarts. Starts are counted, not Redis deliveries, so
+an entry that was only read (held, paused, drained) is never failed by this rule."""
+STARTS_TTL_SECONDS = 24 * 3600
+"""How long the start counter of an entry is kept."""
 
 
 class Job(Protocol):
@@ -78,6 +84,11 @@ def reported_attempt(raw: str | None) -> int:
     return attempt if attempt >= 1 else 0
 
 
+def _attempt_or_none(raw: str | None) -> int | None:
+    attempt = reported_attempt(raw)
+    return attempt or None
+
+
 @dataclass
 class _Progress:
     """Emits PROGRESS events (monotonic) and checks for cancellation between steps."""
@@ -105,6 +116,10 @@ class CurrentJob:
     started_at: datetime
     details: dict[str, Any]
     progress: _Progress
+    entry_id: str
+    attempt: int
+    started_mono: float
+    """`time.monotonic()` when the job started; the deadline is measured from here."""
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -140,6 +155,11 @@ class StreamConsumer[JobT: Job]:
         self._stop = threading.Event()
         self.current: CurrentJob | None = None
         """Read by the heartbeat thread; replaced as a whole, never changed in place."""
+        self.result_lock = threading.Lock()
+        """Held while a job's final result is written (and by the watchdog while it fails the
+        job), so exactly one of them writes it."""
+        self.abandoned = False
+        """Set by the watchdog under `result_lock`: the main thread must emit nothing."""
 
     # ------------------------------------------------------------------ lifecycle
     def ensure_group(self) -> None:
@@ -198,7 +218,8 @@ class StreamConsumer[JobT: Job]:
             if not batch:
                 break
             for entry_id, fields in batch:
-                self.handle(entry_id, fields)
+                if not self.fail_if_poison(entry_id, fields):
+                    self.handle(entry_id, fields)
                 handled += 1
         if handled:
             log.info("processed pending entries", extra={"count": handled})
@@ -221,9 +242,57 @@ class StreamConsumer[JobT: Job]:
         entries = response[0][1]
         return [(entry_id, fields) for entry_id, fields in entries]
 
+    def starts_key(self, entry_id: str) -> str:
+        return f"ai:job-starts:{self.stream}:{self.group}:{entry_id}"
+
+    def start_count(self, entry_id: str) -> int:
+        """How many times the job of this entry started (see `record_start`)."""
+        return int(self.client.get(self.starts_key(entry_id)) or 0)
+
+    def record_start(self, entry_id: str) -> int:
+        key = self.starts_key(entry_id)
+        pipe = self.client.pipeline(transaction=True)
+        pipe.incr(key)
+        pipe.expire(key, STARTS_TTL_SECONDS)
+        return int(pipe.execute()[0])
+
+    def fail_if_poison(self, entry_id: str, fields: dict[str, str] | None) -> bool:
+        """Fail (retryable) and ack a pending entry whose job already started MAX_STARTS times."""
+        if not fields:
+            return False
+        starts = self.start_count(entry_id)
+        if starts < MAX_STARTS:
+            return False
+        job_id = fields.get(self.results.id_field)
+        log.error(
+            "job started too many times, failing it instead of running it again",
+            extra={"entryId": entry_id, "starts": starts, "jobId": job_id},
+        )
+        self.emit_and_ack(
+            entry_id,
+            self.results.failed(
+                job_id,
+                reported_attempt(fields.get("attempt")),
+                self.worker_id,
+                f"The job was started {starts} times and never finished",
+                retryable=True,
+            )
+            if job_id
+            else None,
+        )
+        return True
+
     # ------------------------------------------------------------------ redis helpers
     def emit(self, fields: dict[str, str]) -> None:
         self.client.xadd(self.results.stream, fields)
+
+    def emit_and_ack(self, entry_id: str, result: dict[str, str] | None) -> None:
+        """Write the result (if any) and ack in one transaction: both happen or neither does."""
+        pipe = self.client.pipeline(transaction=True)
+        if result is not None:
+            pipe.xadd(self.results.stream, result)
+        pipe.xack(self.stream, self.group, entry_id)
+        pipe.execute()
 
     def ack(self, entry_id: str) -> None:
         self.client.xack(self.stream, self.group, entry_id)
@@ -241,22 +310,23 @@ class StreamConsumer[JobT: Job]:
 
         id_field = self.results.id_field
         job_id = fields.get(id_field) or None
-        with job_context(job_id, id_field):
+        with job_context(job_id, id_field, _attempt_or_none(fields.get("attempt"))):
             try:
                 job = self.workload.parse(fields)
             except InvalidJobError as exc:
                 log.error("invalid job message: %s", exc, extra={"entryId": entry_id})
-                if job_id:
-                    self.emit(
-                        self.results.failed(
-                            job_id,
-                            reported_attempt(fields.get("attempt")),
-                            self.worker_id,
-                            str(exc),
-                            retryable=False,
-                        )
+                self.emit_and_ack(
+                    entry_id,
+                    self.results.failed(
+                        job_id,
+                        reported_attempt(fields.get("attempt")),
+                        self.worker_id,
+                        str(exc),
+                        retryable=False,
                     )
-                self.ack(entry_id)
+                    if job_id
+                    else None,
+                )
                 return
             self.process(entry_id, job)
 
@@ -272,12 +342,33 @@ class StreamConsumer[JobT: Job]:
             "job started",
             extra={**self.workload.describe(job), "attempt": job.attempt, "entryId": entry_id},
         )
+        self.record_start(entry_id)  # before STARTED: a crash from here on counts as a start
         self.emit(self.results.started(job.id, job.attempt, self.worker_id))
-        self.current = CurrentJob(job.id, datetime.now(UTC), self.workload.describe(job), progress)
+        with self.result_lock:
+            self.abandoned = False
+            self.current = CurrentJob(
+                job.id,
+                datetime.now(UTC),
+                self.workload.describe(job),
+                progress,
+                entry_id,
+                job.attempt,
+                started_at,
+            )
         try:
             self._run(entry_id, job, progress, started_at)
         finally:
             self.current = None
+
+    def _finish(self, entry_id: str, result: dict[str, str] | None) -> bool:
+        """Write the job's final result (if any) and ack, unless the watchdog already did.
+        Returns False when the job was abandoned and nothing was written."""
+        with self.result_lock:
+            if self.abandoned:
+                return False
+            self.emit_and_ack(entry_id, result)
+            self.current = None
+            return True
 
     def _run(self, entry_id: str, job: JobT, progress: _Progress, started_at: float) -> None:
         try:
@@ -285,7 +376,7 @@ class StreamConsumer[JobT: Job]:
             self.raise_if_cancelled(job)
         except JobCancelled:
             log.info("job cancelled while running, acking without result")
-            self.ack(entry_id)
+            self._finish(entry_id, None)
             return
         except Exception as exc:
             error, retryable = classify(exc)
@@ -295,16 +386,18 @@ class StreamConsumer[JobT: Job]:
                 exc_info=not isinstance(exc, JobError),  # traceback only for unexpected errors
                 extra={"retryable": retryable},
             )
-            self.emit(
+            self._finish(
+                entry_id,
                 self.results.failed(
                     job.id, job.attempt, self.worker_id, error, retryable, progress.last
-                )
+                ),
             )
-            self.ack(entry_id)
             return
 
-        self.emit(self.results.done(job.id, job.attempt, self.worker_id, payload))
-        self.ack(entry_id)
+        if not self._finish(
+            entry_id, self.results.done(job.id, job.attempt, self.worker_id, payload)
+        ):
+            return
         log.info(
             "job done",
             extra={

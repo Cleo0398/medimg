@@ -352,6 +352,26 @@ describe('AiPanel', () => {
     expect(streamMock).not.toHaveBeenCalled();
   });
 
+  it('shows the localised reason instead of the raw error of a timed-out run', async () => {
+    streamMock.mockResolvedValue(undefined);
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+      mock.get(`${API}/predictions/${JOB_ID}`, () =>
+        HttpResponse.json({
+          ...prediction({ status: 'FAILED', error: 'CT segmentation did not finish' }),
+          errorReason: { code: 'SEGMENTATION_TIMEOUT', minutes: 15 },
+        }),
+      ),
+    );
+
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+    const details = await screen.findByTestId('run-details');
+    expect(await within(details).findByText(/did not finish within 15 min/)).toBeInTheDocument();
+    expect(within(details).queryByText('CT segmentation did not finish')).not.toBeInTheDocument();
+  });
+
   it('hides retry of a failed run from a researcher', async () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref', researcher));
     streamMock.mockResolvedValue(undefined);

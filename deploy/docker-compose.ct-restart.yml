@@ -1,0 +1,8 @@
+# CI only: the AI worker with a short CT deadline, so that a frozen CT run ends in a real worker
+# restart within a minute or two. Used on top of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.ct-restart.yml --profile full up -d ai-worker
+services:
+  ai-worker:
+    environment:
+      SEG_TIMEOUT_SECONDS: "60"
+      SEG_RUNNING_LONG_SECONDS: "30"

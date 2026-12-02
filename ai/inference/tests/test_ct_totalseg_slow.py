@@ -16,7 +16,7 @@ import pytest
 
 pytest.importorskip("totalsegmentator")
 
-from worker.ingest.volume import canonical_volume
+from tests.volumes import synthetic_torso
 from worker.pipelines.ct_labels import LABELS
 from worker.pipelines.ct_totalseg import CtTotalSegPipeline
 from worker.pipelines.totalseg_runner import TotalSegmentatorRunner
@@ -27,24 +27,6 @@ if not TotalSegmentatorRunner.weights_folder().is_dir():
     pytest.skip("TotalSegmentator weights not downloaded", allow_module_level=True)
 
 runner = TotalSegmentatorRunner("cpu")
-
-
-def synthetic_torso(path: Path) -> None:
-    """Air around an elliptic soft-tissue body with two lungs, a liver and a spine column."""
-    shape, spacing = (110, 90, 70), 3.0
-    x, y, z = np.meshgrid(*(np.arange(n) for n in shape), indexing="ij")
-    cx, cy = shape[0] / 2, shape[1] / 2
-    data = np.full(shape, -1000, dtype=np.int16)
-    body = ((x - cx) / 48) ** 2 + ((y - cy) / 36) ** 2 < 1
-    data[body] = 40
-    upper = z > 35
-    data[body & upper & ((((x - cx + 22) / 15) ** 2 + ((y - cy - 3) / 22) ** 2) < 1)] = -850
-    data[body & upper & ((((x - cx - 22) / 15) ** 2 + ((y - cy - 3) / 22) ** 2) < 1)] = -850
-    data[body & ~upper & ((((x - cx + 15) / 20) ** 2 + ((y - cy - 5) / 18) ** 2) < 1)] = 60
-    data[((x - cx) / 5) ** 2 + ((y - cy + 25) / 5) ** 2 < 1] = 700
-    affine = np.diag([spacing, spacing, spacing, 1.0])
-    affine[:3, 3] = -np.asarray(shape) * spacing / 2
-    nib.save(canonical_volume(data, affine, "CT"), path)
 
 
 @pytest.fixture(scope="module")

@@ -57,6 +57,7 @@ USER root
 # ---------------------------------------------------------------- test (dev deps + tests)
 FROM base AS test
 RUN pip install -r /tmp/req-dev.txt && chown app:app /app
+COPY --chown=app:app sitecustomize.py ./sitecustomize.py
 COPY --chown=app:app worker ./worker
 COPY --chown=app:app tests ./tests
 COPY --chown=app:app scripts ./scripts
@@ -66,6 +67,7 @@ CMD ["python", "-m", "pytest", "-v"]
 
 # ---------------------------------------------------------------- runtime (default target)
 FROM base AS runtime
+COPY --chown=app:app sitecustomize.py ./sitecustomize.py
 COPY --chown=app:app worker ./worker
 USER app
 ENV HOME=/home/app \

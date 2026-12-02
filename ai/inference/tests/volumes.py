@@ -13,6 +13,8 @@ import numpy as np
 from pydicom.dataset import Dataset, FileMetaDataset
 from pydicom.uid import CTImageStorage, ExplicitVRLittleEndian, generate_uid
 
+from worker.ingest.volume import canonical_volume
+
 AXIAL = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
 SAGITTAL = (0.0, 1.0, 0.0, 0.0, 0.0, -1.0)
 CORONAL = (1.0, 0.0, 0.0, 0.0, 0.0, -1.0)
@@ -153,3 +155,43 @@ def nifti_bytes(
     import gzip
 
     return gzip.compress(raw, compresslevel=1)
+
+
+TORSO_SHAPE = (110, 90, 70)
+
+
+def torso_grid_voxels(scale: float) -> int:
+    """Voxels of the 3 mm grid of `synthetic_torso(scale=...)` (its spacing is 3 mm)."""
+    return int(np.prod([round(n * scale) for n in TORSO_SHAPE]))
+
+
+def torso_scale_for_grid(cap: int, fraction: float = 0.985) -> float:
+    """Scale whose torso has a 3 mm grid of about `fraction` of `cap` voxels, never above it."""
+    scale = (fraction * cap / np.prod(TORSO_SHAPE)) ** (1 / 3)
+    while torso_grid_voxels(scale) > fraction * cap:
+        scale *= 0.999
+    return scale
+
+
+def synthetic_torso(path: Path, scale: float = 1.0) -> None:
+    """Air around an elliptic soft-tissue body with two lungs, a liver and a spine column.
+
+    `scale` enlarges every axis (the 3 mm voxel size stays), to build large fields of view."""
+    shape, spacing = tuple(round(n * scale) for n in TORSO_SHAPE), 3.0
+    x, y, z = np.ogrid[: shape[0], : shape[1], : shape[2]]
+    cx, cy = shape[0] / 2, shape[1] / 2
+    data = np.full(shape, -1000, dtype=np.int16)
+    body = ((x - cx) / (48 * scale)) ** 2 + ((y - cy) / (36 * scale)) ** 2 < 1
+    data[np.broadcast_to(body, shape)] = 40
+    upper = z > shape[2] / 2
+    ry, rx = 22 * scale, 15 * scale
+    for side in (-1, 1):
+        lung = ((x - cx + side * 22 * scale) / rx) ** 2 + ((y - cy - 3 * scale) / ry) ** 2 < 1
+        data[np.broadcast_to(body & upper & lung, shape)] = -850
+    liver = ((x - cx + 15 * scale) / (20 * scale)) ** 2 + ((y - cy - 5 * scale) / (18 * scale)) ** 2
+    data[np.broadcast_to(body & ~upper & (liver < 1), shape)] = 60
+    spine = ((x - cx) / (5 * scale)) ** 2 + ((y - cy + 25 * scale) / (5 * scale)) ** 2 < 1
+    data[np.broadcast_to(spine, shape)] = 700
+    affine = np.diag([spacing, spacing, spacing, 1.0])
+    affine[:3, 3] = -np.asarray(shape) * spacing / 2
+    nib.save(canonical_volume(data, affine, "CT"), path)
