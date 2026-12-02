@@ -81,7 +81,7 @@ export function prettyDetail(detail: unknown): string | null {
 }
 
 /** The fields of a worker settings change the audit page can show with a label. */
-export const SETTINGS_CHANGE_FIELDS = ['paused', 'minFreeMemoryBytes'] as const;
+export const SETTINGS_CHANGE_FIELDS = ['paused', 'threads', 'minFreeMemoryBytes'] as const;
 export type SettingsChangeField = (typeof SETTINGS_CHANGE_FIELDS)[number];
 
 export interface SettingsChange {

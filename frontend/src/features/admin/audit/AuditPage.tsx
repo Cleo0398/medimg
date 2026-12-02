@@ -61,7 +61,7 @@ function formValues(filters: AuditQuery): FilterForm {
   };
 }
 
-/** One value of a settings change in words: Off, Yes / No, or memory in GB. */
+/** One value of a settings change in words: Off, Yes / No, All cores, threads or memory in GB. */
 function changeValue(
   field: SettingsChangeField,
   value: unknown,
@@ -70,6 +70,8 @@ function changeValue(
 ): string {
   if (field === 'paused')
     return t(value === true ? 'admin.audit.detail.yes' : 'admin.audit.detail.no');
+  if (field === 'threads')
+    return typeof value === 'number' ? String(value) : t('admin.audit.detail.allCores');
   if (typeof value === 'number') return `${bytesToGb(value, language)} GB`;
   return t('admin.audit.detail.off');
 }
