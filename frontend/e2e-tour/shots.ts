@@ -26,6 +26,10 @@ export function outDir(): string {
  * to time out; the other checks are not.
  */
 export async function settle(page: Page): Promise<void> {
+  // The pointer and focus would leave a hover tooltip or a focus ring on whatever they last touched.
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.waitForTimeout(300);
   await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
   await page.evaluate(() => document.fonts.ready);
   await expect(page.locator('.ant-spin-spinning')).toHaveCount(0);
@@ -34,18 +38,22 @@ export async function settle(page: Page): Promise<void> {
 }
 
 /**
- * Saves `<TOUR_OUT>/<name>.png` of the viewport once the page has settled. `problems` (from
+ * Saves `<TOUR_OUT>/<name>.png` of the viewport once the page has settled. `area` limits it to the whole page or a clip. `problems` (from
  * `watchForErrors`) must be empty: a page with a console error is not worth a picture.
  */
-export async function shot(page: Page, name: string, problems: string[] = []): Promise<void> {
-  // The pointer would leave a hover tooltip or a focus ring on whatever it last touched.
-  await page.mouse.move(0, 0);
+export async function shot(
+  page: Page,
+  name: string,
+  problems: string[] = [],
+  area: { fullPage?: boolean; clip?: { x: number; y: number; width: number; height: number } } = {},
+): Promise<void> {
   await settle(page);
   expect(problems, `console or page errors before ${name}`).toEqual([]);
   await page.screenshot({
     path: join(outDir(), `${name}.png`),
     animations: 'disabled',
     caret: 'hide',
+    ...area,
   });
 }
 

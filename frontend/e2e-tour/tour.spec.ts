@@ -145,7 +145,7 @@ test.describe.serial('README screenshot tour', () => {
           ),
       )
       .toBe(true);
-    await shot(page, '05-samples', problems);
+    await shot(page, '05-samples', problems, { fullPage: true });
   });
 
   test('01 the X-ray viewer with a heatmap', async () => {
@@ -193,7 +193,11 @@ test.describe.serial('README screenshot tour', () => {
       await acceptFindings(page);
       await signReport(page);
     }
-    await shot(page, '04-review-report', problems);
+    // Top of the report only (title, status, sections): the empty "No key images" state stays out.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await shot(page, '04-review-report', problems, {
+      clip: { x: 0, y: 0, width: VIEWPORT.width, height: 700 },
+    });
   });
 
   test('07 the dashboard', async () => {
@@ -240,7 +244,8 @@ test.describe.serial('README screenshot tour', () => {
       await clipPage.getByRole('tab', { name: '3D' }).click();
       await waitFor3d(clipPage);
       await clipPage.mouse.move(0, 0);
-      await clipPage.waitForTimeout(1_000);
+      await clipPage.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await clipPage.waitForTimeout(1_300);
 
       const box = await clipPage.getByTestId('mesh-canvas').boundingBox();
       if (!box) throw new Error('3D canvas has no size');
