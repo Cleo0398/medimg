@@ -23,7 +23,8 @@ public final class ResourcesDtos {
      * alive (an older worker). CPU and memory figures are null when the worker cannot read them (outside a container).
      *
      * @param kind       cpu or gpu for an AI worker, null for the ingest worker
-     * @param threads    the worker's OMP_NUM_THREADS, null if unset
+     * @param threads    AI worker: threads of the running job, or of the next job while idle; ingest worker: its
+     *                   OMP_NUM_THREADS; null if unknown
      * @param reportedAt when the worker wrote this report; older than a few seconds means it is stuck or slow
      * @param heldJobs   CT jobs the worker holds until the machine has enough free memory; empty when none
      * @param minFreeMemoryBytes the minimum free memory the worker applies before a CT job, null when the guard is off

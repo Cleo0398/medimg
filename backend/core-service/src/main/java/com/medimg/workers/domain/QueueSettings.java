@@ -69,6 +69,12 @@ public class QueueSettings {
         touch(by, now);
     }
 
+    /** Threads a worker uses per job (1 to 64); null means all the cores the worker has. */
+    public void setThreads(Integer value, UUID by, Instant now) {
+        threads = value;
+        touch(by, now);
+    }
+
     private void touch(UUID by, Instant now) {
         updatedAt = now;
         updatedBy = by;
