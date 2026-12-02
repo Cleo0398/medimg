@@ -273,7 +273,7 @@ describe('ResourcesPage pause and resume', () => {
     const card = await screen.findByRole('region', { name: 'AI jobs' });
     await user.click(await within(card).findByRole('button', { name: /Pause queue/ }));
     // The refetch starts (tab visible again) while the dialog is open.
-    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('visibilitychange'));
     await waitFor(() => expect(gets).toBeGreaterThan(1));
     const confirm = await findModal('Pause the AI queue?');
     await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
