@@ -417,7 +417,7 @@ class XraySample:
 
 # Frontal (PA) views of adults, one NIH label each, from images_001.zip. NIH labels are mined from
 # the radiology reports, so they are not confirmed diagnoses. The images carry only the usual
-# L marker with the technologist's initials: no names, dates or ID numbers.
+# L or R marker, which may carry the technologist's initials: no names, dates or ID numbers.
 XRAY_SAMPLES = (
     XraySample(
         "00000190_000",
@@ -450,14 +450,14 @@ XRAY_SAMPLES = (
         "0b0292a56e824b1e1b0b3fb1ad77eebf76b615e2499a4e774f212d34021e4ab5",
     ),
     XraySample(
-        "00000103_003",
-        "Pneumothorax",
-        "pneumothorax",
+        "00001075_024",
+        "Mass",
+        "mass",
         59,
-        "M",
+        "F",
         "PA",
-        396_029,
-        "3354e5496299142312ed0c4e586f7499bfb4f91e1c60ca60c7e8305ea768d787",
+        454_180,
+        "fedd4d3237e173b26c311b6883f7bd66132dcb347332e2b8566d7642afd73ed6",
     ),
 )
 
