@@ -111,7 +111,8 @@ async function pauseQueue(page: Page, card: RegExp, queueTitle: string, confirmT
 async function resumeQueue(page: Page, card: RegExp, queueTitle: string) {
   const region = page.getByRole('region', { name: card });
   await region.getByRole('button', { name: `Resume queue: ${queueTitle}` }).click();
-  await expect(region.getByText('Running', { exact: true })).toBeVisible();
+  // The card also has a "Running" count; the state is the tag.
+  await expect(region.locator('.ant-tag').getByText('Running', { exact: true })).toBeVisible();
 }
 
 /** Set by the guard test once its CT job exists; cancelled before the cleanup clears the guard. */
