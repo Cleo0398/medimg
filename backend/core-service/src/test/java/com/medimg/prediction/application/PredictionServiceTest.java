@@ -38,6 +38,7 @@ import com.medimg.imaging.application.ImagingDtos.SeriesRef;
 import com.medimg.imaging.application.StudyService;
 import com.medimg.prediction.application.PredictionDtos.CreatePrediction;
 import com.medimg.prediction.application.PredictionDtos.CreatedJob;
+import com.medimg.prediction.application.PredictionDtos.ErrorReason;
 import com.medimg.prediction.application.PredictionDtos.PredictionDto;
 import com.medimg.prediction.domain.AiModel;
 import com.medimg.prediction.domain.JobStatus;
@@ -212,6 +213,17 @@ class PredictionServiceTest {
 
         TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
         verify(queue).markCancelled(job.getId());
+    }
+
+    @Test
+    void aJobFailedAtTheWorkerDeadlineCarriesAnErrorReasonAndOthersDoNot() {
+        PredictionJob timedOut = existingJob();
+        timedOut.fail(JobFailureReason.segmentationTimeout(15), true, 3, NOW);
+        PredictionJob other = existingJob();
+        other.fail("No AI worker picked up the job within 30 min", false, 3, NOW);
+
+        assertThat(service.get(timedOut.getId()).errorReason()).isEqualTo(new ErrorReason("SEGMENTATION_TIMEOUT", 15));
+        assertThat(service.get(other.getId()).errorReason()).isNull();
     }
 
     private PredictionJob existingJob() {
