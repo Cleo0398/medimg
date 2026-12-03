@@ -48,6 +48,10 @@ class AuthServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-11-26T08:00:00Z");
     private static final String ADDRESS = "203.0.113.7";
+    /** Passwords of the fixtures, made up for each run. */
+    private static final String CURRENT = "pw-" + UUID.randomUUID();
+    private static final String NEXT = "pw-" + UUID.randomUUID();
+    private static final String TEMP = "pw-" + UUID.randomUUID();
 
     private final AppUserRepository users = mock(AppUserRepository.class);
     private final RefreshTokenRepository tokens = mock(RefreshTokenRepository.class);
@@ -75,7 +79,7 @@ class AuthServiceTest {
         when(throttle.admitLogin(anyString(), anyString())).thenReturn(attempt);
         when(throttle.admitPasswordChange(any())).thenReturn(attempt);
 
-        user = new AppUser("doctor", "bcrypt(Old-password-1)", "Doctor", null, Set.of(Role.DOCTOR), NOW);
+        user = new AppUser("doctor", "bcrypt(" + CURRENT + ")", "Doctor", null, Set.of(Role.DOCTOR), NOW);
         when(users.findByUsernameIgnoreCase("doctor")).thenReturn(Optional.of(user));
         when(users.findById(user.getId())).thenReturn(Optional.of(user));
         when(users.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
@@ -110,7 +114,7 @@ class AuthServiceTest {
 
     @Test
     void loginIssuesATokenNamingItsSessionAndRecordsTheLoginWithoutTouchingTheVersion() {
-        TokenResponse response = service.login("doctor", "Old-password-1", ADDRESS);
+        TokenResponse response = service.login("doctor", CURRENT, ADDRESS);
 
         ArgumentCaptor<RefreshToken> session = ArgumentCaptor.forClass(RefreshToken.class);
         verify(tokens).save(session.capture());
@@ -126,8 +130,8 @@ class AuthServiceTest {
     void aLockedUserGetsTheAnswerOfWrongCredentialsAndTheAuditTellsWhy() {
         user.lock(UUID.randomUUID(), NOW);
 
-        Throwable locked = org.assertj.core.api.Assertions.catchThrowable(() -> service.login("doctor", "Old-password-1", ADDRESS));
-        Throwable wrong = org.assertj.core.api.Assertions.catchThrowable(() -> service.login("nobody", "whatever", ADDRESS));
+        Throwable locked = org.assertj.core.api.Assertions.catchThrowable(() -> service.login("doctor", CURRENT, ADDRESS));
+        Throwable wrong = org.assertj.core.api.Assertions.catchThrowable(() -> service.login("nobody", generated(), ADDRESS));
 
         assertThat(((ApiException) locked).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(((ApiException) locked).getBody()).isEqualTo(((ApiException) wrong).getBody());
@@ -140,7 +144,7 @@ class AuthServiceTest {
 
     @Test
     void aWrongPasswordIsAuditedAsSuch() {
-        assertThatThrownBy(() -> service.login("doctor", "nope", ADDRESS)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.login("doctor", generated(), ADDRESS)).isInstanceOf(ApiException.class);
         assertThat(lastAudit().detail()).containsEntry("reason", "bad_password");
     }
 
@@ -153,8 +157,8 @@ class AuthServiceTest {
 
     @Test
     void loginWithATemporaryPasswordStillIssuesTokensAndSaysAChangeIsRequired() {
-        user.resetPassword("bcrypt(Temp-pass-2026)", NOW);
-        assertThat(service.login("doctor", "Temp-pass-2026", ADDRESS).user().passwordChangeRequired()).isTrue();
+        user.resetPassword("bcrypt(" + TEMP + ")", NOW);
+        assertThat(service.login("doctor", TEMP, ADDRESS).user().passwordChangeRequired()).isTrue();
     }
 
     // --- refresh -----------------------------------------------------------------------------------------------------
@@ -248,9 +252,9 @@ class AuthServiceTest {
     @Test
     void aWrongCurrentPasswordIsA422NotA401() {
         authenticate(null);
-        assertThatThrownBy(() -> service.changePassword(user.getId(), "wrong", "Brand-new-pass-1"))
+        assertThatThrownBy(() -> service.changePassword(user.getId(), generated(), NEXT))
                 .satisfies(e -> assertProblem(e, HttpStatus.UNPROCESSABLE_CONTENT, "wrong-current-password"));
-        assertThat(user.getPasswordHash()).isEqualTo("bcrypt(Old-password-1)");
+        assertThat(user.getPasswordHash()).isEqualTo("bcrypt(" + CURRENT + ")");
         assertThat(lastAudit().outcome()).isEqualTo(Outcome.FAILURE);
         assertThat(lastAudit().detail()).containsEntry("reason", "wrong_current_password");
     }
@@ -258,19 +262,19 @@ class AuthServiceTest {
     @Test
     void theNewPasswordMustMeetThePolicyAndEveryBrokenRuleIsListed() {
         authenticate(null);
-        assertThatThrownBy(() -> service.changePassword(user.getId(), "Old-password-1", "doctor"))
+        assertThatThrownBy(() -> service.changePassword(user.getId(), CURRENT, "doctor"))
                 .satisfies(e -> {
                     assertProblem(e, HttpStatus.UNPROCESSABLE_CONTENT, "password-policy");
                     assertThat(((ApiException) e).getBody().getProperties())
                             .containsEntry("violations", List.of("TOO_SHORT", "NO_DIGIT", "CONTAINS_USERNAME"));
                 });
-        assertThat(lastAudit().toString()).doesNotContain("Old-password-1");
+        assertThat(lastAudit().toString()).doesNotContain(CURRENT);
     }
 
     @Test
     void theNewPasswordMustDifferFromTheCurrentOne() {
         authenticate(null);
-        assertThatThrownBy(() -> service.changePassword(user.getId(), "Old-password-1", "Old-password-1"))
+        assertThatThrownBy(() -> service.changePassword(user.getId(), CURRENT, CURRENT))
                 .satisfies(e -> assertThat(((ApiException) e).getBody().getProperties())
                         .containsEntry("violations", List.of("SAME_AS_CURRENT")));
     }
@@ -279,25 +283,25 @@ class AuthServiceTest {
     void aChangeKeepsTheCurrentSessionAndRevokesTheOthers() {
         UUID sid = UUID.randomUUID();
         authenticate(sid);
-        user.resetPassword("bcrypt(Old-password-1)", NOW.minusSeconds(60));
+        user.resetPassword("bcrypt(" + CURRENT + ")", NOW.minusSeconds(60));
         when(tokens.revokeOthersForUser(user.getId(), sid, NOW, RevokedReason.PASSWORD_CHANGED)).thenReturn(3);
 
-        service.changePassword(user.getId(), "Old-password-1", "Brand-new-pass-1");
+        service.changePassword(user.getId(), CURRENT, NEXT);
 
-        assertThat(user.getPasswordHash()).isEqualTo("bcrypt(Brand-new-pass-1)");
+        assertThat(user.getPasswordHash()).isEqualTo("bcrypt(" + NEXT + ")");
         assertThat(user.isPasswordChangeRequired()).isFalse();
         verify(tokens, never()).revokeAllForUser(any(), any(), any());
         AuditEvent audit = lastAudit();
         assertThat(audit.action()).isEqualTo("PASSWORD_CHANGED");
         assertThat(audit.outcome()).isEqualTo(Outcome.SUCCESS);
         assertThat(audit.detail()).containsEntry("otherSessionsRevoked", 3);
-        assertThat(audit.toString()).doesNotContain("Brand-new-pass-1").doesNotContain("bcrypt");
+        assertThat(audit.toString()).doesNotContain(NEXT).doesNotContain("bcrypt");
     }
 
     @Test
     void withoutASessionIdEverySessionIsRevoked() {
         authenticate(null);
-        service.changePassword(user.getId(), "Old-password-1", "Brand-new-pass-1");
+        service.changePassword(user.getId(), CURRENT, NEXT);
         verify(tokens).revokeAllForUser(user.getId(), NOW, RevokedReason.PASSWORD_CHANGED);
     }
 
@@ -339,7 +343,7 @@ class AuthServiceTest {
     void aLockedUserIsCountedLikeAWrongPassword() {
         user.lock(UUID.randomUUID(), NOW);
 
-        assertThatThrownBy(() -> service.login("doctor", "Old-password-1", ADDRESS)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.login("doctor", CURRENT, ADDRESS)).isInstanceOf(ApiException.class);
 
         verify(attempt).failed(user.getId(), "doctor");
     }
@@ -353,7 +357,7 @@ class AuthServiceTest {
 
     @Test
     void theRightPasswordClearsWhatASuccessClears() {
-        TokenResponse response = service.login("doctor", "Old-password-1", ADDRESS);
+        TokenResponse response = service.login("doctor", CURRENT, ADDRESS);
 
         assertThat(response.accessToken()).isNotNull();
         verify(attempt).succeeded();
@@ -365,10 +369,10 @@ class AuthServiceTest {
         authenticate(null);
         when(throttle.admitPasswordChange(user.getId())).thenThrow(ApiException.tooManyAttempts(60));
 
-        assertThatThrownBy(() -> service.changePassword(user.getId(), "Old-password-1", "Brand-new-pass-1"))
+        assertThatThrownBy(() -> service.changePassword(user.getId(), CURRENT, NEXT))
                 .satisfies(e -> assertThat(((ApiException) e).getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
 
-        assertThat(user.getPasswordHash()).isEqualTo("bcrypt(Old-password-1)");
+        assertThat(user.getPasswordHash()).isEqualTo("bcrypt(" + CURRENT + ")");
         verify(encoder, never()).matches(anyString(), anyString());
     }
 
@@ -376,7 +380,7 @@ class AuthServiceTest {
     void aWrongCurrentPasswordIsCountedForTheSignedInUser() {
         authenticate(null);
 
-        assertThatThrownBy(() -> service.changePassword(user.getId(), generated(), "Brand-new-pass-1"))
+        assertThatThrownBy(() -> service.changePassword(user.getId(), generated(), NEXT))
                 .isInstanceOf(ApiException.class);
 
         verify(attempt).failed(user.getId(), "doctor");
@@ -386,7 +390,7 @@ class AuthServiceTest {
     void aPolicyViolationNeitherCountsNorClears() {
         authenticate(null);
 
-        assertThatThrownBy(() -> service.changePassword(user.getId(), "Old-password-1", "doctor"))
+        assertThatThrownBy(() -> service.changePassword(user.getId(), CURRENT, "doctor"))
                 .isInstanceOf(ApiException.class);
 
         verify(attempt, never()).failed(any(), anyString());
@@ -397,7 +401,7 @@ class AuthServiceTest {
     void aSuccessfulChangeClearsTheCounter() {
         authenticate(null);
 
-        service.changePassword(user.getId(), "Old-password-1", "Brand-new-pass-1");
+        service.changePassword(user.getId(), CURRENT, NEXT);
 
         verify(attempt).succeeded();
     }

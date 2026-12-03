@@ -14,6 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -168,7 +169,7 @@ class SignInThrottleIT extends ThrottleITSupport {
     }
 
     // criterion 8 and 5 of the busy answer
-    @Test
+    @RepeatedTest(2)
     void twentyParallelGuessesCannotBeatTheLimitAndSuccessesNeverCount() throws Exception {
         Account a = account();
         List<Attempt> answers = parallel(20, () -> wrong(a.username(), X));
@@ -256,6 +257,8 @@ class SignInThrottleIT extends ThrottleITSupport {
 
         assertThat(audit("LOGIN_THROTTLED", typed)).isEqualTo(1);
         assertThat(audit("LOGIN_THROTTLED", ghost)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select user_id from audit_log where action = 'LOGIN_THROTTLED' and username = ?",
+                String.class, ghost)).isNull();
         Map<String, Object> row = jdbc.queryForMap(
                 "select outcome, host(ip) as ip, detail ->> 'scope' as scope, detail ->> 'failures' as failures,"
                         + " detail ->> 'blockSeconds' as seconds, resource_type from audit_log"

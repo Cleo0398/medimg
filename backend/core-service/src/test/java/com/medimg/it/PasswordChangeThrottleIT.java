@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -64,7 +63,7 @@ class PasswordChangeThrottleIT extends ThrottleITSupport {
         String password = freshPassword();
         Session s = createActiveUserWithPassword(uniqueUsername("pwd"), password, "DOCTOR");
         for (int i = 0; i < 5; i++) {
-            Response r = change(s.accessToken(), password, "short");
+            Response r = change(s.accessToken(), password, "a".repeat(5));
             assertThat(r.status()).isEqualTo(422);
             assertThat(r.body().get("type").asString()).endsWith("/problems/password-policy");
         }
@@ -106,6 +105,5 @@ class PasswordChangeThrottleIT extends ThrottleITSupport {
                         + " from audit_log where action = 'LOGIN_THROTTLED' and username = ?", username);
         assertThat(row).containsEntry("outcome", "FAILURE").containsEntry("uid", s.user().get("id").asString())
                 .containsEntry("failures", "5").containsEntry("seconds", "900");
-        assertThat(List.of(row.get("uid"))).isNotEmpty();
     }
 }
