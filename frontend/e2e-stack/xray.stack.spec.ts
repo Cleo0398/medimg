@@ -1,7 +1,22 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { syntheticChestXray } from '../e2e/fixtures/png';
 import { createCase, signInToDashboard, uniqueCode, upload, watchForErrors } from './support';
+
+const REPORT_MESSAGES_EN = path.resolve(
+  import.meta.dirname,
+  '../../backend/core-service/src/main/resources/report/messages_en.properties',
+);
+
+/** One line of the report messages the server uses, read from the file so that the copy cannot drift. */
+function reportMessage(key: string): string {
+  const line = readFileSync(REPORT_MESSAGES_EN, 'utf8')
+    .split(/\r?\n/)
+    .find((l) => l.startsWith(`${key}=`));
+  if (!line) throw new Error(`report message ${key} not found`);
+  return line.slice(key.length + 1);
+}
 
 test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({ page }) => {
   const problems = watchForErrors(page);
@@ -20,6 +35,43 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   await page.getByRole('button', { name: 'Run AI' }).click();
   await expect(page).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
   await expect(page.getByText('Done', { exact: true }).first()).toBeVisible({ timeout: 180_000 });
+
+  // The input check: the synthetic X-ray is a drawn shape, not a chest X-ray. The real check scores
+  // it far above the threshold (about 4.5 against 2.5), so the API says WARNING with this one reason.
+  const jobId = new URL(page.url()).searchParams.get('job') ?? '';
+  expect(jobId).toMatch(/^[0-9a-f-]{36}$/);
+  const studyId = /\/studies\/([0-9a-f-]{36})/.exec(page.url())?.[1] ?? '';
+  const [runResponse, runsResponse] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith(`/api/v1/predictions/${jobId}`) && r.ok()),
+    page.waitForResponse(
+      (r) => r.url().endsWith(`/api/v1/studies/${studyId}/predictions`) && r.ok(),
+    ),
+    page.reload(),
+  ]);
+  type Check = { status: string; reasons: Array<{ code: string }>; version: string };
+  const expectWarned = (check: Check | null | undefined) => {
+    expect(check?.status).toBe('WARNING');
+    expect(check?.reasons.map((r) => r.code)).toEqual(['NOT_CHEST_XRAY']);
+    expect(check?.version).toBe('1');
+  };
+  const run = (await runResponse.json()) as { status: string; inputCheck: Check | null };
+  expect(run.status).toBe('DONE');
+  expectWarned(run.inputCheck);
+  const runs = (await runsResponse.json()) as Array<{ jobId: string; inputCheck: Check | null }>;
+  expectWarned(runs.find((r) => r.jobId === jobId)?.inputCheck);
+
+  // The panel says so above the findings, which are still there; the history carries the tag.
+  const notice = page.getByTestId('input-check-notice');
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('This image may not be a chest X-ray');
+  await expect(notice.locator('li')).toHaveText(['It does not look like a chest X-ray.']);
+  const noticeBox = await notice.boundingBox();
+  const firstAccept = await page
+    .getByRole('button', { name: /^Accept / })
+    .first()
+    .boundingBox();
+  expect((noticeBox?.y ?? 0) + (noticeBox?.height ?? 0)).toBeLessThanOrEqual(firstAccept?.y ?? 0);
+  await expect(page.locator('.ant-tag.run-history__warn-tag')).toHaveText('Image warning');
   const accept = page.getByRole('button', { name: /^Accept / }).first();
   await expect(accept).toBeEnabled();
   const label = (await accept.getAttribute('aria-label'))?.replace(/^Accept /, '') ?? '';
@@ -33,6 +85,11 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   await page.getByRole('button', { name: 'Create report' }).click();
   await expect(page.getByText('Draft, version 1')).toBeVisible();
   await expect(page.getByLabel('Findings')).toHaveValue(new RegExp(label));
+  // The warning travels with the report: one note line under the technique's model line.
+  const technique = page.getByRole('textbox', { name: 'Technique' });
+  await expect
+    .poll(() => technique.inputValue())
+    .toContain(reportMessage('technique.inputCheck.NOT_CHEST_XRAY'));
   await page.getByLabel('Impression').fill('End-to-end test impression.');
   await expect(page.getByTestId('save-state')).toHaveText('All changes saved', { timeout: 15_000 });
   await page.getByRole('button', { name: /Sign and finalize/ }).click();
