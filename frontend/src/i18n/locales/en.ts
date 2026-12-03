@@ -53,6 +53,11 @@ export const en: Messages = {
     demoAccounts: 'Demo accounts',
     demoHint: 'Click to fill in. Shared password: {{password}}',
     loginFailed: 'Sign-in failed',
+    wrongCredentials: 'Wrong username or password.',
+    tooManyAttemptsTitle: 'Too many sign-in attempts',
+    tooManyAttempts: 'For your security, sign-in is paused. Try again in {{minutes}} min.',
+    tooManyAttemptsNoTime:
+      'For your security, sign-in is paused. Please wait a few minutes and try again.',
     sessionExpired: 'Your session has expired, please sign in again.',
     sessionRevoked:
       'Your session was ended. Sign in again; if that fails, contact an administrator.',
