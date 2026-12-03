@@ -114,3 +114,21 @@ export function workerSettingsChanges(detail: unknown): SettingsChange[] {
   }
   return changes;
 }
+
+/**
+ * The `scope` of a `LOGIN_THROTTLED` detail (`{ scope, failures, blockSeconds }`, a JSON string is
+ * parsed first), or null when there is none.
+ */
+export function throttleScope(detail: unknown): string | null {
+  let value: unknown = detail;
+  if (typeof detail === 'string') {
+    try {
+      value = JSON.parse(detail) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const scope = (value as Record<string, unknown>).scope;
+  return typeof scope === 'string' && scope !== '' ? scope : null;
+}
