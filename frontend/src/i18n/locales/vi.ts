@@ -690,6 +690,10 @@ export const vi = {
     current: 'Mật khẩu hiện tại',
     currentRequired: 'Nhập mật khẩu hiện tại',
     wrongCurrent: 'Mật khẩu hiện tại không đúng',
+    tooManyAttempts:
+      'Nhập sai mật khẩu hiện tại quá nhiều lần. Vui lòng thử lại sau {{minutes}} phút.',
+    tooManyAttemptsNoTime:
+      'Nhập sai mật khẩu hiện tại quá nhiều lần. Vui lòng đợi vài phút rồi thử lại.',
     newPassword: 'Mật khẩu mới',
     newRequired: 'Nhập mật khẩu mới',
     confirm: 'Nhập lại mật khẩu mới',

@@ -695,6 +695,9 @@ export const en: Messages = {
     current: 'Current password',
     currentRequired: 'Enter your current password',
     wrongCurrent: 'The current password is not correct',
+    tooManyAttempts: 'Too many wrong current passwords. Try again in {{minutes}} min.',
+    tooManyAttemptsNoTime:
+      'Too many wrong current passwords. Please wait a few minutes and try again.',
     newPassword: 'New password',
     newRequired: 'Enter a new password',
     confirm: 'Repeat the new password',
