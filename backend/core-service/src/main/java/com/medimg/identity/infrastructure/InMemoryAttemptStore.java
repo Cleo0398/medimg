@@ -99,6 +99,20 @@ public class InMemoryAttemptStore implements AttemptStore {
         }
     }
 
+    /** Longest time left on any of the counters' blocks; zero when none is blocked. Writes nothing. */
+    public synchronized Duration longestBlock(List<Counter> counters, Instant now) {
+        long longest = 0;
+        for (Counter c : counters) {
+            longest = Math.max(longest, remainingMs(c, now.toEpochMilli()));
+        }
+        return Duration.ofMillis(longest);
+    }
+
+    /** Forgets the failure counts but keeps the blocks: used when Redis is back and counts again. */
+    public synchronized void dropFailureLogs() {
+        logs.clear();
+    }
+
     /** Number of keys held (logs and blocks), for tests. */
     public synchronized int size() {
         return logs.size() + blocks.size();
