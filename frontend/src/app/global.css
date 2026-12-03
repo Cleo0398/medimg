@@ -1638,3 +1638,62 @@ body {
   padding-top: 8px;
   border-top: 1px solid var(--ant-color-split, rgba(5, 5, 5, 0.06));
 }
+
+/* ---------- AI input check notice ---------- */
+.input-check-notice {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.input-check-notice .ant-alert-title {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.input-check-notice .ant-alert-description {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: rgba(0, 0, 0, 0.85);
+}
+
+.input-check-notice .ant-alert-icon {
+  color: #ad6800;
+}
+
+.input-check-notice--info {
+  font-size: 13px;
+}
+
+.input-check-notice--info .ant-alert-icon {
+  color: #1677ff;
+}
+
+.input-check-notice__desc {
+  margin: 0;
+}
+
+.input-check-notice__reasons {
+  margin: 6px 0 0;
+  padding-inline-start: 16px;
+}
+
+.input-check-notice__reasons li + li {
+  margin-top: 2px;
+}
+
+.run-history__tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.run-history__warn-tag {
+  margin-inline-end: 0;
+  color: #874d00;
+}

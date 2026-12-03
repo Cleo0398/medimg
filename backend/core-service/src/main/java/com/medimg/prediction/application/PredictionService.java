@@ -8,6 +8,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -27,7 +29,12 @@ import com.medimg.imaging.application.StudyService;
 import com.medimg.prediction.application.PredictionDtos.ArtifactsDto;
 import com.medimg.prediction.application.PredictionDtos.CreatePrediction;
 import com.medimg.prediction.application.PredictionDtos.CreatedJob;
+import com.medimg.prediction.application.PredictionDtos.DoneRuns;
 import com.medimg.prediction.application.PredictionDtos.FindingDto;
+import com.medimg.prediction.application.PredictionDtos.InputCheckCode;
+import com.medimg.prediction.application.PredictionDtos.InputCheckDto;
+import com.medimg.prediction.application.PredictionDtos.InputCheckStatus;
+import com.medimg.prediction.application.PredictionDtos.InputWarning;
 import com.medimg.prediction.application.PredictionDtos.JobSummary;
 import com.medimg.prediction.application.PredictionDtos.MeshDto;
 import com.medimg.prediction.application.PredictionDtos.ModelDto;
@@ -75,11 +82,13 @@ public class PredictionService {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final PredictionProperties props;
+    private final InputCheckReader inputChecks;
 
     PredictionService(PredictionJobRepository jobs, PredictionResultRepository results, FindingRepository findings,
                       FindingMapper findingMapper, AiModelRepository models, StudyService studies, JobOutbox outbox,
                       JobQueuePort queue, ObjectStoragePort storage, ObjectMapper json, ApplicationEventPublisher events,
-                      TransactionTemplate tx, Clock clock, PredictionProperties props) {
+                      TransactionTemplate tx, Clock clock, PredictionProperties props,
+                      InputCheckReader inputChecks) {
         this.jobs = jobs;
         this.results = results;
         this.findings = findings;
@@ -94,6 +103,7 @@ public class PredictionService {
         this.tx = tx;
         this.clock = clock;
         this.props = props;
+        this.inputChecks = inputChecks;
     }
 
     @Transactional(readOnly = true)
@@ -180,15 +190,39 @@ public class PredictionService {
         return toDtos(jobs.findByStudyIdOrderByQueuedAtDesc(studyId));
     }
 
-    /** The models (code and version) of the study's DONE jobs, e.g. for the technique section of a report. */
+    /**
+     * The study's DONE runs, e.g. for the technique section of a report: their models (code and version) and the
+     * worst input warning among them (NOT_CHEST_XRAY, else QUALITY, else NONE). Only DONE runs count.
+     */
     @Transactional(readOnly = true)
-    public List<ModelRef> modelsOfDoneJobs(UUID studyId) {
-        List<UUID> modelIds = jobs.findByStudyIdOrderByQueuedAtDesc(studyId).stream()
-                .filter(j -> j.getStatus() == JobStatus.DONE).map(PredictionJob::getModelId).distinct().toList();
-        return models.findAllById(modelIds).stream()
+    public DoneRuns doneRuns(UUID studyId) {
+        List<PredictionJob> done = jobs.findByStudyIdOrderByQueuedAtDesc(studyId).stream()
+                .filter(j -> j.getStatus() == JobStatus.DONE).toList();
+        List<UUID> modelIds = done.stream().map(PredictionJob::getModelId).distinct().toList();
+        List<ModelRef> refs = models.findAllById(modelIds).stream()
                 .map(m -> new ModelRef(m.getCode(), m.getVersion()))
                 .sorted(Comparator.comparing(ModelRef::code).thenComparing(ModelRef::version))
                 .toList();
+        Set<UUID> doneIds = done.stream().map(PredictionJob::getId).collect(Collectors.toSet());
+        InputWarning warning = InputWarning.NONE;
+        for (PredictionResult r : doneIds.isEmpty() ? List.<PredictionResult>of() : results.findByJobIdIn(doneIds)) {
+            if (doneIds.contains(r.getJobId())) {
+                warning = worse(warning, warningOf(inputChecks.read(r.getJobId(), r.getSummary())));
+            }
+        }
+        return new DoneRuns(refs, warning);
+    }
+
+    private static InputWarning warningOf(Optional<InputCheckDto> check) {
+        if (check.isEmpty() || check.get().status() != InputCheckStatus.WARNING) {
+            return InputWarning.NONE;
+        }
+        return check.get().reasons().stream().anyMatch(r -> r.code() == InputCheckCode.NOT_CHEST_XRAY)
+                ? InputWarning.NOT_CHEST_XRAY : InputWarning.QUALITY;
+    }
+
+    private static InputWarning worse(InputWarning a, InputWarning b) {
+        return a.compareTo(b) >= 0 ? a : b;
     }
 
     /** The most recently queued job of each of the given studies that has one. */
@@ -313,7 +347,8 @@ public class PredictionService {
                     job.getParams() == null ? Map.of() : json.readValue(job.getParams(), OBJECT_MAP),
                     result == null ? null : result.getInferenceMs(), job.getErrorMessage(),
                     JobFailureReason.parse(job.getErrorMessage()).orElse(null), job.getQueuedAt(), finished,
-                    fs, artifacts(result));
+                    fs, artifacts(result),
+                    result == null ? null : inputChecks.read(job.getId(), result.getSummary()).orElse(null));
         }).toList();
     }
 

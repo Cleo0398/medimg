@@ -13,6 +13,7 @@ from PIL import Image
 
 from worker.messages import RESULTS_STREAM
 from worker.pipelines.base import Finding, PipelineOutput, ProgressCallback
+from worker.pipelines.input_check import InputCheck
 
 BUCKET = "medimg"
 WORKER_ID = "test-worker"
@@ -51,6 +52,7 @@ class FakePipeline:
     threshold_default: float = 0.5
     before_run: Callable[[], None] | None = None
     error: BaseException | None = None
+    input_check: InputCheck | None = None
     calls: list[bytes] = field(default_factory=list)
     _loaded: bool = False
 
@@ -82,6 +84,7 @@ class FakePipeline:
             model_version=self.model_version,
             findings=list(self.findings),
             heatmaps={f.label: b"\x89PNG-fake-" + f.label.encode() for f in hot},
+            input_check=self.input_check,
         )
 
 

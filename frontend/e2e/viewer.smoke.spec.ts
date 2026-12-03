@@ -90,6 +90,7 @@ async function mockBackend(page: Page, { expireFirstVolumeUrl = false } = {}) {
         centroid: s.centroid,
       })),
     },
+    inputCheck: null,
   };
   const api: Record<string, unknown> = {
     'POST /api/v1/auth/refresh': {

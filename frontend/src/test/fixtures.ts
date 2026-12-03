@@ -11,6 +11,7 @@ import type {
   MeshArtifact,
   ModelDto,
   PatientDto,
+  InputCheckReason,
   PredictionDto,
   StudyDto,
   TokenResponse,
@@ -130,6 +131,7 @@ export function prediction(overrides: Partial<PredictionDto> = {}): PredictionDt
     params: { threshold: 0.5 },
     findings: [],
     artifacts: null,
+    inputCheck: null,
     ...overrides,
   };
 }
@@ -151,6 +153,27 @@ export const donePrediction = prediction({
     meshes: [],
   },
 });
+
+/** A finished X-ray run whose image check warned about the given reasons. */
+export function warnedPrediction(
+  reasons: InputCheckReason[],
+  overrides: Partial<PredictionDto> = {},
+): PredictionDto {
+  return {
+    ...donePrediction,
+    inputCheck: { status: 'WARNING', reasons, version: '1' },
+    ...overrides,
+  };
+}
+
+/** A finished X-ray run whose image check could not run. */
+export function uncheckedPrediction(overrides: Partial<PredictionDto> = {}): PredictionDto {
+  return {
+    ...donePrediction,
+    inputCheck: { status: 'UNAVAILABLE', reasons: [], version: '1' },
+    ...overrides,
+  };
+}
 
 function finding(id: string, label: string, confidence: number): FindingDto {
   return aiFinding({ id, label, confidence });

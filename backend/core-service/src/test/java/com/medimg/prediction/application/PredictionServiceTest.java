@@ -40,12 +40,16 @@ import com.medimg.imaging.application.ImagingDtos.SeriesRef;
 import com.medimg.imaging.application.StudyService;
 import com.medimg.prediction.application.PredictionDtos.CreatePrediction;
 import com.medimg.prediction.application.PredictionDtos.CreatedJob;
+import com.medimg.prediction.application.PredictionDtos.DoneRuns;
 import com.medimg.prediction.application.PredictionDtos.ErrorReason;
+import com.medimg.prediction.application.PredictionDtos.InputWarning;
+import com.medimg.prediction.application.PredictionDtos.ModelRef;
 import com.medimg.prediction.application.PredictionDtos.PredictionDto;
 import com.medimg.prediction.application.PredictionDtos.WaitInfo;
 import com.medimg.prediction.domain.AiModel;
 import com.medimg.prediction.domain.JobStatus;
 import com.medimg.prediction.domain.PredictionJob;
+import com.medimg.prediction.domain.PredictionResult;
 import com.medimg.prediction.infrastructure.AiModelRepository;
 import com.medimg.prediction.infrastructure.FindingRepository;
 import com.medimg.prediction.infrastructure.PredictionJobRepository;
@@ -65,12 +69,14 @@ class PredictionServiceTest {
     private final StudyService studies = mock(StudyService.class);
     private final JobOutbox outbox = mock(JobOutbox.class);
     private final JobQueuePort queue = mock(JobQueuePort.class);
-    private final PredictionService service = new PredictionService(jobs, mock(PredictionResultRepository.class),
+    private final PredictionResultRepository results = mock(PredictionResultRepository.class);
+    private final PredictionService service = new PredictionService(jobs, results,
             mock(FindingRepository.class), mock(FindingMapper.class), models, studies, outbox, queue,
             mock(ObjectStoragePort.class), JsonMapper.builder().build(), mock(ApplicationEventPublisher.class),
             new TransactionTemplate(mock(PlatformTransactionManager.class)), Clock.fixed(NOW, ZoneOffset.UTC),
             new PredictionProperties(3, List.of(Duration.ofSeconds(30)), Duration.ofMinutes(2), Duration.ofMinutes(20),
-                    Duration.ofMinutes(30), Duration.ofSeconds(15), Duration.ofMinutes(30)));
+                    Duration.ofMinutes(30), Duration.ofSeconds(15), Duration.ofMinutes(30)),
+            new InputCheckReader(JsonMapper.builder().build()));
 
     private final UUID studyId = UUID.randomUUID();
     private final UUID seriesId = UUID.randomUUID();
@@ -297,5 +303,66 @@ class PredictionServiceTest {
         when(jobs.findById(job.getId())).thenReturn(Optional.of(job));
         when(studies.exists(studyId)).thenReturn(true);
         return job;
+    }
+
+    private static String check(String status, String... codes) {
+        String reasons = java.util.Arrays.stream(codes).map(c -> "{\"code\":\"" + c + "\"}")
+                .collect(java.util.stream.Collectors.joining(","));
+        return "{\"inputCheck\":{\"status\":\"" + status + "\",\"reasons\":[" + reasons + "],\"version\":\"1\"}}";
+    }
+
+    /** One job per summary; {@code done} false makes it FAILED. Returns the study's done runs. */
+    private DoneRuns doneRunsOf(boolean[] done, String... summaries) {
+        List<PredictionJob> list = new java.util.ArrayList<>();
+        List<PredictionResult> stored = new java.util.ArrayList<>();
+        AiModel model = mock(AiModel.class);
+        UUID modelId = UUID.randomUUID();
+        when(model.getId()).thenReturn(modelId);
+        when(model.getCode()).thenReturn("cxr-multilabel");
+        when(model.getVersion()).thenReturn("0.1.0-xrv");
+        for (int i = 0; i < summaries.length; i++) {
+            PredictionJob job = mock(PredictionJob.class);
+            UUID id = UUID.randomUUID();
+            when(job.getId()).thenReturn(id);
+            when(job.getModelId()).thenReturn(modelId);
+            when(job.getStatus()).thenReturn(done[i] ? JobStatus.DONE : JobStatus.FAILED);
+            list.add(job);
+            PredictionResult result = mock(PredictionResult.class);
+            when(result.getJobId()).thenReturn(id);
+            when(result.getSummary()).thenReturn(summaries[i]);
+            stored.add(result);
+        }
+        when(jobs.findByStudyIdOrderByQueuedAtDesc(studyId)).thenReturn(list);
+        when(models.findAllById(any())).thenReturn(List.of(model));
+        when(results.findByJobIdIn(any())).thenReturn(stored); // a stale result of a FAILED job may be among them
+        return service.doneRuns(studyId);
+    }
+
+    @Test
+    void doneRunsKeepsTheModelListAndReducesWarningsToNotChestXray() {
+        DoneRuns runs = doneRunsOf(new boolean[] {true, true}, check("WARNING", "TOO_DARK"),
+                check("WARNING", "TOO_BRIGHT", "NOT_CHEST_XRAY"));
+
+        assertThat(runs.models()).containsExactly(new ModelRef("cxr-multilabel", "0.1.0-xrv"));
+        assertThat(runs.inputWarning()).isEqualTo(InputWarning.NOT_CHEST_XRAY);
+    }
+
+    @Test
+    void qualityOnlyWarningIsQuality() {
+        assertThat(doneRunsOf(new boolean[] {true}, check("WARNING", "TOO_DARK")).inputWarning())
+                .isEqualTo(InputWarning.QUALITY);
+    }
+
+    @Test
+    void okUnavailableAndMissingChecksAddNoWarning() {
+        assertThat(doneRunsOf(new boolean[] {true, true, true, true}, check("OK"), check("UNAVAILABLE"), "{}", null)
+                .inputWarning()).isEqualTo(InputWarning.NONE);
+    }
+
+    @Test
+    void aFailedJobsStaleResultIsIgnored() {
+        DoneRuns runs = doneRunsOf(new boolean[] {false, true}, check("WARNING", "NOT_CHEST_XRAY"), check("OK"));
+
+        assertThat(runs.inputWarning()).isEqualTo(InputWarning.NONE);
     }
 }

@@ -224,9 +224,9 @@ public class ReportService {
         return new PdfLink(url.url(), url.expiresAt());
     }
 
-    /** The template's technique line for the study and the AI models that ran on it. */
+    /** The template's technique line for the study and the AI runs on it. */
     private String technique(ReportTemplate template, ReportLanguage language, StudyRef study) {
-        return composer.technique(template, language, study, predictions.modelsOfDoneJobs(study.id()));
+        return composer.technique(template, language, study, predictions.doneRuns(study.id()));
     }
 
     /** The study's confirmed findings, then its annotations. */

@@ -316,6 +316,94 @@ The guard is best effort and per worker: each worker checks only the memory it s
 Docker VM's), so two workers can each see enough free memory and start CT jobs at the same time. A CT
 job that has already started still blocks X-ray jobs on that worker, as before.
 
+## Input check
+
+The `cxr-multilabel` job also says whether the image looks like a usable chest X-ray. The check warns and never
+refuses: the findings and heatmaps are still returned, and the doctor decides. The code is
+`worker/pipelines/input_check.py`.
+
+### Signals
+
+- **Flat image:** the 1st to 99th percentile range of the model input is under `FLAT_RANGE_MIN = 0.05`. This
+  gives `NOT_CHEST_XRAY`.
+- **Exposure:** measured on the content of the 224 x 224 model input, scaled to [0, 1]. If the 95th percentile is
+  under `DARK_P95_MAX = 0.25` the reason is `TOO_DARK`. If the 5th percentile is over `BRIGHT_P05_MIN = 0.75` the
+  reason is `TOO_BRIGHT`.
+- **`LOW_RESOLUTION`:** the shorter original side is under `MIN_SIDE = 256` px. This is a backstop behind the
+  256 px upload limit.
+- **`NOT_CHEST_XRAY` (V2):** the mean of three DenseNet layers (the final pooled features, and the pooled outputs of
+  denseblock3 and denseblock2). For each layer it is the Mahalanobis distance from real chest X-rays (probabilistic
+  PCA, k = 64), divided by that layer's median over the fit images. The features are read through read-only hooks, so
+  findings and heatmaps are unchanged. CI proves this byte for byte.
+
+### Threshold
+
+`FEAT_DIST_MAX = 2.5`, set at the 99.5th percentile of V2 over a 600-image NIH threshold split and rounded up to two
+decimals. A change to a threshold, a signal or the statistics bumps `INPUT_CHECK_VERSION`.
+
+### How it was calibrated
+
+- The statistics are fitted on 1,200 NIH ChestX-ray14 images from the pinned mirror revision
+  `36778e3b0e4f4b4fad31d1728d6190f3eda5b543` (`scripts/fit_cxr_feature_stats.py`).
+- A separate 600-image NIH threshold split sets `FEAT_DIST_MAX`. A separate 600-image NIH test split measures
+  the false warnings.
+- The rules were declared before the run. `scripts/calibrate_input_check.py` fails when a result differs from the
+  recorded one.
+- The manual CI job `input-check-refit` reproduces the fit.
+
+### Measured results
+
+- Test split: 1 of 600 NIH images warned.
+- The three samples: sample 25 scores 1.878 (98.3rd percentile on the threshold split), sample 45 scores 1.093,
+  sample 190 scores 0.827. All OK.
+- Calibration NIH images: 12 of 12 OK.
+- Non-NIH chest X-rays from Wikimedia Commons: 0 of 10 warned, scores 1.203 to 2.080.
+- Non-chest images: every one was warned. These are photos, CT slices, screenshots, scikit-image images and synthetic
+  images. The lowest fresh non-chest score is 3.060, a margin of 1.22 over the threshold (3.060 / 2.5).
+- On the original files, the two Wikimedia screenshots score 9.111 (TECOC) and 5.669 (Emacs).
+
+### Known limits
+
+- Inverted X-rays are warned (score 3.320).
+- A tight crop can be warned. Sample 25 cropped to 3:4 scores 2.633 and is warned. Samples 45 and 190 cropped pass.
+- Rotated 90 degrees (2.169) and downscaled (1.847) X-rays pass.
+- Radiographs of other body parts may pass or be warned. A knee (3.122) and a hand (3.501) were warned, but a skull
+  radiograph scored 2.454 and passed.
+- A photo within about 10% of the threshold may pass.
+- Colour is not a signal, because uploads are converted to greyscale.
+- The DICOM `BodyPartExamined` tag is not used.
+- 16-bit PNGs that hold 12-bit data may read as `TOO_DARK`.
+
+### Cost
+
+The check adds no model and no new weights. It adds one committed statistics file, `worker/pipelines/cxr_feature_stats.npz`
+(0.67 MB), which holds numbers only.
+
+Measured on the X-ray job, from the final CI run on the Commons originals (run 47053955113):
+
+- Time: +0.00 s per X-ray job. The job takes 0.30 s with and without the check (median of 5 runs, 3 CPUs).
+- Memory: +0 MB anonymous and +1 MB file-backed.
+- Image: the ai-worker image is 939.2 MB on `dev` and 939.8 MB with the check (+0.6 MB).
+- No download at run time.
+- No extra model and no new weights.
+
+### Attribution
+
+- The statistics derive from NIH ChestX-ray14. Data provided by the NIH Clinical Center. The NIH download site is
+  [nihcc.app.box.com/v/ChestXray-NIHCC](https://nihcc.app.box.com/v/ChestXray-NIHCC). NIH states that "there are no
+  restrictions on the use of the NIH chest x-ray images", and asks for a link to that site, a citation of the paper
+  and an acknowledgement of the NIH Clinical Center. Citation: Wang X., Peng Y., Lu L., Lu Z., Bagheri M., Summers R. M.,
+  *ChestX-ray8: Hospital-scale Chest X-ray Database and Benchmarks on Weakly-Supervised Classification and Localization
+  of Common Thorax Diseases*, IEEE CVPR 2017.
+- The calibration images from Wikimedia Commons are used only in CI and are never committed. Their authors and
+  licences are listed in [`tools/fetch_samples.py`](../../tools/fetch_samples.py).
+
+### What the API returns
+
+The result carries `inputCheck` with `status` (`OK`, `WARNING` or `UNAVAILABLE`), `reasons` and `version`. Results
+from runs made before the check return `null`. If the check itself fails, its status is `UNAVAILABLE` and the job
+still succeeds.
+
 ## Configuration
 
 | Variable | Default | |

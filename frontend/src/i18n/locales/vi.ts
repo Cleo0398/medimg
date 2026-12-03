@@ -398,6 +398,23 @@ export const vi = {
     started: 'Đã gửi job AI',
     selectRun: 'Chọn một lần chạy để xem kết quả',
     disclaimer: 'Kết quả AI chỉ mang tính tham khảo nghiên cứu.',
+    inputCheck: {
+      titleNotChest: 'Ảnh này có thể không phải X-quang ngực',
+      descNotChest:
+        'Mô hình được huấn luyện trên ảnh X-quang ngực chụp thẳng. Với ảnh khác (ảnh chụp thường, lát cắt CT, vùng cơ thể khác), các phát hiện và bản đồ nhiệt không có ý nghĩa. Hãy kiểm tra lại ảnh trước khi dựa vào kết quả.',
+      titleQuality: 'Chất lượng ảnh có thể ảnh hưởng đến kết quả này',
+      descQuality: 'Hãy xem các điểm dưới đây trước khi dựa vào các phát hiện.',
+      reason: {
+        NOT_CHEST_XRAY: 'Ảnh trông không giống phim X-quang ngực.',
+        LOW_RESOLUTION:
+          'Ảnh nhỏ ({{width}} × {{height}} px); ảnh X-quang ngực thường có mỗi cạnh từ 256 px trở lên.',
+        TOO_DARK: 'Ảnh rất tối, có thể mất chi tiết.',
+        TOO_BRIGHT: 'Ảnh rất sáng, có thể mất chi tiết.',
+      },
+      unavailable:
+        'Bước kiểm tra ảnh không chạy được cho kết quả này, nên chưa biết đây có phải ảnh X-quang ngực hay không.',
+      tag: 'Cảnh báo ảnh',
+    },
   },
   review: {
     column: 'Duyệt',

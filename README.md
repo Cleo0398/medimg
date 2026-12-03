@@ -73,7 +73,8 @@ ingest-worker (same image, WORKER_ROLE=ingest) ◄── imaging.jobs / imaging.
   and TotalSegmentator 2.18 (`--fast`, CPU) for CT, merging its classes into 21 structures and building one smoothed,
   decimated GLB mesh per organ in patient LPS millimetres; `ingest` normalises CT uploads. A job past its
   deadline (CT 10 min, X-ray 5 min) fails as retryable and the worker restarts itself, so one hung job cannot
-  stop the queue (see [ai/inference](ai/inference/README.md)).
+  stop the queue (see [ai/inference](ai/inference/README.md)). For X-rays the AI also warns, and never refuses, when an
+  image may not be a chest X-ray or is of poor quality ([input check](ai/inference/README.md#input-check)).
 - **frontend** (`frontend`): React 19, TypeScript, Ant Design, TanStack Query. X-rays use a canvas viewer with heatmap
   overlays; CT uses Cornerstone3D (axial/coronal/sagittal MPR, crosshairs, window presets, labelmap overlay) and
   react-three-fiber (organ meshes, per-organ visibility/colour/opacity, clipping box, click an organ to jump the MPR
@@ -129,6 +130,7 @@ The OpenAPI document is served by core-service at `/v3/api-docs` (Swagger UI: `/
 | --- | --- | --- |
 | `ai.jobs.gpu`, `ai.jobs.cpu` | core → worker (group `ai-workers`, created by the worker) | `jobId`, `attempt`, `modelCode`, `modelVersion`, `task`, `inputType`, `inputUri`, `outputPrefix`, `params` (JSON) |
 | `ai.results` | worker → core (group `core`) | `jobId`, `attempt`, `workerId`, `type` (`STARTED`/`PROGRESS`/`DONE`/`FAILED`), `progress`, `payload` (DONE, JSON), `error` + `retryable` (FAILED) |
+| `ai.results` DONE payload of `cxr-multilabel` | worker → core | `inputCheck` (`status`, `reasons`, `version`; `null` for runs made before the check) |
 | `control:ai`, `control:ingest` | core → workers; written after each change to a queue's pause, and again at start-up and every 15 s, no TTL | JSON: `paused`, `threads` (1 to 64 for the AI queue; `null` means all the container's cores, and always `null` for ingest), `minFreeMemoryBytes` (the free-memory minimum for CT jobs; `null` when the guard is off), `version` (rises with each change). A worker that cannot read its key keeps the last value it read |
 | `ai:worker:{kind}:{workerId}`, `imaging:worker:{workerId}` | worker heartbeat every 5 s, TTL 30 s | JSON status: `workerId`, `role`, `kind`, `stream`, `state` (`idle`/`busy`/`paused`/`stopping`/`waitingForMemory`; `paused` when its queue is paused and it has no job, `waitingForMemory` when it has no job but holds a CT job for memory), `control` (`version` and `minFreeMemoryBytes` of the queue control it last read, or `null`), `heldJobs` (`id`, `modelCode`, `heldSince` for each held job, oldest first), `machineMemory` (`availableBytes`, `totalBytes` from `/proc/meminfo`, or `null`), `job` (`id`, `startedAt`, `progress`, model or input type), `cpu` (`usedCores`, `limitCores`), `memory` (`usedBytes`, `limitBytes`, `peakBytes`) from the container's cgroup, `threads` (the running AI job's thread count, or the next job's while idle; `OMP_NUM_THREADS` for ingest), `startedAt`, `reportedAt`. Core routes to `gpu` only while a GPU worker is alive, and shows the statuses to admins |
 | `ai:job:{jobId}:{attempt}:cancelled` | core → worker; set when an attempt is cancelled or times out, one day | worker skips that attempt (a held one is dropped) and ACKs it without a result. Per attempt, so a retry of a cancelled job runs |

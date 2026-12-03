@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from scripts.synthetic_inputs import synthetic_cxr
 from worker.errors import InvalidJobError
 
 xrv = pytest.importorskip("torchxrayvision")
@@ -50,24 +51,6 @@ def _weights_cached() -> bool:
 
 if not _weights_cached():
     pytest.skip("xrv weights not cached (build the Docker image)", allow_module_level=True)
-
-
-def synthetic_cxr(width: int = 600, height: int = 480) -> bytes:
-    """Rough chest-X-ray-like picture: dark lungs inside a bright body, a spine, some noise."""
-    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
-    img = np.full((height, width), 40.0, dtype=np.float32)
-    body = ((xx - width / 2) / (width * 0.45)) ** 2 + ((yy - height * 0.55) / (height * 0.5)) ** 2
-    img[body < 1] = 190
-    for cx in (0.33, 0.67):
-        dx = (xx - width * cx) / (width * 0.14)
-        dy = (yy - height * 0.5) / (height * 0.3)
-        lung = dx**2 + dy**2
-        img[lung < 1] = 70
-    img[:, int(width * 0.48) : int(width * 0.52)] = 220
-    img += np.random.default_rng(0).normal(0, 6, img.shape)
-    buf = io.BytesIO()
-    Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).save(buf, format="PNG")
-    return buf.getvalue()
 
 
 @pytest.fixture(scope="module")

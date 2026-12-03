@@ -1,4 +1,10 @@
-import { ExperimentOutlined, ReloadOutlined, StopOutlined, WifiOutlined } from '@ant-design/icons';
+import {
+  ExperimentOutlined,
+  ReloadOutlined,
+  StopOutlined,
+  WarningOutlined,
+  WifiOutlined,
+} from '@ant-design/icons';
 import {
   Alert,
   App,
@@ -25,6 +31,8 @@ import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
 import { failureText } from './failureReason';
 import { FindingsTable } from './FindingsTable';
+import { InputCheckNotice } from './InputCheckNotice';
+import { isInputWarning } from './inputCheck';
 import {
   DEFAULT_THRESHOLD,
   findingValue,
@@ -367,6 +375,7 @@ function RunDetails({
 
       {p.status === 'DONE' && !isSegmentationResult(p) && (
         <>
+          <InputCheckNotice check={p.inputCheck} />
           <div className="run-details__meta">
             <Typography.Text strong>{t('ai.findings')}</Typography.Text>
             {p.inferenceMs != null && (
@@ -429,7 +438,18 @@ function RunHistory({ runs, loading, selectedJobId, onSelect }: RunHistoryProps)
               onClick={() => onSelect(r.jobId)}
             >
               <span className="run-history__row">
-                <PredictionStatusTag status={r.status} />
+                <span className="run-history__tags">
+                  <PredictionStatusTag status={r.status} />
+                  {r.status === 'DONE' && isInputWarning(r.inputCheck) && (
+                    <Tag
+                      color="warning"
+                      className="run-history__warn-tag"
+                      icon={<WarningOutlined aria-hidden aria-label={undefined} />}
+                    >
+                      {t('ai.inputCheck.tag')}
+                    </Tag>
+                  )}
+                </span>
                 <span className="run-history__time">
                   {formatDateTime(r.queuedAt, i18n.language)}
                 </span>

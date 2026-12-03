@@ -79,6 +79,7 @@ class UploadAndPredictionIT extends IntegrationTest {
         workerResult(jobId, 1, "STARTED", Map.of());
         workerResult(jobId, 1, "PROGRESS", Map.of("progress", "40"));
         await().atMost(Duration.ofSeconds(10)).until(() -> get("/predictions/" + jobId, doctor).body().get("progress").asInt() == 40);
+        assertThat(get("/predictions/" + jobId, doctor).body().get("inputCheck").isNull()).isTrue(); // not DONE
         workerResult(jobId, 1, "FAILED", Map.of("error", "S3 timeout", "retryable", "true"));
         await().atMost(Duration.ofSeconds(10)).until(() -> get("/predictions/" + jobId, doctor).body().get("attempt").asInt() == 2);
         assertThat(awaitJobMessage(jobId, 2).get("outputPrefix")).isEqualTo("s3://medimg/predictions/" + jobId + "/2/");
@@ -88,6 +89,9 @@ class UploadAndPredictionIT extends IntegrationTest {
         workerResult(jobId, 1, "DONE", Map.of("payload", "{\"findings\":[{\"label\":\"Stale\",\"confidence\":0.9}]}"));
         String payload = """
                 {"modelVersion":"0.1.0-xrv","inferenceMs":987,
+                 "inputCheck":{"status":"WARNING","reasons":[{"code":"NOT_CHEST_XRAY"},
+                   {"code":"LOW_RESOLUTION","width":200,"height":180}],"score":4.4812,"version":"1",
+                   "signals":{"featDist2":4.4812,"p01":0.0}},
                  "findings":[{"label":"Effusion","confidence":0.31,"bbox":null},
                              {"label":"Cardiomegaly","confidence":0.87123,"bbox":[1,2,3,4]}],
                  "artifacts":{"heatmaps":{"Cardiomegaly":"s3://medimg/predictions/%s/2/heatmap-Cardiomegaly.png"}}}
@@ -103,7 +107,19 @@ class UploadAndPredictionIT extends IntegrationTest {
         assertThat(done.get("findings").get(0).get("confidence").decimalValue()).isEqualByComparingTo("0.8712");
         assertThat(done.get("findings").get(0).get("bbox").size()).isEqualTo(4);
         assertThat(done.get("artifacts").get("heatmaps").get("Cardiomegaly").asString()).contains("heatmap-Cardiomegaly.png");
-        assertThat(get("/studies/" + studyId + "/predictions", doctor).body().size()).isEqualTo(1);
+        JsonNode check = done.get("inputCheck");
+        assertThat(check.get("status").asString()).isEqualTo("WARNING");
+        assertThat(check.get("version").asString()).isEqualTo("1");
+        assertThat(check.get("reasons").size()).isEqualTo(2);
+        assertThat(check.get("reasons").get(0).get("code").asString()).isEqualTo("NOT_CHEST_XRAY");
+        assertThat(check.get("reasons").get(1).get("code").asString()).isEqualTo("LOW_RESOLUTION");
+        assertThat(check.get("reasons").get(1).get("width").asInt()).isEqualTo(200);
+        assertThat(check.get("reasons").get(1).get("height").asInt()).isEqualTo(180);
+        assertThat(check.has("score")).isFalse(); // traceability data stays in the stored payload
+        assertThat(check.has("signals")).isFalse();
+        JsonNode listed = get("/studies/" + studyId + "/predictions", doctor).body();
+        assertThat(listed.size()).isEqualTo(1);
+        assertThat(listed.get(0).get("inputCheck").get("reasons").get(1).get("width").asInt()).isEqualTo(200);
 
         // 5. finished jobs cannot be cancelled; the audit trail exists
         assertThat(post("/predictions/" + jobId + "/cancel", doctor, null).status()).isEqualTo(409);

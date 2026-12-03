@@ -18,6 +18,8 @@ import {
   SEG_JOB_ID,
   segModel,
   segPrediction,
+  uncheckedPrediction,
+  warnedPrediction,
   JOB_ID,
   model,
   prediction,
@@ -576,6 +578,143 @@ describe('AiPanel', () => {
 
       expect(await screen.findByText('Structures: 3')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Run segmentation/ })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('image input check', () => {
+    const OTHER_JOB_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const notChest = [{ code: 'NOT_CHEST_XRAY' as const, width: null, height: null }];
+    const warned = warnedPrediction(notChest);
+    const okRun = {
+      ...donePrediction,
+      jobId: OTHER_JOB_ID,
+      queuedAt: '2026-11-20T09:10:00Z',
+      inputCheck: { status: 'OK' as const, reasons: [], version: '1' },
+    };
+
+    function serve(runs: PredictionDto[]) {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json(runs)),
+        ...runs.map((r) => mock.get(`${API}/predictions/${r.jobId}`, () => HttpResponse.json(r))),
+      );
+    }
+
+    afterEach(async () => {
+      await i18n.changeLanguage('en');
+    });
+
+    it('shows the warning above the findings and keeps the findings usable', async () => {
+      const user = userEvent.setup();
+      serve([warned]);
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const box = await screen.findByTestId('input-check-notice');
+      expect(box).toHaveTextContent('This image may not be a chest X-ray');
+      const details = screen.getByTestId('run-details');
+      const heading = within(details).getByText('Findings');
+      const table = within(details).getByRole('table');
+      expect(box.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(box.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(rowLabels()).toEqual(['Cardiomegaly', 'Effusion', 'Atelectasis']);
+      expect(screen.getByText('AI output is for research reference only.')).toBeInTheDocument();
+
+      // A heatmap toggle does not remove or replace the box.
+      await user.click(screen.getByRole('button', { name: /^eye.* Cardiomegaly$/ }));
+      expect(screen.getByTestId('visible-heatmaps')).toHaveTextContent('Cardiomegaly');
+      expect(screen.getByTestId('input-check-notice')).toBe(box);
+    }, 40_000);
+
+    it('says the image was not checked when the check was unavailable', async () => {
+      serve([uncheckedPrediction()]);
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'The image check could not run for this result',
+      );
+      expect(screen.queryByTestId('input-check-notice')).not.toBeInTheDocument();
+      expect(screen.queryByText('Image warning')).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['an OK run', okRun],
+      ['a run made before the check', { ...donePrediction, inputCheck: null }],
+    ])('shows nothing new for %s', async (_name, run) => {
+      serve([run]);
+      renderWithProviders(<Harness initialJobId={run.jobId} />);
+
+      await screen.findByText('Findings');
+      expect(screen.queryByTestId('input-check-notice')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.queryByText('Image warning')).not.toBeInTheDocument();
+    });
+
+    it.each(['QUEUED', 'RUNNING', 'FAILED'] as const)(
+      'shows no box on a %s run even if an outcome is present',
+      async (status) => {
+        serve([warnedPrediction(notChest, { status, error: status === 'FAILED' ? 'boom' : null })]);
+        renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+        await within(await screen.findByTestId('run-details')).findAllByText(
+          status === 'QUEUED' ? 'Queued' : status === 'RUNNING' ? 'Running' : 'Failed',
+        );
+        expect(screen.queryByTestId('input-check-notice')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('input-check-note')).not.toBeInTheDocument();
+        expect(screen.queryByText('Image warning')).not.toBeInTheDocument();
+      },
+    );
+
+    it('shows no box on a segmentation run', async () => {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([segModel])),
+        mock.get(`${API}/studies/${ctStudy.id}/predictions`, () => HttpResponse.json([])),
+        mock.get(`${API}/predictions/${SEG_JOB_ID}`, () =>
+          HttpResponse.json({
+            ...segPrediction,
+            inputCheck: { status: 'WARNING', reasons: notChest, version: '1' },
+          }),
+        ),
+      );
+      renderWithProviders(<CtHarness initialJobId={SEG_JOB_ID} />);
+
+      expect(await screen.findByText('Structures: 3')).toBeInTheDocument();
+      expect(screen.queryByTestId('input-check-notice')).not.toBeInTheDocument();
+    });
+
+    it('tags only warned runs in the history and shows each run its own outcome', async () => {
+      const user = userEvent.setup();
+      serve([okRun, warned]);
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByTestId('input-check-notice')).toBeInTheDocument();
+      const tags = screen.getAllByText('Image warning');
+      expect(tags).toHaveLength(1);
+      expect(tags[0]?.closest('button')).toHaveAttribute('aria-pressed', 'true');
+
+      const buttons = screen.getAllByRole('button', { pressed: false });
+      const okButton = buttons.find((b) => b.classList.contains('run-history__select'));
+      expect(okButton).toBeDefined();
+      await user.click(okButton as HTMLElement);
+      await waitFor(() =>
+        expect(screen.queryByTestId('input-check-notice')).not.toBeInTheDocument(),
+      );
+
+      await user.click(screen.getByText('Image warning').closest('button') as HTMLElement);
+      expect(await screen.findByTestId('input-check-notice')).toBeInTheDocument();
+    }, 40_000);
+
+    it('switches the box and the tag to Vietnamese', async () => {
+      await i18n.changeLanguage('vi');
+      serve([warnedPrediction([...notChest, { code: 'TOO_DARK', width: null, height: null }])]);
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const box = await screen.findByTestId('input-check-notice');
+      expect(box).toHaveTextContent('Ảnh này có thể không phải X-quang ngực');
+      expect(box).toHaveTextContent('Ảnh rất tối, có thể mất chi tiết.');
+      expect(await screen.findByText('Cảnh báo ảnh')).toBeInTheDocument();
+      expect(screen.queryByText('Image warning')).not.toBeInTheDocument();
     });
   });
 });

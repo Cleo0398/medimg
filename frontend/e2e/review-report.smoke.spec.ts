@@ -110,6 +110,7 @@ async function mockBackend(page: Page): Promise<Recorded> {
     params: { threshold: 0.5 },
     findings,
     artifacts: { heatmaps: {}, segmentation: null, meshes: [] },
+    inputCheck: null,
   });
   const annotations: Json[] = [];
   const reports: Json[] = [];
