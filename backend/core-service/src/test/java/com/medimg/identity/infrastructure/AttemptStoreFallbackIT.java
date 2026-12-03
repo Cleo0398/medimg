@@ -1,6 +1,7 @@
 package com.medimg.identity.infrastructure;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +22,11 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.medimg.identity.application.AttemptStore.Admitted;
 import com.medimg.identity.application.AttemptStore.Blocked;
 import com.medimg.identity.application.AttemptStore.Counter;
+import com.medimg.identity.application.LoginThrottle;
+import com.medimg.identity.application.ThrottleKeys;
+import com.medimg.identity.application.ThrottleProperties;
+import com.medimg.identity.application.ThrottledAttempt;
+import com.medimg.shared.web.ApiException;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -138,5 +144,35 @@ class AttemptStoreFallbackIT {
         assertThat(store.admit(List.of(counter), "x", now)).isInstanceOf(Admitted.class);
 
         assertThat(count(Level.WARN)).isEqualTo(1);
+    }
+
+    @Test
+    void theThrottleKeepsWorkingOverARealStoreWhileRedisIsPaused() {
+        ThrottleProperties.Limit limit = new ThrottleProperties.Limit(5, FIFTEEN, FIFTEEN);
+        ThrottleProperties props = new ThrottleProperties(limit, limit, limit, limit, "", Duration.ofMillis(500), PROBE,
+                1000);
+        LoginThrottle throttle = new LoginThrottle(store, new ThrottleKeys(props), props, event -> { },
+                java.time.Clock.fixed(now, java.time.ZoneOffset.UTC));
+        REDIS.getDockerClient().pauseContainerCmd(REDIS.getContainerId()).exec();
+        String username = "it-" + UUID.randomUUID();
+
+        for (int i = 0; i < 5; i++) {
+            try (ThrottledAttempt attempt = throttle.admitLogin(username, "203.0.113.50")) {
+                attempt.failed(null, username);
+            }
+        }
+
+        assertThatThrownBy(() -> throttle.admitLogin(username, "203.0.113.50")).isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).getStatusCode().value()).isEqualTo(429);
+        try (ThrottledAttempt ok = throttle.admitLogin("someone-" + UUID.randomUUID(), "198.51.100.50")) {
+            ok.succeeded();
+        }
+        List<ILoggingEvent> warns = logs.list.stream().filter(e -> e.getLevel() == Level.WARN).toList();
+        // one fallback WARN: the class name only and no throwable (a Redis exception message holds host and port)
+        assertThat(warns).hasSize(1);
+        ILoggingEvent fallback = warns.get(0);
+        assertThat(fallback.getThrowableProxy()).isNull();
+        assertThat(fallback.getFormattedMessage()).doesNotContain(REDIS.getHost())
+                .doesNotContain(String.valueOf(REDIS.getMappedPort(6379)));
     }
 }
