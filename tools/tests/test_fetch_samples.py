@@ -15,6 +15,7 @@ import urllib.error
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 import fetch_samples as fs
@@ -477,6 +478,417 @@ class FetchMainTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.opened, [])
         self.assertIn("already present", out)
+
+
+# ---------------------------------------------------------------------- retries (429, 5xx, resets)
+
+
+def _http_error(code: int, retry_after: str | None = None) -> urllib.error.HTTPError:
+    headers = {"Retry-After": retry_after} if retry_after else {}
+    return urllib.error.HTTPError("http://x/y", code, "msg", headers, None)  # type: ignore[arg-type]
+
+
+class RetryPolicyTest(unittest.TestCase):
+    def test_which_errors_are_retried(self):
+        for code in (429, 500, 502, 503, 504):
+            self.assertTrue(fs.is_retryable(_http_error(code)), code)
+        for code in (400, 401, 403, 404, 416):
+            self.assertFalse(fs.is_retryable(_http_error(code)), code)
+        self.assertTrue(fs.is_retryable(ConnectionResetError()))
+        self.assertTrue(fs.is_retryable(TimeoutError()))
+        self.assertTrue(fs.is_retryable(urllib.error.URLError(ConnectionResetError())))
+        self.assertFalse(fs.is_retryable(fs.ZipFormatError("bad")))
+        self.assertFalse(fs.is_retryable(ValueError("bad")))
+
+    def test_backoff_grows_and_retry_after_is_honoured_up_to_a_cap(self):
+        self.assertEqual([fs.retry_delay(OSError(), n) for n in (1, 2, 3)], [2, 4, 8])
+        self.assertEqual(fs.retry_delay(_http_error(429, "7"), 1), 7)
+        self.assertEqual(fs.retry_delay(_http_error(429, "9999"), 1), fs.MAX_RETRY_DELAY)
+        self.assertEqual(fs.retry_delay(_http_error(503, "soon"), 2), 4)  # not a number
+
+
+class _FlakyHandler(BaseHTTPRequestHandler):
+    script: ClassVar[list[int]] = []  # statuses to answer with, then 200
+    payload = b"the body"
+    seen: ClassVar[list[str]] = []
+
+    def do_GET(self):
+        type(self).seen.append(self.headers.get("User-Agent", ""))
+        status = type(self).script.pop(0) if type(self).script else 200
+        if status == 200:
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(self.payload)))
+            self.end_headers()
+            self.wfile.write(self.payload)
+        else:
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+class FetchBytesTest(unittest.TestCase):
+    def serve(self, script: list[int]) -> str:
+        handler = type("F", (_FlakyHandler,), {"script": list(script), "seen": []})
+        self.handler = handler
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}/file"
+
+    def test_retries_429_and_5xx_then_succeeds(self):
+        sleeps: list[float] = []
+        url = self.serve([429, 503, 500])
+        data = fs.fetch_bytes(url, sleep=sleeps.append)
+        self.assertEqual(data, b"the body")
+        self.assertEqual(sleeps, [2, 4, 8])
+
+    def test_a_404_is_not_retried_and_the_error_names_the_url(self):
+        sleeps: list[float] = []
+        url = self.serve([404, 404])
+        with self.assertRaises(fs.DownloadError) as caught:
+            fs.fetch_bytes(url, sleep=sleeps.append)
+        self.assertIn(url, str(caught.exception))
+        self.assertEqual(sleeps, [])
+        self.assertEqual(len(self.handler.seen), 1)
+
+    def test_gives_up_after_the_retries_and_names_the_url(self):
+        url = self.serve([503] * 10)
+        with self.assertRaises(fs.DownloadError) as caught:
+            fs.fetch_bytes(url, retries=2, sleep=lambda _: None)
+        self.assertIn(url, str(caught.exception))
+        self.assertEqual(len(self.handler.seen), 3)
+
+    def test_sends_the_given_user_agent(self):
+        url = self.serve([])
+        fs.fetch_bytes(url, user_agent="a-generic-agent/1.0")
+        self.assertEqual(self.handler.seen, ["a-generic-agent/1.0"])
+
+    def test_range_source_retries_a_429_and_not_a_404(self):
+        slept: list[float] = []
+        url = self.serve([429])
+        self.handler.payload = make_zip()
+        with mock.patch.object(fs.time, "sleep", slept.append):
+            source = fs.HttpRangeSource(url, retries=3)
+            with self.assertRaises(fs.ZipFormatError):  # the flaky server ignores Range: HTTP 200
+                _ = source.size
+        self.assertEqual(slept, [2])  # the 429 was retried once, the 200 is a format error
+        url = self.serve([404])
+        with (
+            mock.patch.object(fs.time, "sleep", slept.append),
+            self.assertRaises(urllib.error.HTTPError),
+        ):
+            _ = fs.HttpRangeSource(url, retries=3).size
+        self.assertEqual(len(self.handler.seen), 1)
+
+
+# ---------------------------------------------------------------------- reference images
+
+CSV_HEADER = (
+    "Image Index,Finding Labels,Follow-up #,Patient ID,Patient Age,Patient Gender,View Position"
+)
+
+
+def make_csv(patients: range, follow_ups: tuple[int, ...] = (0, 1)) -> str:
+    lines = [CSV_HEADER]
+    for patient in patients:
+        for follow_up in follow_ups:
+            name = f"{patient:08d}_{follow_up:03d}.png"
+            lines.append(f"{name},No Finding,{follow_up},{patient},50,M,PA")
+    return "\n".join(lines) + "\n"
+
+
+def archive_names(patients: range, follow_ups: tuple[int, ...] = (0, 1)) -> set[str]:
+    return {f"{p:08d}_{f:03d}.png" for p in patients for f in follow_ups}
+
+
+class SelectReferenceTest(unittest.TestCase):
+    def select(self, patients=range(1, 41), exclude=(), fit=600, held=300, names=None, **kw):
+        return fs.select_reference(
+            make_csv(patients, **kw),
+            names if names is not None else archive_names(patients, **kw),
+            set(exclude),
+            fit,
+            held,
+        )
+
+    def test_one_image_per_patient_with_the_lowest_follow_up(self):
+        fit, held = self.select()
+        ids = fit + held
+        self.assertEqual(len(ids), 40)
+        self.assertTrue(all(i.endswith("_000") for i in ids))
+        self.assertEqual(len({i[:8] for i in ids}), 40)
+
+    def test_lowest_follow_up_that_is_in_the_archive(self):
+        names = {"00000001_001.png", "00000002_000.png", "00000002_001.png"}
+        fit, held = fs.select_reference(make_csv(range(1, 3)), names, set(), 600, 300)
+        self.assertEqual(sorted(fit + held), ["00000001_001", "00000002_000"])
+
+    def test_images_not_in_the_archive_are_skipped(self):
+        fit, held = self.select(names=archive_names(range(1, 11)))
+        self.assertEqual({i[:8] for i in fit + held}, {f"{p:08d}" for p in range(1, 11)})
+
+    def test_excluded_patients_are_left_out(self):
+        fit, held = self.select(exclude={3, 7})
+        self.assertFalse({"00000003_000", "00000007_000"} & set(fit + held))
+        self.assertEqual(len(fit + held), 38)
+
+    def test_every_third_patient_is_held_out(self):
+        fit, held = self.select(patients=range(10, 40))
+        ordered = [f"{p:08d}_000" for p in range(10, 40)]
+        self.assertEqual(held, [ordered[i] for i in range(2, 30, 3)])
+        self.assertEqual(fit, [ordered[i] for i in range(30) if i % 3 != 2])
+        self.assertEqual(len(fit), 2 * len(held))
+
+    def test_the_caps_hold_and_the_choice_is_deterministic(self):
+        first = self.select(fit=5, held=2)
+        self.assertEqual((len(first[0]), len(first[1])), (5, 2))
+        self.assertEqual(first, self.select(fit=5, held=2))
+
+    def test_patient_order_not_row_order_decides(self):
+        rows = make_csv(range(1, 13)).splitlines()
+        shuffled = rows[:1] + rows[1:][::-1]
+        names = archive_names(range(1, 13))
+        a = fs.select_reference("\n".join(shuffled) + "\n", names, set(), 600, 300)
+        b = fs.select_reference(make_csv(range(1, 13)), names, set(), 600, 300)
+        self.assertEqual(a, b)
+
+
+class FetchReferenceTest(unittest.TestCase):
+    def setUp(self):
+        self.patients = range(1, 31)
+        self.images = {f"{p:08d}_000": f"PNG {p}".encode() * 20 for p in self.patients}
+        self.csv = make_csv(self.patients, (0,)).encode()
+        self.zip = make_xray_zip(self.images)
+        for name, mod in (
+            ("XRAY_SAMPLES", ()),
+            ("XRAY_CALIBRATION", (make_sample("00000005_000", b"x"),)),
+            ("REFERENCE_CSV_SHA256", hashlib.sha256(self.csv).hexdigest()),
+            ("REFERENCE_FIT", 600),
+            ("REFERENCE_HELD_OUT", 300),
+        ):
+            patcher = mock.patch.object(fs, name, mod)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dest = Path(tmp.name)
+        self.opened: list[str] = []
+        self.source = fs.BytesSource(self.zip)
+
+    def open_source(self, url: str):
+        self.opened.append(url)
+        return self.source
+
+    def fetch_csv(self, url: str, **kwargs) -> bytes:
+        self.assertEqual(url, fs.REFERENCE_CSV_URL)
+        return self.csv
+
+    def run_main(self, fetch=None, xray_bytes=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = fs.main(
+                ["--dest", str(self.dest), "--only", "xray-reference"],
+                open_source=self.open_source,
+                xray_bytes=len(self.zip) if xray_bytes is None else xray_bytes,
+                fetch_bytes_fn=fetch or self.fetch_csv,
+            )
+        return code, out.getvalue(), err.getvalue()
+
+    def test_writes_the_split_folders_and_the_manifest(self):
+        code, _, _ = self.run_main()
+        self.assertEqual(code, 0)
+        fit = sorted((self.dest / "reference" / "fit").glob("nih-*.png"))
+        held = sorted((self.dest / "reference" / "held-out").glob("nih-*.png"))
+        self.assertEqual((len(fit), len(held)), (20, 9))  # 29 patients: patient 5 is excluded
+        self.assertFalse((self.dest / "reference" / "fit" / "nih-00000005_000.png").exists())
+        sample = fit[0]
+        self.assertEqual(sample.read_bytes(), self.images[sample.stem.removeprefix("nih-")])
+        manifest = json.loads((self.dest / "reference" / "manifest.json").read_text())
+        self.assertEqual(manifest["revision"], fs.XRAY_REVISION)
+        self.assertEqual(manifest["csv_sha256"], hashlib.sha256(self.csv).hexdigest())
+        self.assertEqual(len(manifest["fit"]), 20)
+        self.assertEqual(len(manifest["held_out"]), 9)
+        expected = hashlib.sha256(
+            json.dumps(
+                {"fit": manifest["fit"], "held_out": manifest["held_out"]},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        self.assertEqual(manifest["ids_sha256"], expected)
+        self.assertEqual(self.opened, [fs.XRAY_ARCHIVE_URL])
+
+    def test_the_caps_hold(self):
+        with (
+            mock.patch.object(fs, "REFERENCE_FIT", 6),
+            mock.patch.object(fs, "REFERENCE_HELD_OUT", 3),
+        ):
+            code, _, _ = self.run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(list((self.dest / "reference" / "fit").glob("*.png"))), 6)
+        self.assertEqual(len(list((self.dest / "reference" / "held-out").glob("*.png"))), 3)
+
+    def test_a_second_run_downloads_no_image_again(self):
+        self.run_main()
+        reads: list[int] = []
+        original = self.source.stream
+
+        def counting(offset, length):
+            reads.append(length)
+            return original(offset, length)
+
+        self.source.stream = counting  # type: ignore[method-assign]
+        code, _, _ = self.run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual(reads, [])
+
+    def test_a_csv_with_the_wrong_checksum_is_refused(self):
+        code, _, err = self.run_main(fetch=lambda url, **kw: self.csv + b"x")
+        self.assertEqual(code, 1)
+        self.assertIn("checksum", err)
+        self.assertFalse((self.dest / "reference" / "fit").exists())
+
+    def test_a_crc_mismatch_raises_and_leaves_no_partial_file(self):
+        entry = fs.find_xray_members(
+            fs.read_entries(self.source), [make_sample("00000001_000", b"x")]
+        )["00000001_000"]
+        data = bytearray(self.zip)
+        data[fs.data_offset(self.source, entry)] ^= 0xFF
+        self.source = fs.BytesSource(bytes(data))
+        code, _, err = self.run_main(xray_bytes=len(data))
+        self.assertEqual(code, 1)
+        self.assertIn("00000001_000", err)
+        folder = self.dest / "reference"
+        self.assertFalse(list(folder.rglob("*.part")))
+        self.assertFalse((folder / "fit" / "nih-00000001_000.png").exists())
+
+    def test_a_download_failure_names_the_url_and_exits_1(self):
+        def failing(url, **kw):
+            raise fs.DownloadError(f"{url}: HTTP 503")
+
+        code, _, err = self.run_main(fetch=failing)
+        self.assertEqual(code, 1)
+        self.assertIn(fs.REFERENCE_CSV_URL, err)
+
+
+# ---------------------------------------------------------------------- Wikimedia images
+
+
+class WikimediaTableTest(unittest.TestCase):
+    def test_table_rules(self):
+        table = fs.WIKIMEDIA_IMAGES
+        self.assertEqual(len(table), 4)
+        self.assertEqual(len({w.file for w in table}), 4)
+        self.assertEqual(len({w.url for w in table}), 4)
+        allowed = {"CC0", "CC BY-SA 2.0", "CC BY-SA 4.0", "CC BY 4.0", "CC BY 2.0", "CC BY-SA 3.0"}
+        for w in table:
+            self.assertRegex(w.sha256, r"^[0-9a-f]{64}$")
+            self.assertTrue(w.url.startswith("https://upload.wikimedia.org/"))
+            self.assertTrue(w.page.startswith("https://commons.wikimedia.org/wiki/File:"))
+            self.assertIn(w.licence, allowed)
+            self.assertTrue(w.licence_url.startswith("https://creativecommons.org/"))
+            self.assertTrue(w.author)
+            self.assertLess(w.size, 5_000_000)
+            self.assertIn(w.view, ("PA", "AP"))
+
+    def test_the_user_agent_is_generic(self):
+        agent = fs.WIKIMEDIA_USER_AGENT
+        self.assertNotIn("@", agent)
+        self.assertNotIn("github.com", agent)
+        self.assertNotIn("MinhChien", agent)
+
+
+class FetchWikimediaTest(unittest.TestCase):
+    def setUp(self):
+        self.data = {"a.png": b"image a" * 30, "b.png": b"image b" * 30}
+        self.images = tuple(
+            fs.WikiImage(
+                file=name,
+                title=f"File:{name}",
+                page=f"https://commons.wikimedia.org/wiki/File:{name}",
+                url=f"https://upload.wikimedia.org/x/{name}",
+                author=f"Author {name}",
+                licence="CC0",
+                licence_url="https://creativecommons.org/publicdomain/zero/1.0/",
+                view="PA",
+                size=len(data),
+                sha256=hashlib.sha256(data).hexdigest(),
+            )
+            for name, data in self.data.items()
+        )
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dest = Path(tmp.name)
+        self.agents: list[str] = []
+
+    def fetch(self, url: str, **kwargs) -> bytes:
+        self.agents.append(kwargs.get("user_agent", ""))
+        name = url.rsplit("/", 1)[1]
+        if name not in self.data:
+            raise fs.DownloadError(f"{url}: HTTP 404")
+        return self.data[name]
+
+    def run_fetch(self, images=None, fetch=None) -> tuple[int, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = fs.fetch_wikimedia(
+                self.dest, fetch or self.fetch, images or self.images, pause=0
+            )
+        return code, err.getvalue()
+
+    def test_downloads_check_the_checksum_and_list_the_sources(self):
+        code, _ = self.run_fetch()
+        self.assertEqual(code, 0)
+        folder = self.dest / "info"
+        self.assertEqual((folder / "a.png").read_bytes(), self.data["a.png"])
+        sources = json.loads((folder / "sources.json").read_text(encoding="utf-8"))
+        self.assertEqual([e["file"] for e in sources], ["a.png", "b.png"])
+        self.assertEqual(
+            sorted(sources[0]),
+            ["author", "file", "licence", "licence_url", "page", "sha256", "title", "view"],
+        )
+        self.assertEqual(set(self.agents), {fs.WIKIMEDIA_USER_AGENT})
+
+    def test_a_missing_file_is_skipped_with_a_note_and_never_fails(self):
+        ghost = fs.WikiImage(
+            **{
+                **self.images[0].__dict__,
+                "file": "ghost.png",
+                "url": "https://upload.wikimedia.org/x/ghost.png",
+            }
+        )
+        code, err = self.run_fetch(images=(ghost, self.images[1]))
+        self.assertEqual(code, 0)
+        self.assertIn("ghost.png", err)
+        self.assertIn("https://upload.wikimedia.org/x/ghost.png", err)
+        sources = json.loads((self.dest / "info" / "sources.json").read_text(encoding="utf-8"))
+        self.assertEqual([e["file"] for e in sources], ["b.png"])
+        self.assertFalse((self.dest / "info" / "ghost.png").exists())
+
+    def test_a_wrong_checksum_is_skipped_and_the_file_is_not_kept(self):
+        code, err = self.run_fetch(fetch=lambda url, **kw: b"not the pinned bytes")
+        self.assertEqual(code, 0)
+        self.assertIn("SHA-256", err)
+        self.assertFalse(list((self.dest / "info").glob("*.png")))
+        self.assertFalse(list((self.dest / "info").glob("*.part")))
+
+    def test_an_unexpected_error_never_fails_the_job(self):
+        def boom(url, **kw):
+            raise RuntimeError("anything")
+
+        code, err = self.run_fetch(fetch=boom)
+        self.assertEqual(code, 0)
+        self.assertIn("skipped", err)
+
+    def test_present_files_are_not_downloaded_again(self):
+        self.run_fetch()
+        self.agents.clear()
+        self.run_fetch()
+        self.assertEqual(self.agents, [])
 
 
 if __name__ == "__main__":

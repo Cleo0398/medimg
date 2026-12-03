@@ -101,6 +101,20 @@ class CxrMultilabelPipeline:
     def labels(self) -> list[str]:
         return [name for _, name in self._load().labels]
 
+    def features(self, square: np.ndarray) -> np.ndarray:
+        """The 1024 pooled features of a letterboxed 224 x 224 array (values in [-1024, 1024]),
+        computed exactly as `run()` does (backbone, ReLU, average pooling) under `no_grad`. Used to
+        fit and read the input check's reference statistics."""
+        import torch
+        import torch.nn.functional as F
+
+        lm = self._load()
+        x = torch.from_numpy(np.ascontiguousarray(square, dtype=np.float32))[None, None]
+        with torch.no_grad():
+            backbone = lm.model.features(x.to(lm.device))
+            pooled = F.adaptive_avg_pool2d(F.relu(backbone), (1, 1)).flatten(1)
+        return pooled[0].detach().cpu().numpy()
+
     # ------------------------------------------------------------------ inference
     def run(
         self, image_bytes: bytes, params: dict[str, Any], progress_cb: ProgressCallback

@@ -15,6 +15,9 @@ files are read (under 10 MB in all), and each one is checked against a SHA-256 p
     python tools/fetch_samples.py --only xray      # just the X-rays: data/samples/cxr-<id>/xray.png
     python tools/fetch_samples.py --only xray-calibration
                                                    # 12 more NIH X-rays: data/samples/calibration/
+    python tools/fetch_samples.py --only xray-reference
+                                                   # 600 + 300 NIH X-rays: data/samples/reference/
+    python tools/fetch_samples.py --only xray-info # 4 non-NIH chest X-rays from Wikimedia Commons
     python tools/fetch_samples.py --only ct        # just the CTs: data/samples/<id>/ct.nii.gz
     python tools/fetch_samples.py --list           # every CT subject with its study type and size
     python tools/fetch_samples.py --subjects s0058 s0513 --dest /tmp/samples
@@ -63,7 +66,10 @@ MAX_MEMBER_BYTES = 150 * 1024 * 1024
 DEFAULT_DEST = Path(__file__).resolve().parents[1] / "data" / "samples"
 
 USER_AGENT = "medimg-fetch-samples/1.0 (+https://github.com/MinhChien3980/medimg)"
+# Wikimedia gets a generic agent with no contact details.
+WIKIMEDIA_USER_AGENT = "medimg-fetch-samples/1.0"
 CHUNK = 1024 * 1024
+MAX_RETRY_DELAY = 60
 
 _EOCD = struct.Struct("<4s4H2IH")
 _EOCD_SIG = b"PK\x05\x06"
@@ -84,6 +90,61 @@ OpenSource = Callable[[str], "RangeSource"]
 
 class ZipFormatError(Exception):
     """The archive does not look like what the ZIP specification says it should."""
+
+
+class DownloadError(Exception):
+    """A download failed for good (not retryable, or out of retries). The message names the URL."""
+
+
+def is_retryable(exc: BaseException) -> bool:
+    """HTTP 429 and 5xx, connection resets and timeouts are worth another try; 4xx and anything
+    else (a bad ZIP, a bad checksum) are not."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 429 or 500 <= exc.code < 600
+    if isinstance(exc, urllib.error.URLError):
+        return isinstance(exc.reason, BaseException) and is_retryable(exc.reason)
+    return isinstance(exc, ConnectionError | TimeoutError)
+
+
+def retry_delay(exc: BaseException, failures: int) -> float:
+    """Seconds to wait after the `failures`-th failure: the server's Retry-After (capped) when it
+    sends a number, else exponential backoff (2, 4, 8 ...)."""
+    if isinstance(exc, urllib.error.HTTPError):
+        value = exc.headers.get("Retry-After") if exc.headers else None
+        if value and value.strip().isdigit():
+            return min(int(value), MAX_RETRY_DELAY)
+    return min(2**failures, MAX_RETRY_DELAY)
+
+
+def _describe(exc: BaseException) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    return f"{type(exc).__name__}: {exc}"
+
+
+def fetch_bytes(
+    url: str,
+    *,
+    user_agent: str = USER_AGENT,
+    retries: int = 4,
+    timeout: float = 60.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bytes:
+    """GET a small file, retrying with backoff on HTTP 429, 5xx and connection resets. A failure
+    raises DownloadError naming the URL; nothing is written anywhere."""
+    failures = 0
+    while True:
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": user_agent})
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except (OSError, urllib.error.URLError) as exc:
+            failures += 1
+            if not is_retryable(exc) or failures > retries:
+                raise DownloadError(f"{url}: {_describe(exc)}") from exc
+            delay = retry_delay(exc, failures)
+            print(f"  {_describe(exc)} for {url}, retrying in {delay:g} s", file=sys.stderr)
+            sleep(delay)
 
 
 class RangeSource(Protocol):
@@ -155,19 +216,35 @@ class HttpRangeSource:
                         failures = 0
                         yield block
             except (OSError, urllib.error.URLError) as exc:
+                # an HTTP status was already retried by _open; this is a broken connection
                 failures += 1
-                if failures > self.retries:
+                if isinstance(exc, urllib.error.HTTPError) or failures > self.retries:
                     raise
-                delay = 2**failures
-                print(f"  network error ({exc}), retrying in {delay} s", file=sys.stderr)
+                if not is_retryable(exc):
+                    raise
+                delay = retry_delay(exc, failures)
+                print(f"  network error ({exc}), retrying in {delay:g} s", file=sys.stderr)
                 time.sleep(delay)
 
     def _open(self, offset: int, length: int):
+        """Open one range request, retrying HTTP 429, 5xx and connection resets with backoff."""
         request = urllib.request.Request(
             self.url,
             headers={"Range": f"bytes={offset}-{offset + length - 1}", "User-Agent": USER_AGENT},
         )
-        return urllib.request.urlopen(request, timeout=self.timeout)
+        failures = 0
+        while True:
+            try:
+                return urllib.request.urlopen(request, timeout=self.timeout)
+            except (OSError, urllib.error.URLError) as exc:
+                failures += 1
+                if failures > self.retries or not is_retryable(exc):
+                    raise
+                delay = retry_delay(exc, failures)
+                print(
+                    f"  {_describe(exc)} for {self.url}, retrying in {delay:g} s", file=sys.stderr
+                )
+                time.sleep(delay)
 
     @staticmethod
     def _check_range(response, offset: int) -> tuple[int, int]:
@@ -767,10 +844,268 @@ def fetch_xrays(
     return 0
 
 
+# ---------------------------------------------------------------------- reference images
+# Reference images for the input check's statistics: from the same pinned archive, one image per
+# patient, split by patient order into a fit set (2 of every 3 patients) and a held-out set (every
+# third), capped at 600 and 300. The mirror's label file is pinned by SHA-256, each member's
+# CRC-32 is checked against the zip directory, and nothing is committed.
+REFERENCE_CSV_URL = f"{XRAY_REPO_URL}/resolve/{XRAY_REVISION}/data/Data_Entry_2017_v2020.csv"
+REFERENCE_CSV_SHA256 = "dc1d2df67fdc1c5a7601d48699cda2b13dc2c4841488b4183dcf04884dbaca11"
+REFERENCE_FIT = 600
+REFERENCE_HELD_OUT = 300
+
+
+def select_reference(
+    csv_text: str,
+    archive_names: set[str],
+    exclude_patients: set[int],
+    fit_cap: int,
+    held_out_cap: int,
+) -> tuple[list[str], list[str]]:
+    """(fit ids, held-out ids): the rows whose image is in the archive, one image per patient (the
+    lowest follow-up number), without the excluded patients, sorted by patient id; every third
+    patient (the 3rd, 6th, ...) is held out, the others fit; each side stops at its cap."""
+    chosen: dict[int, tuple[int, str]] = {}
+    for row in csv.DictReader(io.StringIO(csv_text)):
+        name = row["Image Index"]
+        patient = int(row["Patient ID"])
+        if name not in archive_names or patient in exclude_patients:
+            continue
+        candidate = (int(row["Follow-up #"]), name.removesuffix(".png"))
+        if patient not in chosen or candidate < chosen[patient]:
+            chosen[patient] = candidate
+    fit: list[str] = []
+    held: list[str] = []
+    for index, patient in enumerate(sorted(chosen)):
+        image_id = chosen[patient][1]
+        if index % 3 == 2:
+            if len(held) < held_out_cap:
+                held.append(image_id)
+        elif len(fit) < fit_cap:
+            fit.append(image_id)
+        if len(fit) >= fit_cap and len(held) >= held_out_cap:
+            break
+    return fit, held
+
+
+def _reference_csv(folder: Path, fetch: Callable[..., bytes]) -> str:
+    """The label file, checked against its pinned SHA-256 (kept next to the images)."""
+    path = folder / "Data_Entry_2017_v2020.csv"
+    if path.is_file() and sha256_file(path) == REFERENCE_CSV_SHA256:
+        return path.read_text(encoding="utf-8")
+    data = fetch(REFERENCE_CSV_URL, user_agent=USER_AGENT)
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != REFERENCE_CSV_SHA256:
+        raise XrayFetchError(
+            f"{REFERENCE_CSV_URL}: checksum is {actual}, pinned {REFERENCE_CSV_SHA256}"
+        )
+    folder.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".part")
+    try:
+        partial.write_bytes(data)
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)
+    return data.decode("utf-8")
+
+
+def _member_present(path: Path, entry: ZipEntry) -> bool:
+    if not path.is_file() or path.stat().st_size != entry.uncompressed_size:
+        return False
+    crc = 0
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(CHUNK), b""):
+            crc = zlib.crc32(block, crc)
+    return crc == entry.crc32
+
+
+def fetch_reference(
+    args: argparse.Namespace,
+    open_source: OpenSource,
+    xray_bytes: int,
+    fetch: Callable[..., bytes],
+) -> int:
+    """`--only xray-reference`: data/samples/reference/{fit,held-out}/nih-<id>.png and
+    manifest.json. Returns 1 (after printing why and the URL) on any failure."""
+    folder = args.dest / "reference"
+    try:
+        csv_text = _reference_csv(folder, fetch)
+        source = open_source(args.xray_url)
+        if args.xray_url == XRAY_ARCHIVE_URL and source.size != xray_bytes:
+            raise XrayFetchError(
+                f"the pinned revision is no longer served (archive is {source.size} bytes, "
+                f"expected {xray_bytes})"
+            )
+        print(f"reading the central directory of {args.xray_url}")
+        by_name = {e.name.rsplit("/", 1)[-1]: e for e in read_entries(source)}
+        exclude = {int(s.image_id[:8]) for s in (*XRAY_SAMPLES, *XRAY_CALIBRATION)}
+        fit, held = select_reference(
+            csv_text, set(by_name), exclude, REFERENCE_FIT, REFERENCE_HELD_OUT
+        )
+        for split, ids in (("fit", fit), ("held-out", held)):
+            (folder / split).mkdir(parents=True, exist_ok=True)
+            fetched = 0
+            for image_id in ids:
+                entry = by_name[f"{image_id}.png"]
+                target = folder / split / f"nih-{image_id}.png"
+                if not _member_present(target, entry):
+                    extract_member(source, entry, target)  # checks size and CRC-32
+                    fetched += 1
+            print(f"{split}: {len(ids)} images ({fetched} downloaded)")
+        ids_json = json.dumps({"fit": fit, "held_out": held}, sort_keys=True, separators=(",", ":"))
+        manifest = {
+            "revision": XRAY_REVISION,
+            "archive_bytes": xray_bytes,
+            "csv_sha256": REFERENCE_CSV_SHA256,
+            "ids_sha256": hashlib.sha256(ids_json.encode()).hexdigest(),
+            "fit": fit,
+            "held_out": held,
+        }
+        (folder / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    except (OSError, ZipFormatError, XrayFetchError, DownloadError) as exc:
+        print(f"error: X-ray reference images: {exc} ({args.xray_url})", file=sys.stderr)
+        return 1
+    return 0
+
+
+# ---------------------------------------------------------------------- Wikimedia Commons
+@dataclass(frozen=True)
+class WikiImage:
+    """One non-NIH chest X-ray from Wikimedia Commons, for the input check's information rows.
+    Free licences only; no name, ID, date or hospital is burned into the pixels."""
+
+    file: str
+    title: str
+    page: str
+    url: str
+    author: str
+    licence: str
+    licence_url: str
+    view: str
+    size: int
+    sha256: str
+
+
+_CC0 = "https://creativecommons.org/publicdomain/zero/1.0/"
+_BY_SA_2 = "https://creativecommons.org/licenses/by-sa/2.0/"
+_BY_SA_4 = "https://creativecommons.org/licenses/by-sa/4.0/"
+_COMMONS = "https://commons.wikimedia.org/wiki/File:"
+_UPLOAD = "https://upload.wikimedia.org/wikipedia/commons/"
+
+# Adult frontal chest X-rays, none from NIH. Original-file URLs, pinned by SHA-256.
+WIKIMEDIA_IMAGES = (
+    WikiImage(
+        "wiki-haggstrom-pa.jpg",
+        "File:Normal posteroanterior (PA) chest radiograph (X-ray).jpg",
+        _COMMONS + "Normal_posteroanterior_(PA)_chest_radiograph_(X-ray).jpg",
+        _UPLOAD + "a/a1/Normal_posteroanterior_%28PA%29_chest_radiograph_%28X-ray%29.jpg",
+        "Mikael Häggström",
+        "CC0",
+        _CC0,
+        "PA",
+        906_335,
+        "4cbbcf805291db949e4ff085ca3c7258b2823de21b2857ae684e6c91ff9a38a4",
+    ),
+    WikiImage(
+        "wiki-rosen-pa.jpg",
+        "File:Normal PA chest x-ray (5414485536).jpg",
+        _COMMONS + "Normal_PA_chest_x-ray_(5414485536).jpg",
+        _UPLOAD + "b/bc/Normal_PA_chest_x-ray_%285414485536%29.jpg",
+        "Yale Rosen",
+        "CC BY-SA 2.0",
+        _BY_SA_2,
+        "PA",
+        561_580,
+        "65ac014de518096f59eae3441038aaa3eff65193968b24d1fff62a0fc437847a",
+    ),
+    WikiImage(
+        "wiki-stillwaterising-pa.png",
+        "File:Chest Xray PA 3-8-2010.png",
+        _COMMONS + "Chest_Xray_PA_3-8-2010.png",
+        _UPLOAD + "c/c8/Chest_Xray_PA_3-8-2010.png",
+        "Stillwaterising",
+        "CC0",
+        _CC0,
+        "PA",
+        4_198_015,
+        "a43431b089a6dfab031c10eceef6c821e4f326913bf9015f73f4a1f0446d2be1",
+    ),
+    WikiImage(
+        "wiki-hellerhoff-ap.jpg",
+        "File:Pektoralisschatten im Roentgenbild 38M - CR pa - 001.jpg",
+        _COMMONS + "Pektoralisschatten_im_Roentgenbild_38M_-_CR_pa_-_001.jpg",
+        _UPLOAD + "1/12/Pektoralisschatten_im_Roentgenbild_38M_-_CR_pa_-_001.jpg",
+        "Hellerhoff",
+        "CC BY-SA 4.0",
+        _BY_SA_4,
+        "AP",
+        327_257,
+        "cd07c8d5829905d876ea6815a16b898ecce057d322cfade8c26162349d0d85a3",
+    ),
+)
+
+
+def fetch_wikimedia(
+    dest: Path,
+    fetch: Callable[..., bytes],
+    images: Sequence[WikiImage] = WIKIMEDIA_IMAGES,
+    pause: float = 2.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """`--only xray-info`: data/samples/info/<file> and sources.json (the attribution of every
+    image that is there). Information only: a file that cannot be fetched or does not match its
+    SHA-256 is skipped with a note, and the exit code stays 0."""
+    folder = dest / "info"
+    folder.mkdir(parents=True, exist_ok=True)
+    available: list[WikiImage] = []
+    first = True
+    for image in images:
+        path = folder / image.file
+        try:
+            if not (path.is_file() and sha256_file(path) == image.sha256):
+                if not first:
+                    sleep(pause)
+                first = False
+                data = fetch(image.url, user_agent=WIKIMEDIA_USER_AGENT)
+                actual = hashlib.sha256(data).hexdigest()
+                if actual != image.sha256:
+                    raise ValueError(f"SHA-256 is {actual}, pinned {image.sha256}")
+                partial = path.with_name(path.name + ".part")
+                try:
+                    partial.write_bytes(data)
+                    partial.replace(path)
+                finally:
+                    partial.unlink(missing_ok=True)
+            available.append(image)
+        except Exception as exc:  # information rows must never fail the job
+            print(f"note: skipped {image.file} ({exc}) {image.url}", file=sys.stderr)
+    sources = [
+        {
+            "file": i.file,
+            "title": i.title,
+            "page": i.page,
+            "author": i.author,
+            "licence": i.licence,
+            "licence_url": i.licence_url,
+            "view": i.view,
+            "sha256": i.sha256,
+        }
+        for i in available
+    ]
+    (folder / "sources.json").write_text(
+        json.dumps(sources, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    print(f"{len(available)} of {len(images)} Wikimedia images available in {folder}")
+    return 0
+
+
 def main(
     argv: list[str] | None = None,
     open_source: OpenSource = HttpRangeSource,
     xray_bytes: int = XRAY_ARCHIVE_BYTES,
+    fetch_bytes_fn: Callable[..., bytes] = fetch_bytes,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--subjects", nargs="+", default=list(DEFAULT_SUBJECTS), metavar="ID")
@@ -779,7 +1114,7 @@ def main(
     parser.add_argument("--xray-url", default=XRAY_ARCHIVE_URL, help="X-ray archive")
     parser.add_argument(
         "--only",
-        choices=("ct", "xray", "xray-calibration"),
+        choices=("ct", "xray", "xray-calibration", "xray-reference", "xray-info"),
         help="fetch just one kind (default: the CTs and the samples' X-rays)",
     )
     parser.add_argument("--list", action="store_true", help="list CT subjects and exit")
@@ -789,6 +1124,10 @@ def main(
         fetch_cts(args, open_source, parser)
         if args.list:
             return 0
+    if args.only == "xray-reference":
+        return fetch_reference(args, open_source, xray_bytes, fetch_bytes_fn)
+    if args.only == "xray-info":
+        return fetch_wikimedia(args.dest, fetch_bytes_fn)
     if args.only == "xray-calibration":
         return fetch_xrays(args, open_source, xray_bytes, XRAY_CALIBRATION, calibration=True)
     if args.only != "ct":

@@ -244,3 +244,177 @@ def test_same_input_twice_gives_equal_payloads():
     a = checker.run_safely(square, box, 400, 300).to_payload()
     b = checker.run_safely(square, box, 400, 300).to_payload()
     assert a == b
+
+
+# ------------------------------------------------------------------ feature distance
+DIM, K = 1024, 64
+WEIGHTS = "densenet121-res224-all"
+
+
+def gaussian_world(seed: int = 0):
+    """A seeded 'feature space': 64 strong directions, isotropic noise elsewhere."""
+    rng = np.random.default_rng(seed)
+    scales = np.concatenate([np.linspace(6, 2, K), np.full(DIM - K, 1.0)])
+    basis, _ = np.linalg.qr(rng.normal(size=(DIM, DIM)))
+
+    def sample(n: int) -> np.ndarray:
+        return (rng.normal(size=(n, DIM)) * scales) @ basis.T
+
+    return sample, scales, basis
+
+
+@pytest.fixture(scope="module")
+def world():
+    sample, scales, basis = gaussian_world()
+    meta = {"weights": WEIGHTS, "mirror_revision": "rev", "n_fit": 600, "ids_sha256": "ab"}
+    stats = ic.fit_feature_stats(sample(600), k=K, meta=meta)
+    return sample, scales, basis, stats
+
+
+def test_same_distribution_scores_about_one(world):
+    sample, _, _, stats = world
+    dist = [ic.feature_distance(f, stats) for f in sample(200)]
+    assert 0.8 < float(np.mean(dist)) < 1.2
+
+
+def test_points_far_from_the_reference_score_high(world):
+    sample, scales, basis, stats = world
+    along = sample(20) + (12 * scales[:K]) @ basis[:, :K].T  # 12 sigma on every strong direction
+    assert np.mean([ic.feature_distance(f, stats) for f in along]) >= 3
+    residual = sample(20) + 5 * np.ones(DIM - K) @ basis[:, K:].T  # 5 sigma in the residual space
+    assert np.mean([ic.feature_distance(f, stats) for f in residual]) >= 3
+
+
+def test_fit_is_float32_and_shaped(world):
+    stats = world[3]
+    assert stats.mean.shape == (DIM,) and stats.mean.dtype == np.float32
+    assert stats.components.shape == (K, DIM) and stats.components.dtype == np.float32
+    assert stats.eigenvalues.shape == (K,)
+    assert np.all(np.diff(stats.eigenvalues) <= 0) and stats.residual_var > 0
+    assert stats.meta["k"] == K
+
+
+def test_saved_file_is_identical_twice_and_round_trips(world, tmp_path):
+    stats = world[3]
+    a, b = tmp_path / "a.npz", tmp_path / "b.npz"
+    ic.save_feature_stats(stats, a)
+    ic.save_feature_stats(stats, b)
+    assert a.read_bytes() == b.read_bytes()
+    loaded = ic.load_feature_stats(a, weights=WEIGHTS)
+    assert np.array_equal(loaded.mean, stats.mean)
+    assert np.array_equal(loaded.components, stats.components)
+    assert np.array_equal(loaded.eigenvalues, stats.eigenvalues)
+    assert loaded.residual_var == stats.residual_var
+    assert loaded.meta == stats.meta
+    probe = world[0](1)[0]
+    assert ic.feature_distance(probe, loaded) == pytest.approx(ic.feature_distance(probe, stats))
+
+
+def test_the_fit_is_deterministic():
+    sample, _, _ = gaussian_world(3)
+    x = sample(300)
+    meta = {"weights": WEIGHTS}
+    one = ic.fit_feature_stats(x, k=K, meta=meta)
+    two = ic.fit_feature_stats(x.copy(), k=K, meta=meta)
+    assert np.array_equal(one.components, two.components)
+
+
+def test_a_pickled_file_is_refused(tmp_path):
+    path = tmp_path / "bad.npz"
+    np.savez(path, mean=np.array([object()], dtype=object))
+    with pytest.raises(ic.FeatureStatsError):
+        ic.load_feature_stats(path, weights=WEIGHTS)
+
+
+def test_missing_file_is_a_stats_error(tmp_path):
+    with pytest.raises(ic.FeatureStatsError):
+        ic.load_feature_stats(tmp_path / "none.npz", weights=WEIGHTS)
+
+
+def rewrite(stats, tmp_path, **changes):
+    """Save a copy of `stats` with some fields replaced (to fake a bad file)."""
+    import dataclasses
+
+    path = tmp_path / "changed.npz"
+    ic.save_feature_stats(dataclasses.replace(stats, **changes), path)
+    return path
+
+
+def test_a_mis_shaped_file_is_refused(world, tmp_path):
+    stats = world[3]
+    short = rewrite(stats, tmp_path, components=stats.components[:-1])
+    with pytest.raises(ic.FeatureStatsError, match="shape"):
+        ic.load_feature_stats(short, weights=WEIGHTS)
+    narrow = rewrite(stats, tmp_path, mean=stats.mean[:-1])
+    with pytest.raises(ic.FeatureStatsError, match="shape"):
+        ic.load_feature_stats(narrow, weights=WEIGHTS)
+
+
+def test_stats_of_another_model_are_refused(world, tmp_path):
+    stats = world[3]
+    path = rewrite(stats, tmp_path, meta={**stats.meta, "weights": "some-other-weights"})
+    with pytest.raises(ic.FeatureStatsError, match="weights"):
+        ic.load_feature_stats(path, weights=WEIGHTS)
+    other_k = rewrite(stats, tmp_path, meta={**stats.meta, "k": 32})
+    with pytest.raises(ic.FeatureStatsError, match="k"):
+        ic.load_feature_stats(other_k, weights=WEIGHTS)
+
+
+def good_square_and_box():
+    rng = np.random.default_rng(5)
+    return square_from_v(np.clip(rng.normal(0.45, 0.2, (300, 300)), 0, 1))
+
+
+def test_feat_dist_is_a_signal_only_with_features_and_stats(world):
+    stats = world[3]
+    square, box = good_square_and_box()
+    feats = world[0](1)[0]
+    scorer = FixedScorer(LOW_AE)
+    both = CxrInputChecker(scorer, feature_stats=stats).check(square, box, 300, 300, feats)
+    assert both.signals["featDist"] == pytest.approx(ic.feature_distance(feats, stats))
+    no_features = CxrInputChecker(scorer, feature_stats=stats).check(square, box, 300, 300)
+    no_stats = CxrInputChecker(scorer).check(square, box, 300, 300, feats)
+    assert "featDist" not in no_features.signals and "featDist" not in no_stats.signals
+
+
+def test_the_decision_ignores_the_feature_distance(world):
+    stats = world[3]
+    square, box = good_square_and_box()
+    far = world[0](1)[0] * 50  # a huge distance, still no reason in this task
+    with_feat = CxrInputChecker(FixedScorer(LOW_AE), feature_stats=stats)
+    plain = CxrInputChecker(FixedScorer(LOW_AE))
+    a = with_feat.check(square, box, 300, 300, far)
+    b = plain.check(square, box, 300, 300)
+    assert (a.status, a.reasons, a.score) == (b.status, b.reasons, b.score)
+
+
+def test_unusable_stats_give_unavailable_and_one_warning(tmp_path, caplog):
+    def loader():
+        raise ic.FeatureStatsError("weights mismatch: file has 'x'")
+
+    checker = CxrInputChecker(FixedScorer(LOW_AE), feature_stats=loader)
+    square, box = good_square_and_box()
+    feats = np.zeros(DIM, dtype=np.float32)
+    with caplog.at_level("WARNING"):
+        checker.warmup()
+        first = checker.run_safely(square, box, 300, 300, feats)
+        second = checker.run_safely(square, box, 300, 300, feats)
+    assert first.status == second.status == "UNAVAILABLE"
+    assert first.error == "FeatureStatsError"
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
+def test_a_lazy_loader_is_used_once(world):
+    calls = []
+
+    def loader():
+        calls.append(1)
+        return world[3]
+
+    checker = CxrInputChecker(FixedScorer(LOW_AE), feature_stats=loader)
+    square, box = good_square_and_box()
+    feats = world[0](1)[0]
+    checker.warmup()
+    checker.check(square, box, 300, 300, feats)
+    checker.check(square, box, 300, 300, feats)
+    assert len(calls) == 1

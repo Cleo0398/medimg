@@ -66,6 +66,7 @@ jobs:
               - ai/inference/worker/pipelines/input_check.py
               - ai/inference/worker/pipelines/cxr_multilabel.py
               - ai/inference/scripts/calibrate_input_check.py
+              - ai/inference/scripts/fit_cxr_feature_stats.py
               - ai/inference/scripts/synthetic_inputs.py
               - ai/inference/tests/test_input_check_real.py
               - ai/inference/tests/test_input_check_cost.py
@@ -230,10 +231,13 @@ jobs:
           path: ${{ runner.temp }}/heatmaps
           if-no-files-found: warn
 
-  # The chest X-ray input check on real images: the three samples, 12 more NIH chest X-rays, real
-  # photos, one slice of each sample CT, synthetic images and held-out photos. Prints one table
-  # (score and signals per image) to the job summary and an artifact. Needs the weights, torch and
-  # scikit-image, so it runs in the ai-worker test image. Report-only for now: it never fails.
+  # The chest X-ray input check on real images. First the reference statistics are fitted on 600
+  # NIH chest X-rays and scored on 300 held-out ones (fit.md); then the calibration scores the
+  # three samples, 12 more NIH chest X-rays, real photos, one slice of each sample CT, synthetic
+  # images, held-out photos and 4 non-NIH chest X-rays from Wikimedia Commons (summary.md: the
+  # verdicts of rule A and rule B, the margins, the held-out false-warning count and every row).
+  # Needs the weights, torch and scikit-image, so it runs in the ai-worker test image.
+  # Report-only for now: it never fails. The artifact holds the statistics file and the scores.
   input-check:
     needs: changes
     if: needs.changes.outputs.input-check == 'true'
@@ -256,27 +260,54 @@ jobs:
           tags: medimg-ai-worker:test
           load: true
           cache-from: type=gha,scope=ai-worker
-      - name: Fetch the samples, the calibration X-rays and the CTs
+      - name: Fetch the samples, the calibration and reference X-rays and the CTs
         run: |
           python tools/fetch_samples.py --only xray --dest "$RUNNER_TEMP/samples"
           python tools/fetch_samples.py --only xray-calibration --dest "$RUNNER_TEMP/samples"
+          python tools/fetch_samples.py --only xray-reference --dest "$RUNNER_TEMP/samples"
           python tools/fetch_samples.py --only ct --dest "$RUNNER_TEMP/samples"
-      - name: Calibration report
+      # Information only: a Wikimedia file that cannot be fetched is skipped with a note.
+      - name: Fetch the Wikimedia chest X-rays
+        run: python tools/fetch_samples.py --only xray-info --dest "$RUNNER_TEMP/samples"
+      - name: Fit the reference statistics
         run: |
           mkdir -p "$RUNNER_TEMP/calibration"
           chmod 777 "$RUNNER_TEMP/calibration"
-          docker run --rm --cpus 3 --memory 6g             -v "$RUNNER_TEMP/samples:/samples:ro"             -v "$RUNNER_TEMP/calibration:/out"             medimg-ai-worker:test             python -m scripts.calibrate_input_check --samples /samples               --calibration /samples/calibration --ct /samples --out /out --report-only
-      - name: Calibration table
+          docker run --rm --cpus 3 --memory 6g \
+            -v "$RUNNER_TEMP/samples:/samples:ro" \
+            -v "$RUNNER_TEMP/calibration:/out" \
+            medimg-ai-worker:test \
+            python -m scripts.fit_cxr_feature_stats --fit /samples/reference/fit \
+            --held-out /samples/reference/held-out \
+            --manifest /samples/reference/manifest.json --out /out
+      - name: Calibration report
+        run: |
+          docker run --rm --cpus 3 --memory 6g \
+            -v "$RUNNER_TEMP/samples:/samples:ro" \
+            -v "$RUNNER_TEMP/calibration:/out" \
+            medimg-ai-worker:test \
+            python -m scripts.calibrate_input_check --samples /samples \
+            --calibration /samples/calibration --ct /samples --info /samples/info \
+            --feature-stats /out/cxr_feature_stats.npz \
+            --held-out-scores /out/held_out_scores.csv --out /out --report-only
+      - name: Calibration tables
         if: always()
         run: |
-          if [ -f "$RUNNER_TEMP/calibration/summary.md" ]; then
-            cat "$RUNNER_TEMP/calibration/summary.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for f in fit.md summary.md; do
+            if [ -f "$RUNNER_TEMP/calibration/$f" ]; then
+              cat "$RUNNER_TEMP/calibration/$f" >> "$GITHUB_STEP_SUMMARY"
+              echo >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: input-check-calibration
-          path: ${{ runner.temp }}/calibration/summary.md
+          path: |
+            ${{ runner.temp }}/calibration/summary.md
+            ${{ runner.temp }}/calibration/fit.md
+            ${{ runner.temp }}/calibration/held_out_scores.csv
+            ${{ runner.temp }}/calibration/cxr_feature_stats.npz
           if-no-files-found: warn
 
   tools:
