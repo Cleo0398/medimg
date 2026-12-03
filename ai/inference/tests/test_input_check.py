@@ -418,3 +418,115 @@ def test_a_lazy_loader_is_used_once(world):
     checker.check(square, box, 300, 300, feats)
     checker.check(square, box, 300, 300, feats)
     assert len(calls) == 1
+
+
+# ------------------------------------------------------------------ three-layer feature set (V2)
+LAYER_DIMS = {"final": 1024, "block3": 1024, "block2": 512}
+
+
+def layer_world(dim: int, seed: int):
+    rng = np.random.default_rng(seed)
+    scales = np.concatenate([np.linspace(5, 2, K), np.full(dim - K, 1.0)])
+    basis, _ = np.linalg.qr(rng.normal(size=(dim, dim)))
+
+    def sample(n: int) -> np.ndarray:
+        return (rng.normal(size=(n, dim)) * scales) @ basis.T
+
+    return sample
+
+
+@pytest.fixture(scope="module")
+def layered():
+    samplers = {name: layer_world(dim, i) for i, (name, dim) in enumerate(LAYER_DIMS.items())}
+    fit = {name: s(500) for name, s in samplers.items()}
+    stats = ic.fit_feature_stats_set(fit, k=K, meta={"weights": WEIGHTS, "mirror_revision": "r"})
+    return samplers, stats
+
+
+def taps_of(samplers, n=1, shift=None):
+    taps = {name: s(n) for name, s in samplers.items()}
+    if shift:
+        taps[shift[0]] = taps[shift[0]] * shift[1]
+    return taps
+
+
+def test_v1_is_the_final_layer_distance(layered):
+    samplers, stats = layered
+    taps = taps_of(samplers)
+    single = ic.feature_distance(taps["final"][0], stats.layers["final"])
+    assert ic.feature_distance_v1(taps["final"][0], stats) == pytest.approx(single)
+
+
+def test_v2_is_about_one_for_the_same_distribution(layered):
+    samplers, stats = layered
+    taps = taps_of(samplers, 100)
+    values = [ic.feature_distance_v2({k: v[i] for k, v in taps.items()}, stats) for i in range(100)]
+    assert 0.8 < float(np.mean(values)) < 1.3
+
+
+def test_v2_is_high_when_one_layer_is_far_off(layered):
+    samplers, stats = layered
+    taps = taps_of(samplers, 20, shift=("block3", 30.0))
+    values = [ic.feature_distance_v2({k: v[i] for k, v in taps.items()}, stats) for i in range(20)]
+    assert float(np.mean(values)) >= 3
+
+
+def test_the_medians_are_stored_per_layer(layered):
+    stats = layered[1]
+    assert set(stats.medians) == set(LAYER_DIMS)
+    assert all(0.5 < m < 2 for m in stats.medians.values())
+
+
+def test_the_set_round_trips_and_is_deterministic(layered, tmp_path):
+    samplers, stats = layered
+    a, b = tmp_path / "a.npz", tmp_path / "b.npz"
+    ic.save_feature_stats_set(stats, a)
+    ic.save_feature_stats_set(stats, b)
+    assert a.read_bytes() == b.read_bytes()
+    loaded = ic.load_feature_stats_set(a, weights=WEIGHTS)
+    taps = {k: v[0] for k, v in taps_of(samplers).items()}
+    assert ic.feature_distance_v2(taps, loaded) == pytest.approx(
+        ic.feature_distance_v2(taps, stats)
+    )
+    assert loaded.medians == pytest.approx(stats.medians)
+    assert loaded.meta["weights"] == WEIGHTS
+
+
+def test_a_set_of_another_model_or_with_bad_shapes_is_refused(layered, tmp_path):
+    import dataclasses
+
+    stats = layered[1]
+    wrong_model = dataclasses.replace(stats, meta={**stats.meta, "weights": "other"})
+    ic.save_feature_stats_set(wrong_model, tmp_path / "w.npz")
+    with pytest.raises(ic.FeatureStatsError, match="weights"):
+        ic.load_feature_stats_set(tmp_path / "w.npz", weights=WEIGHTS)
+    layers = dict(stats.layers)
+    layers["block2"] = dataclasses.replace(layers["block2"], mean=layers["block2"].mean[:-1])
+    ic.save_feature_stats_set(dataclasses.replace(stats, layers=layers), tmp_path / "s.npz")
+    with pytest.raises(ic.FeatureStatsError, match="shape"):
+        ic.load_feature_stats_set(tmp_path / "s.npz", weights=WEIGHTS)
+    with pytest.raises(ic.FeatureStatsError):
+        ic.load_feature_stats_set(tmp_path / "missing.npz", weights=WEIGHTS)
+    pickled = tmp_path / "p.npz"
+    np.savez(pickled, meta=np.array([object()], dtype=object))
+    with pytest.raises(ic.FeatureStatsError):
+        ic.load_feature_stats_set(pickled, weights=WEIGHTS)
+
+
+def test_the_checker_reports_both_distances_without_the_autoencoder(layered):
+    samplers, stats = layered
+    square, box = good_square_and_box()
+    taps = {k: v[0] for k, v in taps_of(samplers).items()}
+    out = CxrInputChecker(None, feature_stats=stats).check(square, box, 300, 300, taps)
+    assert out.signals["featDist"] == pytest.approx(ic.feature_distance_v1(taps["final"], stats))
+    assert out.signals["featDist2"] == pytest.approx(ic.feature_distance_v2(taps, stats))
+    assert "aeError" not in out.signals
+    assert out.status == "OK"  # report-only: the distances change nothing
+
+
+def test_a_set_with_features_of_the_wrong_kind_is_unavailable(layered):
+    square, box = good_square_and_box()
+    out = CxrInputChecker(None, feature_stats=layered[1]).run_safely(
+        square, box, 300, 300, np.zeros(1024)
+    )
+    assert out.status == "UNAVAILABLE"

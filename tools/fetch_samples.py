@@ -16,7 +16,10 @@ files are read (under 10 MB in all), and each one is checked against a SHA-256 p
     python tools/fetch_samples.py --only xray-calibration
                                                    # 12 more NIH X-rays: data/samples/calibration/
     python tools/fetch_samples.py --only xray-reference
-                                                   # 600 + 300 NIH X-rays: data/samples/reference/
+                                                   # 1200 + 600 + 600 NIH X-rays (reference/)
+    python tools/fetch_samples.py --only ct-extra  # the 3 extra CTs of the input check calibration
+    python tools/fetch_samples.py --only web-calibration
+                                                   # 23 Wikimedia Commons files: data/samples/web/
     python tools/fetch_samples.py --only xray-info # 4 non-NIH chest X-rays from Wikimedia Commons
     python tools/fetch_samples.py --only ct        # just the CTs: data/samples/<id>/ct.nii.gz
     python tools/fetch_samples.py --list           # every CT subject with its study type and size
@@ -57,11 +60,16 @@ XRAY_REVISION = "36778e3b0e4f4b4fad31d1728d6190f3eda5b543"
 XRAY_REPO_URL = "https://huggingface.co/datasets/alkzar90/NIH-Chest-X-ray-dataset"
 XRAY_ARCHIVE_URL = f"{XRAY_REPO_URL}/resolve/{XRAY_REVISION}/data/images/images_001.zip"
 XRAY_ARCHIVE_BYTES = 2_010_553_014
+# The second archive of the same revision (patients 1336 to 3923), for the input check's reference.
+XRAY_ARCHIVE_URL_2 = f"{XRAY_REPO_URL}/resolve/{XRAY_REVISION}/data/images/images_002.zip"
+XRAY_ARCHIVE_BYTES_2 = 3_952_086_082
 NIH_URL = "https://nihcc.app.box.com/v/ChestXray-NIHCC"
 NIH_PAPER_DOI = "10.1109/CVPR.2017.369"
 
 # Chosen with --list: together they cover chest and abdomen, and each CT is well under 150 MB.
 DEFAULT_SUBJECTS = ("s0011", "s0965")
+# The extra CTs (rule in extra_ct_subjects, checked against the archive at run time).
+CT_EXTRA_SUBJECTS = ("s0058", "s0223", "s0250")
 MAX_MEMBER_BYTES = 150 * 1024 * 1024
 DEFAULT_DEST = Path(__file__).resolve().parents[1] / "data" / "samples"
 
@@ -774,8 +782,25 @@ def xray_attribution(samples: Sequence[XraySample]) -> str:
     return "\n".join(lines)
 
 
-def fetch_cts(args: argparse.Namespace, open_source: OpenSource, parser: argparse.ArgumentParser):
-    """The CT part: list the subjects (--list) or download the chosen ones."""
+def extra_ct_subjects(subjects: dict[str, Subject]) -> list[str]:
+    """The extra CTs of the input check calibration: the first 3 subjects in `--list` order other
+    than the default two, whose CT is within the size limit."""
+    chosen = [
+        sid
+        for sid in sorted(subjects)
+        if sid not in DEFAULT_SUBJECTS and subjects[sid].ct.uncompressed_size <= MAX_MEMBER_BYTES
+    ]
+    return chosen[:3]
+
+
+def fetch_cts(
+    args: argparse.Namespace,
+    open_source: OpenSource,
+    parser: argparse.ArgumentParser,
+    extra: bool = False,
+):
+    """The CT part: list the subjects (--list) or download the chosen ones. With `extra`, the
+    pinned extra subjects (checked against the rule) and their own attribution file."""
     source = open_source(args.url)
     print(f"reading the central directory of {args.url} ({source.size / 1e9:.2f} GB)")
     subjects = index_subjects(source, read_entries(source))
@@ -785,10 +810,19 @@ def fetch_cts(args: argparse.Namespace, open_source: OpenSource, parser: argpars
             print(f"{sid}  {s.ct.uncompressed_size / 1e6:7.1f} MB  {s.meta.get('study_type', '')}")
         return
 
-    missing = [sid for sid in args.subjects if sid not in subjects]
+    wanted = list(args.subjects)
+    if extra:
+        by_rule = extra_ct_subjects(subjects)
+        if by_rule != list(CT_EXTRA_SUBJECTS):
+            parser.error(
+                f"the extra CT rule gives {', '.join(by_rule)}, the pinned list is "
+                f"{', '.join(CT_EXTRA_SUBJECTS)}"
+            )
+        wanted = list(CT_EXTRA_SUBJECTS)
+    missing = [sid for sid in wanted if sid not in subjects]
     if missing:
         parser.error(f"not in the archive: {', '.join(missing)}")
-    chosen = [subjects[sid] for sid in args.subjects]
+    chosen = [subjects[sid] for sid in wanted]
     for s in chosen:
         if s.ct.uncompressed_size > MAX_MEMBER_BYTES:
             parser.error(f"{s.subject_id} is {s.ct.uncompressed_size / 1e6:.0f} MB (> 150 MB)")
@@ -801,8 +835,9 @@ def fetch_cts(args: argparse.Namespace, open_source: OpenSource, parser: argpars
             continue
         print(f"{s.subject_id}: downloading {s.ct.compressed_size / 1e6:.1f} MB -> {dest}")
         extract_member(source, s.ct, dest)
-    (args.dest / "ATTRIBUTION.md").write_text(attribution(chosen), encoding="utf-8")
-    print(f"wrote {args.dest / 'ATTRIBUTION.md'}")
+    name = "ATTRIBUTION-ct-extra.md" if extra else "ATTRIBUTION.md"
+    (args.dest / name).write_text(attribution(chosen), encoding="utf-8")
+    print(f"wrote {args.dest / name}")
 
 
 def fetch_xrays(
@@ -851,20 +886,18 @@ def fetch_xrays(
 # CRC-32 is checked against the zip directory, and nothing is committed.
 REFERENCE_CSV_URL = f"{XRAY_REPO_URL}/resolve/{XRAY_REVISION}/data/Data_Entry_2017_v2020.csv"
 REFERENCE_CSV_SHA256 = "dc1d2df67fdc1c5a7601d48699cda2b13dc2c4841488b4183dcf04884dbaca11"
-REFERENCE_FIT = 600
-REFERENCE_HELD_OUT = 300
+REFERENCE_FIT = 600  # of images_001: the fit part of the first reference selection
+REFERENCE_HELD_OUT = 300  # of images_001: the held-out part of the first selection (now fit)
+REFERENCE_EXTRA_FIT = 300  # first eligible patients of images_002, added to the fit
+REFERENCE_THRESHOLD = 600  # the next ones: the threshold split
+REFERENCE_TEST = 600  # and the next: the test split
 
 
-def select_reference(
-    csv_text: str,
-    archive_names: set[str],
-    exclude_patients: set[int],
-    fit_cap: int,
-    held_out_cap: int,
-) -> tuple[list[str], list[str]]:
-    """(fit ids, held-out ids): the rows whose image is in the archive, one image per patient (the
-    lowest follow-up number), without the excluded patients, sorted by patient id; every third
-    patient (the 3rd, 6th, ...) is held out, the others fit; each side stops at its cap."""
+def _one_per_patient(
+    csv_text: str, archive_names: set[str], exclude_patients: set[int]
+) -> dict[int, str]:
+    """patient -> image id: the rows whose image is in the archive, the lowest follow-up number of
+    each patient, without the excluded patients."""
     chosen: dict[int, tuple[int, str]] = {}
     for row in csv.DictReader(io.StringIO(csv_text)):
         name = row["Image Index"]
@@ -874,10 +907,24 @@ def select_reference(
         candidate = (int(row["Follow-up #"]), name.removesuffix(".png"))
         if patient not in chosen or candidate < chosen[patient]:
             chosen[patient] = candidate
+    return {patient: image_id for patient, (_, image_id) in chosen.items()}
+
+
+def select_reference(
+    csv_text: str,
+    archive_names: set[str],
+    exclude_patients: set[int],
+    fit_cap: int,
+    held_out_cap: int,
+) -> tuple[list[str], list[str]]:
+    """(fit ids, held-out ids): one image per patient (the lowest follow-up number), without the
+    excluded patients, sorted by patient id; every third patient (the 3rd, 6th, ...) is held out,
+    the others fit; each side stops at its cap."""
+    chosen = _one_per_patient(csv_text, archive_names, exclude_patients)
     fit: list[str] = []
     held: list[str] = []
     for index, patient in enumerate(sorted(chosen)):
-        image_id = chosen[patient][1]
+        image_id = chosen[patient]
         if index % 3 == 2:
             if len(held) < held_out_cap:
                 held.append(image_id)
@@ -886,6 +933,37 @@ def select_reference(
         if len(fit) >= fit_cap and len(held) >= held_out_cap:
             break
     return fit, held
+
+
+def select_reference_sets(
+    csv_text: str,
+    names_1: set[str],
+    names_2: set[str],
+    exclude_patients: set[int],
+    *,
+    fit_cap: int,
+    held_out_cap: int,
+    extra_fit: int,
+    threshold_cap: int,
+    test_cap: int,
+) -> tuple[list[str], list[str], list[str]]:
+    """(fit, threshold split, test split). The fit is the first selection of images_001 (fit and
+    held-out parts) plus the first `extra_fit` eligible patients of images_002 in id order; the
+    next `threshold_cap` and the next `test_cap` patients are the threshold and test splits. A
+    patient is in one split only."""
+    first_fit, first_held = select_reference(
+        csv_text, names_1, exclude_patients, fit_cap, held_out_cap
+    )
+    previous = first_fit + first_held
+    used = {int(image_id[:8]) for image_id in previous}
+    chosen = _one_per_patient(csv_text, names_2, exclude_patients)
+    fresh = [chosen[p] for p in sorted(chosen) if p not in used]
+    end_threshold = extra_fit + threshold_cap
+    return (
+        previous + fresh[:extra_fit],
+        fresh[extra_fit:end_threshold],
+        fresh[end_threshold : end_threshold + test_cap],
+    )
 
 
 def _reference_csv(folder: Path, fetch: Callable[..., bytes]) -> str:
@@ -919,53 +997,78 @@ def _member_present(path: Path, entry: ZipEntry) -> bool:
     return crc == entry.crc32
 
 
+def _check_archive(source: RangeSource, url: str, expected: int, default_url: str) -> None:
+    if url == default_url and source.size != expected:
+        raise XrayFetchError(
+            f"the pinned revision is no longer served (archive is {source.size} bytes, "
+            f"expected {expected})"
+        )
+
+
 def fetch_reference(
     args: argparse.Namespace,
     open_source: OpenSource,
     xray_bytes: int,
     fetch: Callable[..., bytes],
 ) -> int:
-    """`--only xray-reference`: data/samples/reference/{fit,held-out}/nih-<id>.png and
-    manifest.json. Returns 1 (after printing why and the URL) on any failure."""
+    """`--only xray-reference`: data/samples/reference/{fit,threshold,test}/nih-<id>.png and
+    manifest.json, from images_001 and images_002. Returns 1 (after printing why and the URL) on
+    any failure."""
     folder = args.dest / "reference"
+    url_1, url_2 = args.xray_url, args.xray_url_2
     try:
         csv_text = _reference_csv(folder, fetch)
-        source = open_source(args.xray_url)
-        if args.xray_url == XRAY_ARCHIVE_URL and source.size != xray_bytes:
-            raise XrayFetchError(
-                f"the pinned revision is no longer served (archive is {source.size} bytes, "
-                f"expected {xray_bytes})"
-            )
-        print(f"reading the central directory of {args.xray_url}")
-        by_name = {e.name.rsplit("/", 1)[-1]: e for e in read_entries(source)}
+        sources = {}
+        members: dict[str, tuple[RangeSource, ZipEntry]] = {}
+        names: list[set[str]] = []
+        for url, expected, default in (
+            (url_1, xray_bytes, XRAY_ARCHIVE_URL),
+            (url_2, XRAY_ARCHIVE_BYTES_2, XRAY_ARCHIVE_URL_2),
+        ):
+            source = open_source(url)
+            _check_archive(source, url, expected, default)
+            print(f"reading the central directory of {url}")
+            by_name = {e.name.rsplit("/", 1)[-1]: e for e in read_entries(source)}
+            sources[url] = source
+            names.append(set(by_name))
+            for name, entry in by_name.items():
+                members.setdefault(name, (source, entry))
         exclude = {int(s.image_id[:8]) for s in (*XRAY_SAMPLES, *XRAY_CALIBRATION)}
-        fit, held = select_reference(
-            csv_text, set(by_name), exclude, REFERENCE_FIT, REFERENCE_HELD_OUT
+        fit, threshold, test = select_reference_sets(
+            csv_text,
+            names[0],
+            names[1],
+            exclude,
+            fit_cap=REFERENCE_FIT,
+            held_out_cap=REFERENCE_HELD_OUT,
+            extra_fit=REFERENCE_EXTRA_FIT,
+            threshold_cap=REFERENCE_THRESHOLD,
+            test_cap=REFERENCE_TEST,
         )
-        for split, ids in (("fit", fit), ("held-out", held)):
+        splits = {"fit": fit, "threshold": threshold, "test": test}
+        for split, ids in splits.items():
             (folder / split).mkdir(parents=True, exist_ok=True)
             fetched = 0
             for image_id in ids:
-                entry = by_name[f"{image_id}.png"]
+                source, entry = members[f"{image_id}.png"]
                 target = folder / split / f"nih-{image_id}.png"
                 if not _member_present(target, entry):
                     extract_member(source, entry, target)  # checks size and CRC-32
                     fetched += 1
             print(f"{split}: {len(ids)} images ({fetched} downloaded)")
-        ids_json = json.dumps({"fit": fit, "held_out": held}, sort_keys=True, separators=(",", ":"))
+        ids_json = json.dumps(splits, sort_keys=True, separators=(",", ":"))
         manifest = {
             "revision": XRAY_REVISION,
-            "archive_bytes": xray_bytes,
+            "archive_bytes": {"images_001": xray_bytes, "images_002": XRAY_ARCHIVE_BYTES_2},
             "csv_sha256": REFERENCE_CSV_SHA256,
             "ids_sha256": hashlib.sha256(ids_json.encode()).hexdigest(),
-            "fit": fit,
-            "held_out": held,
+            **splits,
         }
         (folder / "manifest.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
     except (OSError, ZipFormatError, XrayFetchError, DownloadError) as exc:
-        print(f"error: X-ray reference images: {exc} ({args.xray_url})", file=sys.stderr)
+        print(f"error: X-ray reference images: {exc} ({url_1}, {url_2})", file=sys.stderr)
         return 1
     return 0
 
@@ -986,6 +1089,7 @@ class WikiImage:
     view: str
     size: int
     sha256: str
+    kind: str = ""  # only the calibration list (WEB_IMAGES) sorts its files into kinds
 
 
 _CC0 = "https://creativecommons.org/publicdomain/zero/1.0/"
@@ -1047,22 +1151,338 @@ WIKIMEDIA_IMAGES = (
 )
 
 
-def fetch_wikimedia(
-    dest: Path,
+_BY_SA_3 = "https://creativecommons.org/licenses/by-sa/3.0/"
+_BY_2 = "https://creativecommons.org/licenses/by/2.0/"
+_BY_3 = "https://creativecommons.org/licenses/by/3.0/"
+_PD = "https://creativecommons.org/publicdomain/mark/1.0/"
+
+# The input check's fresh calibration images (fixed before the run; none is dropped after it):
+# 6 more non-NIH chest X-rays, 3 radiographs of other body parts (information), and 14 photos and
+# screenshots that are not chest X-rays. Free licences only. Wikimedia throttles originals (HTTP
+# 429, Retry-After 600 s) and asks clients for its standard thumbnail sizes, so each URL is the
+# thumbnail of the Commons file (the width is the largest standard size within the original),
+# pinned by SHA-256 like the originals above.
+WEB_IMAGES = (
+    WikiImage(
+        "chest-1.jpg",
+        "File:Chest x-ray - posteroanterior view.jpg",
+        _COMMONS + "Chest_x-ray_-_posteroanterior_view.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9e/Chest_x-ray_-_posteroanterior_view.jpg/1280px-Chest_x-ray_-_posteroanterior_view.jpg",
+        "O'Dea",
+        "CC BY-SA 3.0",
+        _BY_SA_3,
+        "PA",
+        247_983,
+        "101d4f824eeee4c246ec1a6fd3c2a77166a53383d50a2b20d58d35c4f5b9e4dd",
+        "chest",
+    ),
+    WikiImage(
+        "chest-2.jpg",
+        "File:Chest radiograph in influensa and H influenzae, posteroanterior.jpg",
+        _COMMONS + "Chest_radiograph_in_influensa_and_H_influenzae,_posteroanterior.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/d/da/Chest_radiograph_in_influensa_and_H_influenzae%2C_posteroanterior.jpg/960px-Chest_radiograph_in_influensa_and_H_influenzae%2C_posteroanterior.jpg",
+        "Mikael Häggström",
+        "CC0",
+        _CC0,
+        "PA",
+        240_184,
+        "c4c8df3cd8891bd0de831a14030b582f9030d68757f3b6ad5c75e40d3912bd45",
+        "chest",
+    ),
+    WikiImage(
+        "chest-3.jpg",
+        "File:Mitralklappenverkalkungen 80M - CR pa - 001.jpg",
+        _COMMONS + "Mitralklappenverkalkungen_80M_-_CR_pa_-_001.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b3/Mitralklappenverkalkungen_80M_-_CR_pa_-_001.jpg/960px-Mitralklappenverkalkungen_80M_-_CR_pa_-_001.jpg",
+        "Hellerhoff",
+        "CC BY-SA 4.0",
+        _BY_SA_4,
+        "PA",
+        131_070,
+        "7b38c1a08785a92e9ca72f2d019454a9a5b1a578cea698424e2be9b8d0635bab",
+        "chest",
+    ),
+    WikiImage(
+        "chest-4.jpg",
+        "File:Ablatio mammae rechts 46W - CR pa - 001.jpg",
+        _COMMONS + "Ablatio_mammae_rechts_46W_-_CR_pa_-_001.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b4/Ablatio_mammae_rechts_46W_-_CR_pa_-_001.jpg/960px-Ablatio_mammae_rechts_46W_-_CR_pa_-_001.jpg",
+        "Hellerhoff",
+        "CC BY-SA 4.0",
+        _BY_SA_4,
+        "PA",
+        154_633,
+        "c1b34e3643506dec38dbf90667512fb645ddcbdb5afbdd2a71113164b7d5c403",
+        "chest",
+    ),
+    WikiImage(
+        "chest-5.jpg",
+        "File:Covid-19-Pneumonie im Roentgen-Thorax 56W - CR pa - 001.jpg",
+        _COMMONS + "Covid-19-Pneumonie_im_Roentgen-Thorax_56W_-_CR_pa_-_001.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e1/Covid-19-Pneumonie_im_Roentgen-Thorax_56W_-_CR_pa_-_001.jpg/960px-Covid-19-Pneumonie_im_Roentgen-Thorax_56W_-_CR_pa_-_001.jpg",
+        "Hellerhoff",
+        "CC BY-SA 4.0",
+        _BY_SA_4,
+        "PA",
+        147_086,
+        "43483eefa386725db2ac9d013a2a30a1b271e0112c6809ba39939a65a647f227",
+        "chest",
+    ),
+    WikiImage(
+        "chest-6.jpg",
+        "File:Verschlusssystem fuer PFO-ASD-Verschluss im Thorax-Roentgenbild 54W - CR pa "
+        "- 001.jpg",
+        _COMMONS
+        + "Verschlusssystem_fuer_PFO-ASD-Verschluss_im_Thorax-Roentgenbild_54W_-_CR_pa_-_001.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/9/95/Verschlusssystem_fuer_PFO-ASD-Verschluss_im_Thorax-Roentgenbild_54W_-_CR_pa_-_001.jpg/1280px-Verschlusssystem_fuer_PFO-ASD-Verschluss_im_Thorax-Roentgenbild_54W_-_CR_pa_-_001.jpg",
+        "Hellerhoff",
+        "CC BY-SA 4.0",
+        _BY_SA_4,
+        "PA",
+        228_196,
+        "06ba6b9dda068bdcdf4e295879120ea0edb24574d4745525939c4d72c63ab7ab",
+        "chest",
+    ),
+    WikiImage(
+        "other-body-1.jpg",
+        "File:Tuberculum adductorium 59M - CR ap - 001.jpg",
+        _COMMONS + "Tuberculum_adductorium_59M_-_CR_ap_-_001.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fd/Tuberculum_adductorium_59M_-_CR_ap_-_001.jpg/500px-Tuberculum_adductorium_59M_-_CR_ap_-_001.jpg",
+        "Hellerhoff",
+        "CC BY-SA 4.0",
+        _BY_SA_4,
+        "AP",
+        66_693,
+        "4a6ba950d5329a849c49e65320b176ca35109f3e1e98130565aff70f7b9f67fb",
+        "other-body",
+    ),
+    WikiImage(
+        "other-body-2.jpg",
+        "File:Oblique hand radiograph showing tumoral calcinosis.jpg",
+        _COMMONS + "Oblique_hand_radiograph_showing_tumoral_calcinosis.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/Oblique_hand_radiograph_showing_tumoral_calcinosis.jpg/960px-Oblique_hand_radiograph_showing_tumoral_calcinosis.jpg",
+        "Jto410",
+        "CC BY-SA 3.0",
+        _BY_SA_3,
+        "",
+        106_978,
+        "c6df342954f7ae2a68d5f723ed1681b4ece990c5a4cfb76f685bf6e595002dd4",
+        "other-body",
+    ),
+    WikiImage(
+        "other-body-3.jpg",
+        "File:X-Ray Skull.jpg",
+        _COMMONS + "X-Ray_Skull.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8f/X-Ray_Skull.jpg/1280px-X-Ray_Skull.jpg",
+        "Mnolf",
+        "CC BY-SA 3.0",
+        _BY_SA_3,
+        "",
+        373_898,
+        "f5828899605bca073339cad9e73a867a1407e585891311a848048588481c8d79",
+        "other-body",
+    ),
+    WikiImage(
+        "animal-1.jpg",
+        "File:IcelandicHorseInWinter.jpg",
+        _COMMONS + "IcelandicHorseInWinter.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/IcelandicHorseInWinter.jpg/1280px-IcelandicHorseInWinter.jpg",
+        "Andreas Tille",
+        "CC BY-SA 3.0",
+        _BY_SA_3,
+        "",
+        298_339,
+        "43bae77b917f13aff4a4cc2c5ad15a655a31e3ea2a92e6fc29b75aaeb91ea54d",
+        "animal",
+    ),
+    WikiImage(
+        "animal-2.jpg",
+        "File:Sleepy Tawny owl - geograph.org.uk - 4329280.jpg",
+        _COMMONS + "Sleepy_Tawny_owl_-_geograph.org.uk_-_4329280.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2b/Sleepy_Tawny_owl_-_geograph.org.uk_-_4329280.jpg/960px-Sleepy_Tawny_owl_-_geograph.org.uk_-_4329280.jpg",
+        "Pauline E",
+        "CC BY-SA 2.0",
+        _BY_SA_2,
+        "",
+        243_904,
+        "d9fc983642f1f09a951e77ce63c37ce0802af02124d65f2f1d5bafd7f789c4e0",
+        "animal",
+    ),
+    WikiImage(
+        "animal-3.jpg",
+        "File:Red Fox (Vulpes vulpes) (4).jpg",
+        _COMMONS + "Red_Fox_(Vulpes_vulpes)_(4).jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8b/Red_Fox_%28Vulpes_vulpes%29_%284%29.jpg/1280px-Red_Fox_%28Vulpes_vulpes%29_%284%29.jpg",
+        "Ken Billington",
+        "CC BY-SA 3.0",
+        _BY_SA_3,
+        "",
+        510_638,
+        "77b15c68b4099ada35d7bdd7c5967e031bea3fdc32c7e4ab0e661df1cbfa60c6",
+        "animal",
+    ),
+    WikiImage(
+        "people-1.jpg",
+        "File:Albert Einstein photo 1921.jpg",
+        _COMMONS + "Albert_Einstein_photo_1921.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Albert_Einstein_photo_1921.jpg/500px-Albert_Einstein_photo_1921.jpg",
+        "Underwood and Underwood, New York",
+        "Public domain",
+        _PD,
+        "",
+        60_794,
+        "db42524af1605050d21b9d76ae37c81cfedf03d9683d0ada589bebbb8f2fd0a0",
+        "people",
+    ),
+    WikiImage(
+        "people-2.jpg",
+        "File:Marie Curie c. 1920s - original.jpg",
+        _COMMONS + "Marie_Curie_c._1920s_-_original.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/9/97/Marie_Curie_c._1920s_-_original.jpg/1280px-Marie_Curie_c._1920s_-_original.jpg",
+        "Henri Manuel",
+        "Public domain",
+        _PD,
+        "",
+        417_883,
+        "667ed0d7c430cbd6405f1bb81be57201616e3d7247bd5a4bfad0dd476ffd2c38",
+        "people",
+    ),
+    WikiImage(
+        "people-3.jpg",
+        "File:Official portrait of Barack Obama (1).jpg",
+        _COMMONS + "Official_portrait_of_Barack_Obama_(1).jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/0/04/Official_portrait_of_Barack_Obama_%281%29.jpg/1280px-Official_portrait_of_Barack_Obama_%281%29.jpg",
+        "Pete Souza",
+        "CC BY 3.0",
+        _BY_3,
+        "",
+        259_335,
+        "93bed579b14b72ec8a865bcb57a6f739d47e2cb81ad31c92a38abb5be79b7932",
+        "people",
+    ),
+    WikiImage(
+        "place-1.jpg",
+        "File:Matterhorn from Klein Matterhorn.jpg",
+        _COMMONS + "Matterhorn_from_Klein_Matterhorn.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6e/Matterhorn_from_Klein_Matterhorn.jpg/960px-Matterhorn_from_Klein_Matterhorn.jpg",
+        "simonsimages",
+        "CC BY 2.0",
+        _BY_2,
+        "",
+        340_062,
+        "5506a4f317516b749eafe220dcb7002c26c83a23ff7924d15b4893f968927cc3",
+        "place",
+    ),
+    WikiImage(
+        "place-2.jpg",
+        "File:Golden Gate Bridge Yang Ming Line.jpg",
+        _COMMONS + "Golden_Gate_Bridge_Yang_Ming_Line.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ac/Golden_Gate_Bridge_Yang_Ming_Line.jpg/1280px-Golden_Gate_Bridge_Yang_Ming_Line.jpg",
+        "Cary Bass",
+        "CC BY-SA 3.0",
+        _BY_SA_3,
+        "",
+        240_990,
+        "36b598b2e5d827d9851c36be1e224bf9c42f246e22276f3b55f6b4db65efef5f",
+        "place",
+    ),
+    WikiImage(
+        "place-3.jpg",
+        "File:Marie-Curie-Oberschule-Berlin-Wilmersdorf-12-2017.jpg",
+        _COMMONS + "Marie-Curie-Oberschule-Berlin-Wilmersdorf-12-2017.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/7/76/Marie-Curie-Oberschule-Berlin-Wilmersdorf-12-2017.jpg/1280px-Marie-Curie-Oberschule-Berlin-Wilmersdorf-12-2017.jpg",
+        "Gunnar Klack",
+        "CC BY-SA 4.0",
+        _BY_SA_4,
+        "",
+        585_779,
+        "b3c2c90d7b24400b562508dc0adb726915a400397dee100524c8a8f00f98b1a4",
+        "place",
+    ),
+    WikiImage(
+        "object-1.jpg",
+        "File:Violin MET 255844.jpg",
+        _COMMONS + "Violin_MET_255844.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/4/44/Violin_MET_255844.jpg/500px-Violin_MET_255844.jpg",
+        "Joachim Tielke (The Metropolitan Museum of Art)",
+        "CC0",
+        _CC0,
+        "",
+        60_985,
+        "d97283dc7e5e9e5278e0e221b053acd6f91958f47ed25a344897ad180d0a875e",
+        "object",
+    ),
+    WikiImage(
+        "object-2.jpg",
+        "File:Teapot with arabesque design, British Museum.jpg",
+        _COMMONS + "Teapot_with_arabesque_design,_British_Museum.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4d/Teapot_with_arabesque_design%2C_British_Museum.jpg/1280px-Teapot_with_arabesque_design%2C_British_Museum.jpg",
+        "14GTR",
+        "CC0",
+        _CC0,
+        "",
+        356_919,
+        "3b6370ccd6f1abf591e465bd61925d8edd559671595b8ea76c755368bdaaca37",
+        "object",
+    ),
+    WikiImage(
+        "object-3.jpg",
+        "File:Abandoned Bicycle on Norfolk Coastal Path - geograph.org.uk - 4149374.jpg",
+        _COMMONS + "Abandoned_Bicycle_on_Norfolk_Coastal_Path_-_geograph.org.uk_-_4149374.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/9/99/Abandoned_Bicycle_on_Norfolk_Coastal_Path_-_geograph.org.uk_-_4149374.jpg/1280px-Abandoned_Bicycle_on_Norfolk_Coastal_Path_-_geograph.org.uk_-_4149374.jpg",
+        "Kim Fyson",
+        "CC BY-SA 2.0",
+        _BY_SA_2,
+        "",
+        572_166,
+        "2a8e1fcd98983b1ec7192eb6af4a8d00dbf8e4e452dc057817f2d8a3f189b2f0",
+        "object",
+    ),
+    WikiImage(
+        "screenshot-1.png",
+        "File:TECOC on Linux.png",
+        _COMMONS + "TECOC_on_Linux.png",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/1/17/TECOC_on_Linux.png/960px-TECOC_on_Linux.png",
+        "Morn",
+        "CC0",
+        _CC0,
+        "",
+        344_925,
+        "4c9b22deea1c0febe172d7e3bf9881b2f2da281c9254227d1a257dff061e4586",
+        "screenshot",
+    ),
+    WikiImage(
+        "screenshot-2.png",
+        "File:Emacs-linux-console.png",
+        _COMMONS + "Emacs-linux-console.png",
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/3/36/Emacs-linux-console.png/1280px-Emacs-linux-console.png",
+        "OMPIRE",
+        "CC BY-SA 4.0",
+        _BY_SA_4,
+        "",
+        173_862,
+        "9b23a559297e0637c17aa4bcd019d780d26fb5661ca0806d87e0b3ca7e51f389",
+        "screenshot",
+    ),
+)
+
+
+def _fetch_commons(
+    folder: Path,
     fetch: Callable[..., bytes],
-    images: Sequence[WikiImage] = WIKIMEDIA_IMAGES,
-    pause: float = 2.0,
-    sleep: Callable[[float], None] = time.sleep,
-) -> int:
-    """`--only xray-info`: data/samples/info/<file> and sources.json (the attribution of every
-    image that is there). Information only: a file that cannot be fetched or does not match its
-    SHA-256 is skipped with a note, and the exit code stays 0."""
-    folder = dest / "info"
+    images: Sequence[WikiImage],
+    pause: float,
+    sleep: Callable[[float], None],
+    by_kind: bool,
+) -> None:
+    """Download each image to `folder` (or `folder/<kind>`), check its SHA-256, and write
+    `sources.json` with the attribution of every image that is there. A file that cannot be
+    fetched or does not match is skipped with a note naming the URL; nothing is raised."""
     folder.mkdir(parents=True, exist_ok=True)
     available: list[WikiImage] = []
     first = True
     for image in images:
-        path = folder / image.file
+        path = folder / image.kind / image.file if by_kind else folder / image.file
         try:
             if not (path.is_file() and sha256_file(path) == image.sha256):
                 if not first:
@@ -1072,6 +1492,7 @@ def fetch_wikimedia(
                 actual = hashlib.sha256(data).hexdigest()
                 if actual != image.sha256:
                     raise ValueError(f"SHA-256 is {actual}, pinned {image.sha256}")
+                path.parent.mkdir(parents=True, exist_ok=True)
                 partial = path.with_name(path.name + ".part")
                 try:
                     partial.write_bytes(data)
@@ -1081,9 +1502,10 @@ def fetch_wikimedia(
             available.append(image)
         except Exception as exc:  # information rows must never fail the job
             print(f"note: skipped {image.file} ({exc}) {image.url}", file=sys.stderr)
-    sources = [
-        {
-            "file": i.file,
+    sources = []
+    for i in available:
+        entry = {
+            "file": f"{i.kind}/{i.file}" if by_kind else i.file,
             "title": i.title,
             "page": i.page,
             "author": i.author,
@@ -1092,12 +1514,40 @@ def fetch_wikimedia(
             "view": i.view,
             "sha256": i.sha256,
         }
-        for i in available
-    ]
+        if by_kind:
+            entry["kind"] = i.kind
+        sources.append(entry)
     (folder / "sources.json").write_text(
         json.dumps(sources, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
-    print(f"{len(available)} of {len(images)} Wikimedia images available in {folder}")
+    print(f"{len(available)} of {len(images)} Commons images available in {folder}")
+
+
+def fetch_wikimedia(
+    dest: Path,
+    fetch: Callable[..., bytes],
+    images: Sequence[WikiImage] = WIKIMEDIA_IMAGES,
+    pause: float = 2.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """`--only xray-info`: data/samples/info/<file> and sources.json (4 non-NIH chest X-rays).
+    Information only: the exit code stays 0."""
+    _fetch_commons(dest / "info", fetch, images, pause, sleep, by_kind=False)
+    return 0
+
+
+def fetch_web(
+    dest: Path,
+    fetch: Callable[..., bytes],
+    images: Sequence[WikiImage] | None = None,
+    pause: float = 2.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """`--only web-calibration`: data/samples/web/<kind>/<file> and sources.json (photos,
+    screenshots, 6 more non-NIH chest X-rays and 3 other-body radiographs). Information only: a
+    missing file is skipped with a note and the exit code stays 0."""
+    chosen = WEB_IMAGES if images is None else images
+    _fetch_commons(dest / "web", fetch, chosen, pause, sleep, by_kind=True)
     return 0
 
 
@@ -1112,9 +1562,18 @@ def main(
     parser.add_argument("--dest", type=Path, default=DEFAULT_DEST)
     parser.add_argument("--url", default=ARCHIVE_URL, help="CT archive")
     parser.add_argument("--xray-url", default=XRAY_ARCHIVE_URL, help="X-ray archive")
+    parser.add_argument("--xray-url-2", default=XRAY_ARCHIVE_URL_2, help="second X-ray archive")
     parser.add_argument(
         "--only",
-        choices=("ct", "xray", "xray-calibration", "xray-reference", "xray-info"),
+        choices=(
+            "ct",
+            "ct-extra",
+            "xray",
+            "xray-calibration",
+            "xray-reference",
+            "xray-info",
+            "web-calibration",
+        ),
         help="fetch just one kind (default: the CTs and the samples' X-rays)",
     )
     parser.add_argument("--list", action="store_true", help="list CT subjects and exit")
@@ -1124,6 +1583,11 @@ def main(
         fetch_cts(args, open_source, parser)
         if args.list:
             return 0
+    if args.only == "ct-extra":
+        fetch_cts(args, open_source, parser, extra=True)
+        return 0
+    if args.only == "web-calibration":
+        return fetch_web(args.dest, fetch_bytes_fn)
     if args.only == "xray-reference":
         return fetch_reference(args, open_source, xray_bytes, fetch_bytes_fn)
     if args.only == "xray-info":

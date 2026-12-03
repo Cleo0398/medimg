@@ -657,91 +657,160 @@ class SelectReferenceTest(unittest.TestCase):
         self.assertEqual(a, b)
 
 
+class SelectReferenceSetsTest(unittest.TestCase):
+    def sets(self, names_1, names_2, exclude=(), **caps):
+        patients = range(1, 200)
+        defaults = {
+            "fit_cap": 6,
+            "held_out_cap": 3,
+            "extra_fit": 4,
+            "threshold_cap": 8,
+            "test_cap": 8,
+        }
+        defaults.update(caps)
+        return fs.select_reference_sets(
+            make_csv(patients, (0,)), names_1, names_2, set(exclude), **defaults
+        )
+
+    def test_previous_ids_go_to_fit_and_the_new_patients_follow_in_id_order(self):
+        names_1 = archive_names(range(1, 13), (0,))
+        names_2 = archive_names(range(101, 131), (0,))
+        fit, threshold, test = self.sets(names_1, names_2, exclude={5})
+        previous_fit, previous_held = fs.select_reference(
+            make_csv(range(1, 200), (0,)), names_1, {5}, 6, 3
+        )
+        self.assertEqual(fit[:9], previous_fit + previous_held)
+        ordered = [f"{p:08d}_000" for p in range(101, 131)]
+        self.assertEqual(fit[9:], ordered[:4])
+        self.assertEqual(threshold, ordered[4:12])
+        self.assertEqual(test, ordered[12:20])
+
+    def test_the_splits_are_disjoint_by_patient_and_deterministic(self):
+        names_1 = archive_names(range(1, 13), (0, 1))
+        names_2 = archive_names(range(101, 131), (0, 1))
+        fit, threshold, test = self.sets(names_1, names_2)
+        patients = [i[:8] for i in fit + threshold + test]
+        self.assertEqual(len(patients), len(set(patients)))
+        self.assertEqual((fit, threshold, test), self.sets(names_1, names_2))
+
+    def test_a_patient_chosen_from_the_first_archive_is_not_chosen_again(self):
+        names_1 = archive_names(range(1, 10), (0,))
+        names_2 = archive_names(range(1, 40), (1,))  # patients 1-9 also have images in archive 2
+        fit, threshold, test = self.sets(names_1, names_2)
+        used_in_1 = {i[:8] for i in fit[:9]}
+        later = {i[:8] for i in fit[9:] + threshold + test}
+        self.assertFalse(used_in_1 & later)
+
+    def test_excluded_patients_and_caps(self):
+        names_1 = archive_names(range(1, 13), (0,))
+        names_2 = archive_names(range(101, 131), (0,))
+        fit, threshold, test = self.sets(names_1, names_2, exclude={101, 102}, threshold_cap=3)
+        self.assertNotIn("00000101_000", fit + threshold + test)
+        self.assertEqual(len(threshold), 3)
+
+
 class FetchReferenceTest(unittest.TestCase):
+    CAPS = (("REFERENCE_FIT", 6), ("REFERENCE_HELD_OUT", 3), ("REFERENCE_EXTRA_FIT", 4),
+            ("REFERENCE_THRESHOLD", 8), ("REFERENCE_TEST", 8))  # fmt: skip
+
     def setUp(self):
-        self.patients = range(1, 31)
-        self.images = {f"{p:08d}_000": f"PNG {p}".encode() * 20 for p in self.patients}
-        self.csv = make_csv(self.patients, (0,)).encode()
-        self.zip = make_xray_zip(self.images)
-        for name, mod in (
+        self.p1, self.p2 = range(1, 13), range(101, 131)
+        self.images_1 = {f"{p:08d}_000": f"PNG {p}".encode() * 20 for p in self.p1}
+        self.images_2 = {f"{p:08d}_000": f"PNG {p}".encode() * 20 for p in self.p2}
+        self.csv = make_csv(range(1, 200), (0,)).encode()
+        self.zip_1 = make_xray_zip(self.images_1)
+        self.zip_2 = make_xray_zip(self.images_2)
+        mods = [
             ("XRAY_SAMPLES", ()),
             ("XRAY_CALIBRATION", (make_sample("00000005_000", b"x"),)),
             ("REFERENCE_CSV_SHA256", hashlib.sha256(self.csv).hexdigest()),
-            ("REFERENCE_FIT", 600),
-            ("REFERENCE_HELD_OUT", 300),
-        ):
-            patcher = mock.patch.object(fs, name, mod)
+            *self.CAPS,
+        ]
+        for name, value in mods:
+            patcher = mock.patch.object(fs, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dest = Path(tmp.name)
         self.opened: list[str] = []
-        self.source = fs.BytesSource(self.zip)
+        self.sources = {
+            fs.XRAY_ARCHIVE_URL: fs.BytesSource(self.zip_1),
+            fs.XRAY_ARCHIVE_URL_2: fs.BytesSource(self.zip_2),
+        }
+        self.sizes = {fs.XRAY_ARCHIVE_URL: len(self.zip_1), fs.XRAY_ARCHIVE_URL_2: len(self.zip_2)}
 
     def open_source(self, url: str):
         self.opened.append(url)
-        return self.source
+        return self.sources[url]
 
     def fetch_csv(self, url: str, **kwargs) -> bytes:
         self.assertEqual(url, fs.REFERENCE_CSV_URL)
         return self.csv
 
-    def run_main(self, fetch=None, xray_bytes=None):
+    def run_main(self, fetch=None):
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with (
+            mock.patch.object(fs, "XRAY_ARCHIVE_BYTES", self.sizes[fs.XRAY_ARCHIVE_URL]),
+            mock.patch.object(fs, "XRAY_ARCHIVE_BYTES_2", self.sizes[fs.XRAY_ARCHIVE_URL_2]),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
             code = fs.main(
                 ["--dest", str(self.dest), "--only", "xray-reference"],
                 open_source=self.open_source,
-                xray_bytes=len(self.zip) if xray_bytes is None else xray_bytes,
+                xray_bytes=self.sizes[fs.XRAY_ARCHIVE_URL],
                 fetch_bytes_fn=fetch or self.fetch_csv,
             )
         return code, out.getvalue(), err.getvalue()
 
-    def test_writes_the_split_folders_and_the_manifest(self):
-        code, _, _ = self.run_main()
-        self.assertEqual(code, 0)
-        fit = sorted((self.dest / "reference" / "fit").glob("nih-*.png"))
-        held = sorted((self.dest / "reference" / "held-out").glob("nih-*.png"))
-        self.assertEqual((len(fit), len(held)), (20, 9))  # 29 patients: patient 5 is excluded
-        self.assertFalse((self.dest / "reference" / "fit" / "nih-00000005_000.png").exists())
-        sample = fit[0]
-        self.assertEqual(sample.read_bytes(), self.images[sample.stem.removeprefix("nih-")])
+    def ids(self, split: str) -> list[str]:
+        folder = self.dest / "reference" / split
+        return sorted(p.stem.removeprefix("nih-") for p in folder.glob("nih-*.png"))
+
+    def test_writes_the_three_split_folders_and_the_manifest(self):
+        code, _, err = self.run_main()
+        self.assertEqual(code, 0, err)
+        fit, threshold, test = self.ids("fit"), self.ids("threshold"), self.ids("test")
+        self.assertEqual((len(fit), len(threshold), len(test)), (13, 8, 8))
+        self.assertNotIn("00000005_000", fit)
+        ordered = [f"{p:08d}_000" for p in self.p2]
+        self.assertEqual(threshold, ordered[4:12])
+        self.assertEqual(test, ordered[12:20])
+        one = self.dest / "reference" / "threshold" / f"nih-{threshold[0]}.png"
+        self.assertEqual(one.read_bytes(), self.images_2[threshold[0]])
         manifest = json.loads((self.dest / "reference" / "manifest.json").read_text())
         self.assertEqual(manifest["revision"], fs.XRAY_REVISION)
         self.assertEqual(manifest["csv_sha256"], hashlib.sha256(self.csv).hexdigest())
-        self.assertEqual(len(manifest["fit"]), 20)
-        self.assertEqual(len(manifest["held_out"]), 9)
+        self.assertEqual(sorted(manifest["fit"]), fit)
+        self.assertEqual(manifest["threshold"], threshold)
+        self.assertEqual(manifest["test"], test)
         expected = hashlib.sha256(
             json.dumps(
-                {"fit": manifest["fit"], "held_out": manifest["held_out"]},
+                {k: manifest[k] for k in ("fit", "threshold", "test")},
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
         self.assertEqual(manifest["ids_sha256"], expected)
-        self.assertEqual(self.opened, [fs.XRAY_ARCHIVE_URL])
+        self.assertEqual(self.opened, [fs.XRAY_ARCHIVE_URL, fs.XRAY_ARCHIVE_URL_2])
 
-    def test_the_caps_hold(self):
-        with (
-            mock.patch.object(fs, "REFERENCE_FIT", 6),
-            mock.patch.object(fs, "REFERENCE_HELD_OUT", 3),
-        ):
-            code, _, _ = self.run_main()
-        self.assertEqual(code, 0)
-        self.assertEqual(len(list((self.dest / "reference" / "fit").glob("*.png"))), 6)
-        self.assertEqual(len(list((self.dest / "reference" / "held-out").glob("*.png"))), 3)
+    def test_the_splits_do_not_share_a_patient(self):
+        self.run_main()
+        everything = self.ids("fit") + self.ids("threshold") + self.ids("test")
+        self.assertEqual(len({i[:8] for i in everything}), len(everything))
 
     def test_a_second_run_downloads_no_image_again(self):
         self.run_main()
         reads: list[int] = []
-        original = self.source.stream
+        for source in self.sources.values():
+            original = source.stream
 
-        def counting(offset, length):
-            reads.append(length)
-            return original(offset, length)
+            def counting(offset, length, original=original):
+                reads.append(length)
+                return original(offset, length)
 
-        self.source.stream = counting  # type: ignore[method-assign]
+            source.stream = counting  # type: ignore[method-assign]
         code, _, _ = self.run_main()
         self.assertEqual(code, 0)
         self.assertEqual(reads, [])
@@ -752,19 +821,40 @@ class FetchReferenceTest(unittest.TestCase):
         self.assertIn("checksum", err)
         self.assertFalse((self.dest / "reference" / "fit").exists())
 
-    def test_a_crc_mismatch_raises_and_leaves_no_partial_file(self):
-        entry = fs.find_xray_members(
-            fs.read_entries(self.source), [make_sample("00000001_000", b"x")]
-        )["00000001_000"]
-        data = bytearray(self.zip)
-        data[fs.data_offset(self.source, entry)] ^= 0xFF
-        self.source = fs.BytesSource(bytes(data))
-        code, _, err = self.run_main(xray_bytes=len(data))
+    def test_a_crc_mismatch_in_either_archive_raises_and_leaves_no_partial_file(self):
+        for url, images, zipped in (
+            (fs.XRAY_ARCHIVE_URL, self.images_1, self.zip_1),
+            (fs.XRAY_ARCHIVE_URL_2, self.images_2, self.zip_2),
+        ):
+            with self.subTest(url=url):
+                self.setUp()
+                source = fs.BytesSource(zipped)
+                image_id = sorted(images)[0]
+                entry = fs.find_xray_members(
+                    fs.read_entries(source), [make_sample(image_id, b"x")]
+                )[image_id]
+                data = bytearray(zipped)
+                data[fs.data_offset(source, entry)] ^= 0xFF
+                self.sources[url] = fs.BytesSource(bytes(data))
+                self.sizes[url] = len(data)
+                code, _, err = self.run_main()
+                self.assertEqual(code, 1)
+                self.assertIn(image_id, err)
+                self.assertFalse(list((self.dest / "reference").rglob("*.part")))
+
+    def test_the_second_archive_size_is_pinned(self):
+        self.sizes[fs.XRAY_ARCHIVE_URL_2] = len(self.zip_2) + 1
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = fs.main(
+                ["--dest", str(self.dest), "--only", "xray-reference"],
+                open_source=self.open_source,
+                xray_bytes=len(self.zip_1),
+                fetch_bytes_fn=self.fetch_csv,
+            )
         self.assertEqual(code, 1)
-        self.assertIn("00000001_000", err)
-        folder = self.dest / "reference"
-        self.assertFalse(list(folder.rglob("*.part")))
-        self.assertFalse((folder / "fit" / "nih-00000001_000.png").exists())
+        self.assertIn("no longer served", err.getvalue())
+        self.assertIn(fs.XRAY_ARCHIVE_URL_2, err.getvalue())
 
     def test_a_download_failure_names_the_url_and_exits_1(self):
         def failing(url, **kw):
@@ -773,6 +863,78 @@ class FetchReferenceTest(unittest.TestCase):
         code, _, err = self.run_main(fetch=failing)
         self.assertEqual(code, 1)
         self.assertIn(fs.REFERENCE_CSV_URL, err)
+
+    def test_the_real_sizes_and_caps_are_the_declared_ones(self):
+        mock.patch.stopall()
+        self.assertEqual(fs.XRAY_ARCHIVE_BYTES_2, 3_952_086_082)
+        self.assertTrue(fs.XRAY_ARCHIVE_URL_2.endswith("/data/images/images_002.zip"))
+        self.assertIn(fs.XRAY_REVISION, fs.XRAY_ARCHIVE_URL_2)
+        self.assertEqual(
+            (fs.REFERENCE_FIT, fs.REFERENCE_HELD_OUT, fs.REFERENCE_EXTRA_FIT), (600, 300, 300)
+        )
+        self.assertEqual((fs.REFERENCE_THRESHOLD, fs.REFERENCE_TEST), (600, 600))
+
+
+class ExtraCtTest(unittest.TestCase):
+    def subjects(self, sizes: dict[str, int]) -> dict[str, fs.Subject]:
+        def entry(size: int) -> fs.ZipEntry:
+            return fs.ZipEntry("x/ct.nii.gz", 0, 0, 0, size, size, 0)
+
+        return {sid: fs.Subject(sid, entry(size), {}) for sid, size in sizes.items()}
+
+    def test_the_first_three_other_subjects_under_150_mb(self):
+        mb = 1024 * 1024
+        subjects = self.subjects(
+            {
+                "s0011": 10 * mb,
+                "s0058": 34 * mb,
+                "s0100": 151 * mb,  # too big
+                "s0223": 15 * mb,
+                "s0250": 35 * mb,
+                "s0310": 12 * mb,
+                "s0965": 20 * mb,
+            }
+        )
+        self.assertEqual(fs.extra_ct_subjects(subjects), ["s0058", "s0223", "s0250"])
+
+    def test_the_pinned_subjects_follow_the_rule_on_the_real_listing(self):
+        self.assertEqual(fs.CT_EXTRA_SUBJECTS, ("s0058", "s0223", "s0250"))
+        self.assertFalse(set(fs.CT_EXTRA_SUBJECTS) & set(fs.DEFAULT_SUBJECTS))
+
+    def test_only_ct_extra_fetches_the_pinned_ones_and_keeps_the_other_attribution(self):
+        root = "Totalsegmentator_dataset_small_v201/"
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(f"{root}meta.csv", "image_id;age;study_type\n")
+            for sid in ("s0011", *fs.CT_EXTRA_SUBJECTS):
+                zf.writestr(
+                    f"{root}{sid}/ct.nii.gz", sid.encode() * 50, compress_type=zipfile.ZIP_STORED
+                )
+        source = fs.BytesSource(buf.getvalue())
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            (dest / "ATTRIBUTION.md").write_text("the first two", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = fs.main(
+                    ["--dest", str(dest), "--only", "ct-extra"], open_source=lambda url: source
+                )
+            self.assertEqual(code, 0)
+            for sid in fs.CT_EXTRA_SUBJECTS:
+                self.assertTrue((dest / sid / "ct.nii.gz").is_file())
+            self.assertFalse((dest / "s0011").exists())
+            self.assertEqual((dest / "ATTRIBUTION.md").read_text(encoding="utf-8"), "the first two")
+            self.assertIn("s0058", (dest / "ATTRIBUTION-ct-extra.md").read_text(encoding="utf-8"))
+
+    def test_a_listing_that_breaks_the_rule_is_an_error(self):
+        root = "Totalsegmentator_dataset_small_v201/"
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(f"{root}meta.csv", "image_id;age;study_type\n")
+            for sid in ("s0001", "s0058", "s0223"):
+                zf.writestr(f"{root}{sid}/ct.nii.gz", b"x" * 100, compress_type=zipfile.ZIP_STORED)
+        source = fs.BytesSource(buf.getvalue())
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+            fs.main(["--dest", tmp, "--only", "ct-extra"], open_source=lambda url: source)
 
 
 # ---------------------------------------------------------------------- Wikimedia images
@@ -889,6 +1051,125 @@ class FetchWikimediaTest(unittest.TestCase):
         self.agents.clear()
         self.run_fetch()
         self.assertEqual(self.agents, [])
+
+
+class WebTableTest(unittest.TestCase):
+    def test_the_list_has_the_declared_kinds(self):
+        kinds = [w.kind for w in fs.WEB_IMAGES]
+        counts = {k: kinds.count(k) for k in set(kinds)}
+        self.assertEqual(
+            counts,
+            {
+                "chest": 6,
+                "other-body": 3,
+                "animal": 3,
+                "people": 3,
+                "place": 3,
+                "object": 3,
+                "screenshot": 2,
+            },
+        )
+
+    def test_every_entry_is_pinned_and_freely_licensed(self):
+        allowed = {
+            "Public domain",
+            "CC0",
+            "CC BY 2.0",
+            "CC BY 3.0",
+            "CC BY 4.0",
+            "CC BY-SA 2.0",
+            "CC BY-SA 3.0",
+            "CC BY-SA 4.0",
+        }
+        urls = [w.url for w in (*fs.WEB_IMAGES, *fs.WIKIMEDIA_IMAGES)]
+        self.assertEqual(len(set(urls)), len(urls))
+        files = [w.file for w in fs.WEB_IMAGES]
+        self.assertEqual(len(set(files)), len(files))
+        for w in fs.WEB_IMAGES:
+            self.assertRegex(w.sha256, r"^[0-9a-f]{64}$")
+            self.assertTrue(w.url.startswith("https://upload.wikimedia.org/"))
+            self.assertTrue(w.page.startswith("https://commons.wikimedia.org/wiki/File:"))
+            self.assertIn(w.licence, allowed)
+            self.assertTrue(w.author)
+            self.assertLess(w.size, 5_000_000)
+            self.assertTrue(w.licence_url.startswith("https://"))
+        self.assertLess(sum(w.size for w in fs.WEB_IMAGES), 40_000_000)
+
+
+class FetchWebTest(unittest.TestCase):
+    def setUp(self):
+        self.data = {"a.jpg": b"image a" * 30, "b.png": b"image b" * 30}
+        self.images = tuple(
+            fs.WikiImage(
+                file=name,
+                title=f"File:{name}",
+                page=f"https://commons.wikimedia.org/wiki/File:{name}",
+                url=f"https://upload.wikimedia.org/x/{name}",
+                author="Someone",
+                licence="CC0",
+                licence_url="https://creativecommons.org/publicdomain/zero/1.0/",
+                view="",
+                size=len(data),
+                sha256=hashlib.sha256(data).hexdigest(),
+                kind=kind,
+            )
+            for (name, data), kind in zip(self.data.items(), ("animal", "chest"), strict=True)
+        )
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dest = Path(tmp.name)
+
+    def fetch(self, url: str, **kwargs) -> bytes:
+        self.assertEqual(kwargs.get("user_agent"), fs.WIKIMEDIA_USER_AGENT)
+        name = url.rsplit("/", 1)[1]
+        if name not in self.data:
+            raise fs.DownloadError(f"{url}: HTTP 404")
+        return self.data[name]
+
+    def run_fetch(self, images=None, fetch=None) -> tuple[int, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = fs.fetch_web(self.dest, fetch or self.fetch, images or self.images, pause=0)
+        return code, err.getvalue()
+
+    def test_files_go_to_a_folder_per_kind_with_sources_json(self):
+        code, _ = self.run_fetch()
+        self.assertEqual(code, 0)
+        self.assertEqual((self.dest / "web" / "animal" / "a.jpg").read_bytes(), self.data["a.jpg"])
+        self.assertEqual((self.dest / "web" / "chest" / "b.png").read_bytes(), self.data["b.png"])
+        sources = json.loads((self.dest / "web" / "sources.json").read_text(encoding="utf-8"))
+        self.assertEqual([e["file"] for e in sources], ["animal/a.jpg", "chest/b.png"])
+        self.assertEqual([e["kind"] for e in sources], ["animal", "chest"])
+        self.assertEqual(sources[0]["author"], "Someone")
+
+    def test_a_missing_file_or_a_wrong_checksum_is_skipped_with_a_note(self):
+        ghost = fs.WikiImage(
+            **{
+                **self.images[0].__dict__,
+                "file": "ghost.jpg",
+                "url": "https://upload.wikimedia.org/x/ghost.jpg",
+            }
+        )
+        code, err = self.run_fetch(images=(ghost, self.images[1]))
+        self.assertEqual(code, 0)
+        self.assertIn("ghost.jpg", err)
+        self.assertIn("https://upload.wikimedia.org/x/ghost.jpg", err)
+        code, err = self.run_fetch(fetch=lambda url, **kw: b"not the pinned bytes")
+        self.assertEqual(code, 0)
+        self.assertIn("SHA-256", err)
+        self.assertFalse(list((self.dest / "web").rglob("*.part")))
+
+    def test_present_files_are_not_downloaded_again(self):
+        self.run_fetch()
+        calls = []
+        self.run_fetch(fetch=lambda url, **kw: calls.append(url) or b"")
+        self.assertEqual(calls, [])
+
+    def test_only_web_calibration_is_wired_to_main(self):
+        seen = []
+        with mock.patch.object(fs, "fetch_web", lambda dest, fetch, **kw: seen.append(dest) or 0):
+            code = fs.main(["--dest", str(self.dest), "--only", "web-calibration"])
+        self.assertEqual((code, seen), (0, [self.dest]))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
-"""Calibration report: generators, table rows, pass rule and the AE scorer's offline guard.
+"""Calibration report: generators, rows, the declared rules V1, V2 and F, and the decision chain.
 
-No torch here: the checker gets a fake scorer. The real run is the `input-check` CI job.
+No torch here. The real run is the `input-check` CI job.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from scripts import calibrate_input_check as cal
 from scripts import synthetic_inputs as si
 from worker.pipelines.imaging import Letterbox
 from worker.pipelines.input_check import (
-    AE_ERROR_MAX,
     AeScorer,
     CxrInputChecker,
     InputCheck,
@@ -73,39 +72,42 @@ def test_e2e_port_matches_the_typescript_formula():
 
 # ------------------------------------------------------------------ rows and table
 def make_row(
-    name="img", block="sample", score=0.01, status="OK", reasons=(), ms=12.34, feat=0.9, size=512
+    name="img",
+    block="sample",
+    feat=1.0,
+    feat2=1.0,
+    ms=12.34,
+    size=512,
+    headline=False,
+    p=(0.01, 0.05, 0.9, 0.95),
 ):
     return cal.Row(
         image=name,
         block=block,
         kind="kind",
-        expected="OK" if block in ("sample", "nih") else "NOT_CHEST_XRAY",
-        status=status,
-        reasons=tuple(reasons),
+        expected=cal.EXPECTED[block],
+        status="OK",
+        reasons=(),
         feat_dist=feat,
+        feat_dist2=feat2,
         width=size,
         height=size,
-        ae_error=score,
-        p01=0.01,
-        p05=0.05,
-        p95=0.9,
-        p99=0.95,
+        p01=p[0],
+        p05=p[1],
+        p95=p[2],
+        p99=p[3],
         ms=ms,
+        headline=headline,
     )
-
-
-def flagged(name, block, score):
-    return make_row(name, block, score, "WARNING", ["NOT_CHEST_XRAY"])
 
 
 def test_row_from_check_copies_the_signals():
     check = InputCheck(
         status="WARNING",
-        reasons=(Reason("NOT_CHEST_XRAY"), Reason("LOW_RESOLUTION", 200, 180)),
-        score=0.0712,
+        reasons=(Reason("LOW_RESOLUTION", 200, 180),),
         signals={
-            "aeError": 0.0712,
             "featDist": 3.5,
+            "featDist2": 4.5,
             "p01": 0.0,
             "p05": 0.02,
             "p95": 0.83,
@@ -114,137 +116,290 @@ def test_row_from_check_copies_the_signals():
             "height": 180,
         },
     )
-    row = cal.row_from_check("photo", "fit", check, 15.0)
-    assert row.reasons == ("NOT_CHEST_XRAY", "LOW_RESOLUTION")
-    assert (row.ae_error, row.p01, row.p99, row.ms) == (0.0712, 0.0, 0.91, 15.0)
-    assert (row.feat_dist, row.width, row.height) == (3.5, 200, 180)
+    row = cal.row_from_check("photo", "fresh", check, 15.0, "kind", True)
+    assert row.reasons == ("LOW_RESOLUTION",)
+    assert (row.feat_dist, row.feat_dist2, row.width, row.height) == (3.5, 4.5, 200, 180)
+    assert (row.p01, row.p99, row.ms, row.headline) == (0.0, 0.91, 15.0, True)
 
 
 def test_row_from_unavailable_check_has_no_numbers():
-    row = cal.row_from_check("x", "fit", InputCheck.unavailable(RuntimeError("no")), 1.0)
-    assert row.status == "UNAVAILABLE" and row.ae_error is None and row.p01 is None
+    row = cal.row_from_check("x", "old", InputCheck.unavailable(RuntimeError("no")), 1.0)
+    assert row.status == "UNAVAILABLE" and row.feat_dist is None and row.p01 is None
 
 
-def test_row_formatting():
-    line = cal.format_row(flagged("camera", "held-out", 0.123456))
+THRESHOLDS = cal.Variants(v1=2.0, v2=1.5)
+
+
+def test_row_formatting_shows_both_distances_and_the_flags():
+    line = cal.format_row(make_row("camera", "old", feat=3.0, feat2=1.0), THRESHOLDS)
     assert line == (
-        "| camera | kind | NOT_CHEST_XRAY | WARNING | NOT_CHEST_XRAY | 0.900 | 0.1235 | 0.010 | "
-        "0.050 | 0.900 | 0.950 | 12.3 |"
+        "| camera | kind | NOT_CHEST_XRAY | 3.000 | 1.000 | warn | ok | 0.010 | 0.050 | 0.900 | "
+        "0.950 | 12.3 |"
     )
-    missing = cal.format_row(cal.row_from_check("x", "fit", InputCheck.unavailable(OSError()), 0))
-    assert "| UNAVAILABLE | - | - | - | - | - | - | - | 0.0 |" in missing
-    ok = cal.format_row(make_row("a", ms=1.0))
-    assert ok.startswith("| a | kind | OK | OK | - |")
+    missing = cal.format_row(
+        cal.row_from_check("x", "old", InputCheck.unavailable(OSError()), 0), THRESHOLDS
+    )
+    assert "| UNAVAILABLE | - | - | - | - | - |" not in missing  # no such status column
+    assert "| - | - | - | - | - | - | - | - | 0.0 |" in missing
 
 
-def test_table_has_one_block_per_kind_and_a_header_each():
-    rows = [
-        make_row("s1", "sample"),
-        make_row("n1", "nih"),
-        flagged("p1", "fit", 0.2),
-        flagged("h1", "held-out", 0.3),
-        make_row("i1", "info"),
-    ]
-    text = cal.format_table(rows)
-    for heading in (
-        "Real chest X-rays: the three samples",
-        "Real chest X-rays: extra NIH images",
-        "Not chest X-rays: used to set the threshold",
-        "Not chest X-rays: held out",
-        "Information rows",
-    ):
+def test_table_has_one_block_per_kind_in_order():
+    rows = [make_row(f"{b}-1", b) for b in reversed(cal.BLOCKS)]
+    text = cal.format_table(rows, THRESHOLDS)
+    for heading in cal.HEADINGS.values():
         assert heading in text
-    assert text.count("| image | kind | expected | status |") == 5
-    assert "| featDist | aeError |" in text
-    assert text.index("s1") < text.index("n1") < text.index("p1") < text.index("h1")
-    assert cal.format_table([make_row("s1")]).count("| image |") == 1  # empty blocks are skipped
+    assert text.count("| image | kind | expected |") == len(cal.BLOCKS)
+    positions = [text.index(f"{b}-1") for b in cal.BLOCKS]
+    assert positions == sorted(positions)
+    assert cal.format_table([make_row("s1")], None).count("| image |") == 1
 
 
-# ------------------------------------------------------------------ pass rule
-def good_rows():
-    rows = [make_row(f"s{i}", "sample", 0.01 + i / 1000) for i in range(3)]
-    rows += [make_row(f"n{i}", "nih", 0.012 + i / 1000) for i in range(12)]
-    rows += [flagged(f"p{i}", "fit", 0.2 + i / 100) for i in range(8)]
-    rows += [flagged(f"h{i}", "held-out", 0.3 + i / 100) for i in range(3)]
-    rows += [make_row("inv", "info", 0.4, "WARNING", ["NOT_CHEST_XRAY"])]
+# ------------------------------------------------------------------ thresholds and reference scores
+def ref_scores(n_thr=600, n_test=600, test_over=0, v2_over=0, hi=2.0):
+    """Reference scores: threshold split ramps 0.5..1.5; test split below the thresholds except
+    `test_over` images that are above `hi`."""
+    thr = [
+        cal.ReferenceScore(f"t{i:03d}", "threshold", 0.5 + i / n_thr, 0.5 + i / n_thr)
+        for i in range(n_thr)
+    ]
+    test = [
+        cal.ReferenceScore(
+            f"x{i:03d}",
+            "test",
+            hi + 1 if i < test_over else 0.9,
+            hi + 1 if i < v2_over else 0.9,
+        )
+        for i in range(n_test)
+    ]
+    return thr + test
+
+
+def test_p995_threshold_is_rounded_up():
+    assert cal.ceil_to(2.4413, 2) == 2.45
+    assert cal.ceil_to(2.45, 2) == 2.45
+    assert cal.percentile([1.0, 2.0, 3.0, 4.0, 5.0], 50) == 3.0
+    ref = ref_scores()
+    t = cal.thresholds(ref)
+    assert (
+        t.v1
+        == t.v2
+        == cal.ceil_to(cal.percentile([r.feat for r in ref if r.split == "threshold"], 99.5), 2)
+    )
+
+
+def test_reference_scores_csv_round_trip(tmp_path: Path):
+    path = tmp_path / "s.csv"
+    path.write_text("id,split,featDist,featDist2\na,threshold,0.9,1.1\nb,test,1.2,1.3\n")
+    rows = cal.read_reference_scores(path)
+    assert [(r.image, r.split, r.feat, r.feat2) for r in rows] == [
+        ("a", "threshold", 0.9, 1.1),
+        ("b", "test", 1.2, 1.3),
+    ]
+    assert cal.read_reference_scores(tmp_path / "none.csv") == []
+
+
+# ------------------------------------------------------------------ the declared rules
+T = cal.Variants(v1=1.0, v2=1.0)
+
+
+def good_rows(**over):
+    """Rows that pass V1 and V2 at thresholds of 1.0."""
+    rows = [make_row(f"s{i}", "sample", 0.9, 0.9) for i in range(3)]
+    rows += [make_row(f"n{i}", "nih", 0.8 + i / 100, 0.8 + i / 100) for i in range(12)]
+    rows += [make_row(f"w{i}", "nonnih", 0.9, 0.9) for i in range(10)]
+    rows += [make_row(f"o{i}", "old", 3.0, 3.0, headline=i < 4) for i in range(8)]
+    rows += [make_row(f"f{i}", "fresh", 2.0 + i, 2.0 + i, headline=i < 4) for i in range(10)]
+    rows += [make_row("body", "other", 0.5, 0.5), make_row("inv", "info", 0.1, 0.1)]
     return rows
 
 
-def test_pass_rule_passes_on_good_rows():
-    assert cal.problems(good_rows()) == []
-
-
-def test_a_sample_must_be_ok():
-    rows = good_rows()
-    rows[0] = make_row("s0", "sample", 0.3, "WARNING", ["TOO_DARK"])
-    assert any("s0" in p and "sample" in p for p in cal.problems(rows))
-
-
-def test_every_non_chest_must_be_flagged_as_not_chest_xray():
-    rows = good_rows()
-    rows[15] = make_row("p4", "fit", 0.03, "OK")
-    rows[-2] = make_row("h2", "held-out", 0.05, "WARNING", ["TOO_DARK"])
-    found = cal.problems(rows)
-    assert any("p4" in p for p in found)
-    assert any("h2" in p for p in found)
-
-
-def test_one_extra_nih_may_be_flagged_but_not_two():
-    rows = good_rows()
-    rows[4] = flagged("n1", "nih", 0.15)
-    assert cal.problems(rows) == []
-    rows[5] = flagged("n2", "nih", 0.16)
-    assert any("NIH" in p for p in cal.problems(rows))
-
-
-def test_unavailable_anywhere_is_a_problem_and_info_rows_are_not():
-    rows = good_rows()
-    rows[-1] = make_row("inv", "info", 0.0, "OK")  # information: any outcome is fine
-    assert cal.problems(rows) == []
-    rows[1] = cal.row_from_check("s1", "sample", InputCheck.unavailable(OSError()), 0)
-    assert any("s1" in p for p in cal.problems(rows))
-
-
-def test_at_least_three_held_out_images_are_needed():
-    rows = [r for r in good_rows() if r.image not in ("h1", "h2")]
-    assert any("held-out" in p for p in cal.problems(rows))
-
-
-# ------------------------------------------------------------------ margins
-def test_margins_follow_the_gate_rule():
-    rows = [
-        make_row("s0", "sample", 0.010),
-        make_row("s1", "sample", 0.012),
-        make_row("n0", "nih", 0.014),
-        make_row("n1", "nih", 0.020),  # the one extra allowed above the rest
-        flagged("p0", "fit", 0.100),
-        flagged("p1", "fit", 0.300),
-        flagged("h0", "held-out", 0.080),
+def ref_for(t=1.0, test_over=0):
+    ref = [
+        cal.ReferenceScore(f"t{i}", "threshold", t * (0.5 + i / 1200), t * (0.5 + i / 1200))
+        for i in range(600)
     ]
-    m = cal.margins(rows)
-    assert m.chest_ref == pytest.approx(0.014)
-    assert m.non_chest_min == pytest.approx(0.100)
-    assert m.midpoint == pytest.approx(0.057)
-    assert m.margin_below == pytest.approx(0.043)
-    assert m.margin_above == pytest.approx(0.043)
-    assert m.share_below == pytest.approx(0.043 / 0.057)
-    assert m.held_out_min == pytest.approx(0.080)
-    assert m.separated
-    text = cal.format_margins(m, AE_ERROR_MAX)
-    assert "0.057" in text and "held-out" in text and f"{AE_ERROR_MAX}" in text
+    ref += [
+        cal.ReferenceScore(
+            f"x{i}", "test", 0.9 if i >= test_over else 5.0, 0.9 if i >= test_over else 5.0
+        )
+        for i in range(600)
+    ]
+    return ref
 
 
-def test_margins_flag_a_gap_under_ten_percent_and_no_separation():
-    rows = [make_row("s0", "sample", 0.050), flagged("p0", "fit", 0.052)]
-    m = cal.margins(rows)
-    assert m.separated and (m.share_below < 0.10 or m.share_above < 0.10)
-    assert "under 10 %" in cal.format_margins(m, AE_ERROR_MAX)
-    inverted = cal.margins([make_row("s0", "sample", 0.2), flagged("p0", "fit", 0.1)])
-    assert not inverted.separated
-    assert "no threshold separates" in cal.format_margins(inverted, AE_ERROR_MAX)
+def check(rows, ref=None, variant="V1", t=T):
+    return cal.evaluate(rows, ref or ref_for(), variant, getattr(t, variant.lower()))
 
 
-# ------------------------------------------------------------------ images
+def test_a_variant_passes_on_good_rows():
+    v = check(good_rows())
+    assert v.passed and v.problems == []
+    assert v.test_false_warnings == 0 and v.n_test == 600
+    assert v.margin == pytest.approx(2.0)  # lowest fresh score 2.0 / threshold 1.0
+    assert v.misses == []
+
+
+def test_each_condition_fails_on_its_own():
+    rows = good_rows()
+    flag_sample = [make_row("s0", "sample", 1.4, 1.4), *rows[1:]]
+    assert any("s0" in p for p in check(flag_sample).problems)
+
+    two_nih = list(rows)
+    two_nih[3] = make_row("n0", "nih", 1.3, 1.3)
+    assert check(two_nih).passed  # one flagged is allowed
+    two_nih[4] = make_row("n1", "nih", 1.3, 1.3)
+    assert any("NIH" in p for p in check(two_nih).problems)
+
+    two_wiki = list(rows)
+    two_wiki[15] = make_row("w0", "nonnih", 1.3, 1.3)
+    assert check(two_wiki).passed
+    two_wiki[16] = make_row("w1", "nonnih", 1.3, 1.3)
+    assert any("non-NIH" in p for p in check(two_wiki).problems)
+
+    assert any("test" in p for p in check(rows, ref_for(test_over=7)).problems)
+    assert check(rows, ref_for(test_over=6)).passed
+
+    old_miss = list(rows)
+    old_miss[25] = make_row("o0", "old", 0.7, 0.7)
+    assert any("o0" in p for p in check(old_miss).problems)
+    fresh_miss = list(rows)
+    fresh_miss[34] = make_row("f5", "fresh", 0.7, 0.7)
+    assert any("f5" in p for p in check(fresh_miss).problems)
+
+
+def test_the_margin_uses_fresh_rows_only_and_needs_1_1():
+    rows = good_rows()
+    rows[25] = make_row("o0", "old", 1.01, 1.01)  # an old row near the line does not matter
+    assert check(rows).passed
+    rows[33] = make_row("f4", "fresh", 1.09, 1.09)
+    v = check(rows)
+    assert v.margin == pytest.approx(1.09) and not v.passed
+    assert any("1.1" in p for p in v.problems)
+    rows[33] = make_row("f4", "fresh", 1.1, 1.1)
+    assert check(rows).passed
+
+
+def test_information_rows_never_count_and_unavailable_rows_do():
+    rows = good_rows()
+    assert check(rows).passed  # 'body' (other body part) and 'inv' pass freely
+    rows[1] = cal.row_from_check("s1", "sample", InputCheck.unavailable(OSError()), 0)
+    assert any("s1" in p for p in check(rows).problems)
+
+
+def test_a_flat_non_chest_image_counts_as_flagged_by_the_flat_rule():
+    rows = good_rows()
+    rows[25] = make_row("o0", "old", 0.2, 0.2, p=(0.5, 0.5, 0.5, 0.5))
+    assert check(rows).passed
+
+
+def test_v2_uses_its_own_score_and_threshold():
+    rows = good_rows()
+    rows[25] = make_row("o0", "old", 3.0, 0.5)  # V1 flags it, V2 does not
+    assert check(rows, variant="V1").passed
+    assert any("o0" in p for p in check(rows, variant="V2").problems)
+
+
+def test_the_nonnih_rows_must_all_be_present():
+    rows = [r for r in good_rows() if not r.image.startswith("w")][:]
+    assert any("non-NIH" in p for p in check(rows).problems)
+
+
+# ------------------------------------------------------------------ the fallback F and the chain
+def test_f_threshold_keeps_the_samples_clear():
+    rows = good_rows()
+    rows[0] = make_row("s0", "sample", 2.3, 0.9)  # V1 would flag a sample at p99.5 = 1.0 + 0.0
+    ref = ref_for(t=1.0)
+    f = cal.fallback(rows, ref)
+    p995 = cal.ceil_to(cal.percentile([r.feat for r in ref if r.split == "threshold"], 99.5), 2)
+    assert f.threshold == cal.ceil_to(max(p995, 1.05 * 2.3), 2)
+    assert f.variant in ("F (V1)", "F (V2)")
+
+
+def headline_rows_all_above(rows, t):
+    return all(r.feat_dist > t for r in rows if r.headline)
+
+
+def test_f_prefers_the_variant_with_fewer_test_false_warnings_and_v1_on_a_tie():
+    rows = good_rows()
+    ref = ref_for(test_over=0)
+    assert cal.fallback(rows, ref).variant == "F (V1)"  # a tie goes to V1
+    ref = [
+        cal.ReferenceScore(
+            r.image, r.split, 5.0 if r.split == "test" and r.image < "x003" else r.feat, r.feat2
+        )
+        for r in ref_for()
+    ]
+    assert cal.fallback(rows, ref).variant == "F (V2)"
+
+
+def test_f_passes_only_with_the_headline_set_flagged_and_few_false_warnings():
+    rows = good_rows()
+    ref = ref_for()
+    rows[0] = make_row("s0", "sample", 2.3, 2.3)
+    f = cal.fallback(rows, ref)
+    assert f.threshold >= 1.05 * 2.3
+    # all headline rows (score >= 2.0) are above 2.42? no: fresh headline rows start at 2.0
+    assert not f.passed and any("headline" in p for p in f.problems)
+    for r in range(len(rows)):
+        if rows[r].headline:
+            rows[r] = make_row(rows[r].image, rows[r].block, 4.0, 4.0, headline=True)
+    f = cal.fallback(rows, ref)
+    assert f.passed, f.problems
+
+
+def test_f_lists_non_headline_non_chest_rows_that_pass_as_known_misses():
+    rows = good_rows()
+    for i, r in enumerate(rows):
+        if r.headline:
+            rows[i] = make_row(r.image, r.block, 4.0, 4.0, headline=True)
+    rows[0] = make_row("s0", "sample", 2.3, 2.3)
+    rows.append(make_row("clock", "old", 2.4, 2.4))
+    f = cal.fallback(rows, ref_for())
+    assert f.passed and [m.split(" ")[0] for m in f.misses] == ["clock"]
+
+
+def test_f_fails_on_false_warnings_and_on_the_non_nih_guard():
+    rows = good_rows()
+    for i, r in enumerate(rows):
+        if r.headline:
+            rows[i] = make_row(r.image, r.block, 9.0, 9.0, headline=True)
+    assert not cal.fallback(rows, ref_for(test_over=600)).passed
+    rows[15] = make_row("w0", "nonnih", 99.0, 99.0)
+    rows[16] = make_row("w1", "nonnih", 99.0, 99.0)
+    assert any("non-NIH" in p for p in cal.fallback(rows, ref_for()).problems)
+
+
+def test_the_chain_picks_v1_then_v2_then_f_then_nothing():
+    rows = good_rows()
+    ref = ref_for()
+    assert cal.decide(rows, ref).kind == "V1"
+
+    only_v2 = list(rows)
+    only_v2[25] = make_row("o0", "old", 0.7, 3.0)  # V1 misses an old row, V2 flags it
+    d = cal.decide(only_v2, ref)
+    assert d.kind == "V2"
+
+    neither = list(rows)
+    neither[25] = make_row("o0", "old", 0.7, 0.7, headline=False)
+    neither[26] = make_row("o1", "old", 0.7, 0.7, headline=False)
+    d = cal.decide(neither, ref)
+    assert d.kind == "F" and d.fallback.passed  # no headline row passes
+
+    nothing = list(rows)
+    nothing[25] = make_row("o0", "old", 0.7, 0.7, headline=True)
+    d = cal.decide(nothing, ref)
+    assert d.kind == "none"
+    assert "no NOT_CHEST_XRAY rule" in cal.format_decision(d, THRESHOLDS)
+
+
+def test_the_decision_text_gives_threshold_count_margin_and_misses():
+    rows = good_rows()
+    text = cal.format_decision(cal.decide(rows, ref_for()), cal.thresholds(ref_for()))
+    for needle in ("adopt V1", "false warnings", "of 600", "margin", "non-NIH"):
+        assert needle in text
+
+
+# ------------------------------------------------------------------ images and folders
 def test_ct_window_maps_hu_to_8_bit():
     hu = np.array([[-1000.0, -160.0, 40.0, 240.0, 3000.0]])
     out = cal.window_ct_slice(hu)
@@ -272,62 +427,125 @@ def test_folders_are_read_by_name(tmp_path: Path):
     cal_dir = tmp_path / "calibration"
     cal_dir.mkdir()
     (cal_dir / "nih-00000002_000.png").write_bytes(si.synthetic_cxr())
-    (cal_dir / "meta.json").write_text(json.dumps({}), encoding="utf-8")
-    samples = cal.find_samples(tmp_path / "samples")
-    assert [name for name, _ in samples] == ["00000045_000", "00000190_000"]
+    assert [n for n, _ in cal.find_samples(tmp_path / "samples")] == [
+        "00000045_000",
+        "00000190_000",
+    ]
     assert [n for n, _ in cal.find_calibration(cal_dir)] == ["00000002_000"]
     assert cal.find_samples(tmp_path / "nowhere") == []
 
 
+def entry(kind, name, file=None):
+    return {
+        "file": file or f"{kind}/{name}.png",
+        "kind": kind,
+        "title": f"File:{name}.png",
+        "page": f"https://commons.wikimedia.org/wiki/File:{name}.png",
+        "author": "Someone",
+        "licence": "CC0",
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    }
+
+
+def test_web_images_are_read_with_their_kind_and_missing_files_are_skipped(tmp_path: Path):
+    folder = tmp_path / "web"
+    (folder / "animal").mkdir(parents=True)
+    (folder / "animal" / "fox.png").write_bytes(si.synthetic_cxr())
+    entries = [entry("animal", "fox"), entry("people", "gone")]
+    (folder / "sources.json").write_text(json.dumps(entries), encoding="utf-8")
+    found, skipped = cal.find_web(folder)
+    assert [e["kind"] for e, _ in found] == ["animal"]
+    assert skipped == ["people/gone.png"]
+    assert cal.find_web(tmp_path / "nowhere") == ([], [])
+    text = cal.format_attribution([e for e, _ in found], skipped)
+    assert (
+        "Someone" in text and "CC0" in text and "File:fox.png" in text and "people/gone.png" in text
+    )
+
+
+def test_every_web_kind_has_a_block_and_the_photo_kinds_are_headlines():
+    assert cal.WEB_BLOCKS["chest"] == "nonnih" and cal.WEB_BLOCKS["other-body"] == "other"
+    for kind in ("animal", "people", "place", "object", "screenshot"):
+        assert cal.WEB_BLOCKS[kind] == "fresh"
+    assert {"animal", "people", "screenshot"} == cal.WEB_HEADLINE
+
+
 # ------------------------------------------------------------------ analyse and main
-class FixedScorer:
-    def __init__(self, value):
-        self.value = value
-
-    def warmup(self):
-        pass
-
-    def score(self, square, box):
-        return self.value
+class FakeStats:
+    pass
 
 
 def fake_normalize(pixels, maxval):
     return (2.0 * (pixels / maxval) - 1.0) * 1024.0
 
 
-def test_analyse_runs_the_same_preprocessing_as_the_pipeline():
-    checker = CxrInputChecker(FixedScorer(0.001))
-    check, ms = cal.analyse(si.synthetic_cxr(600, 480), checker, fake_normalize)
-    assert check.status == "OK"
-    assert check.signals["width"] == 600 and check.signals["height"] == 480
-    assert ms >= 0
-    flat, _ = cal.analyse(si.uniform_grey_png(), checker, fake_normalize)
-    assert [r.code for r in flat.reasons] == ["NOT_CHEST_XRAY"]
+def fake_taps(square):
+    rng = np.random.default_rng(1)
+    return {
+        "final": rng.normal(size=1024),
+        "block3": rng.normal(size=1024),
+        "block2": rng.normal(size=512),
+    }
+
+
+def layered_checker():
+    import worker.pipelines.input_check as ic
+
+    rng = np.random.default_rng(0)
+    taps = {
+        "final": rng.normal(size=(100, 1024)),
+        "block3": rng.normal(size=(100, 1024)),
+        "block2": rng.normal(size=(100, 512)),
+    }
+    stats = ic.fit_feature_stats_set(taps, k=8, meta={"weights": "w"})
+    return CxrInputChecker(None, feature_stats=stats)
+
+
+def test_analyse_adds_both_feature_distances():
+    check, ms = cal.analyse(
+        si.synthetic_cxr(600, 480), layered_checker(), fake_normalize, fake_taps
+    )
+    assert 0.3 < check.signals["featDist"] < 3 and 0.3 < check.signals["featDist2"] < 3
+    assert check.signals["width"] == 600 and ms >= 0
 
 
 def test_main_report_only_never_fails_and_writes_the_summary(tmp_path: Path):
     out = tmp_path / "out"
     code = cal.main(
         ["--out", str(out), "--samples", str(tmp_path / "none"), "--report-only"],
-        checker=CxrInputChecker(FixedScorer(0.5)),
+        checker=layered_checker(),
         normalize=fake_normalize,
         skimage_images=lambda: [],
+        features_fn=fake_taps,
     )
     assert code == 0
     summary = (out / "summary.md").read_text(encoding="utf-8")
-    assert "synthetic uniform grey" in summary
-    assert "Information rows" in summary
+    assert "synthetic uniform grey" in summary and "Information rows" in summary
+    assert "no reference scores" in summary
 
 
-def test_main_enforces_by_default_and_names_the_failure(tmp_path: Path, capsys):
+def test_main_exits_1_without_a_decision_unless_report_only(tmp_path: Path, capsys):
+    ref = tmp_path / "ref.csv"
+    rows = ["id,split,featDist,featDist2"]
+    rows += [f"t{i},threshold,{0.5 + i / 600},{0.5 + i / 600}" for i in range(600)]
+    rows += [f"x{i},test,0.9,0.9" for i in range(600)]
+    ref.write_text("\n".join(rows) + "\n")
     code = cal.main(
-        ["--out", str(tmp_path / "out"), "--samples", str(tmp_path / "none")],
-        checker=CxrInputChecker(FixedScorer(0.0)),  # nothing is flagged by the autoencoder
+        [
+            "--out",
+            str(tmp_path / "out"),
+            "--samples",
+            str(tmp_path / "none"),
+            "--reference-scores",
+            str(ref),
+        ],
+        checker=layered_checker(),
         normalize=fake_normalize,
         skimage_images=lambda: [],
+        features_fn=fake_taps,
     )
     assert code == 1
-    assert "held-out" in capsys.readouterr().err
+    assert "no NOT_CHEST_XRAY rule" in (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
 
 
 # ------------------------------------------------------------------ AeScorer offline guard
@@ -338,211 +556,12 @@ def test_ae_scorer_without_weights_raises_file_not_found_and_never_downloads(tmp
         scorer.warmup()
     with pytest.raises(FileNotFoundError):
         scorer.score(np.zeros((224, 224), dtype=np.float32), None)
-    assert not missing.parent.exists()  # nothing was created, nothing downloaded
+    assert not missing.parent.exists()
 
 
 def test_checker_with_missing_weights_reports_unavailable(tmp_path: Path):
     checker = CxrInputChecker(AeScorer("cpu", weights_path=lambda: tmp_path / "ae.pt"))
-    checker.warmup()  # logs, does not raise
+    checker.warmup()
     square = np.full((224, 224), -1024.0, dtype=np.float32)
-    box = Letterbox.compute(300, 300, 224)
-    out = checker.run_safely(square, box, 300, 300)
+    out = checker.run_safely(square, Letterbox.compute(300, 300, 224), 300, 300)
     assert out.status == "UNAVAILABLE" and out.error == "FileNotFoundError"
-
-
-# ------------------------------------------------------------------ thresholds and the two rules
-def held(values_feat, values_ae=None):
-    values_ae = values_ae or [0.01] * len(values_feat)
-    return [
-        cal.HeldOut(f"h{i:03d}", f, a)
-        for i, (f, a) in enumerate(zip(values_feat, values_ae, strict=True))
-    ]
-
-
-def test_thresholds_round_up_from_the_held_out_99th_percentile():
-    assert cal.ceil_to(0.873, 2) == 0.88
-    assert cal.ceil_to(0.88, 2) == 0.88  # exact values are not pushed up by float noise
-    assert cal.ceil_to(0.02412, 3) == 0.025
-    ref = held(list(np.linspace(0.5, 0.873, 301)), list(np.linspace(0.01, 0.02412, 301)))
-    t = cal.thresholds(ref)
-    assert t.feat_max == 0.87  # p99 of the ramp is 0.8693
-    assert cal.percentile([1.0, 2.0, 3.0, 4.0, 5.0], 50) == 3.0
-    exact = held([0.873] * 300, [0.02412] * 300)
-    assert cal.thresholds(exact) == cal.Thresholds(feat_max=0.88, ae_max=0.025)
-
-
-T = cal.Thresholds(feat_max=1.0, ae_max=0.03)
-
-
-def a_rows(**over):
-    """Rows that pass rule A: chest rows near 0.9, non-chest rows at 3."""
-    rows = [make_row(f"s{i}", "sample", 0.01, feat=0.9) for i in range(3)]
-    rows += [make_row(f"n{i}", "nih", 0.01, feat=0.8 + i / 100) for i in range(12)]
-    rows += [make_row(f"p{i}", "fit", 0.01, "OK", feat=3.0) for i in range(8)]
-    rows += [make_row(f"h{i}", "held-out", 0.01, "OK", feat=2.0 + i) for i in range(4)]
-    rows += [make_row("inv", "info", 0.01, feat=0.1)]
-    return rows
-
-
-def ref_set(n_over=0):
-    values = [0.5 + i / 1000 for i in range(300)]
-    for i in range(n_over):
-        values[i] = 1.5
-    return held(values)
-
-
-def test_rule_a_passes_on_good_rows():
-    v = cal.verdict(a_rows(), ref_set(), "A", T)
-    assert v.passed and v.problems == []
-    assert v.margin == pytest.approx(2.0)  # lowest non-chest featDist 2.0 / 1.0
-    assert v.false_warnings == 0 and v.n_held_out == 300
-
-
-def test_rule_a_fails_when_a_sample_is_flagged():
-    rows = a_rows()
-    rows[0] = make_row("s0", "sample", 0.01, feat=1.4)
-    v = cal.verdict(rows, ref_set(), "A", T)
-    assert not v.passed and any("s0" in p for p in v.problems)
-
-
-def test_rule_a_allows_one_calibration_image_flagged_not_two():
-    rows = a_rows()
-    rows[3] = make_row("n0", "nih", 0.01, feat=1.3)
-    assert cal.verdict(rows, ref_set(), "A", T).passed
-    rows[4] = make_row("n1", "nih", 0.01, feat=1.3)
-    v = cal.verdict(rows, ref_set(), "A", T)
-    assert not v.passed and any("NIH" in p for p in v.problems)
-
-
-def test_rule_a_fails_when_a_non_chest_row_is_below_the_threshold():
-    rows = a_rows()
-    rows[16] = make_row("p4", "fit", 0.01, feat=0.7)
-    v = cal.verdict(rows, ref_set(), "A", T)
-    assert not v.passed and any("p4" in p for p in v.problems)
-
-
-def test_rule_a_needs_a_margin_of_1_2():
-    rows = a_rows()
-    rows[15] = make_row("p0", "fit", 0.01, feat=1.19)
-    v = cal.verdict(rows, ref_set(), "A", T)
-    assert v.margin == pytest.approx(1.19) and not v.passed
-    assert any("1.2" in p for p in v.problems)
-    rows[15] = make_row("p0", "fit", 0.01, feat=1.2)
-    assert cal.verdict(rows, ref_set(), "A", T).passed
-
-
-def test_a_flat_image_counts_as_flagged_without_a_feature_distance_above_the_threshold():
-    rows = a_rows()
-    flat = cal.Row(**{**rows[15].__dict__, "feat_dist": 5.0, "p01": 0.5, "p99": 0.5})
-    rows[15] = cal.Row(**{**flat.__dict__, "feat_dist": 0.2})
-    v = cal.verdict(rows, ref_set(), "A", T)
-    assert not any("image p0" in p for p in v.problems)  # the flat rule flags it
-
-
-def test_information_rows_never_count_and_unavailable_rows_do():
-    rows = a_rows()
-    rows[-1] = make_row("inv", "info", 0.01, feat=0.1)
-    assert cal.verdict(rows, ref_set(), "A", T).passed
-    rows[1] = cal.row_from_check("s1", "sample", InputCheck.unavailable(OSError()), 0)
-    v = cal.verdict(rows, ref_set(), "A", T)
-    assert not v.passed and any("s1" in p for p in v.problems)
-
-
-def test_held_out_nih_false_warnings_are_counted():
-    v = cal.verdict(a_rows(), ref_set(n_over=3), "A", T)
-    assert v.false_warnings == 3 and v.n_held_out == 300
-    text = cal.format_verdict(v)
-    assert "3 of 300" in text and "Rule A" in text
-
-
-def test_rule_b_combines_both_scores_and_caps_false_warnings_at_two_percent():
-    rows = a_rows()
-    rows[16] = make_row("p4", "fit", 0.2, feat=0.7)  # below A, flagged by the autoencoder
-    assert not cal.verdict(rows, ref_set(), "A", T).passed
-    ok = cal.verdict(rows, ref_set(), "B", T)
-    assert ok.passed and ok.margin == pytest.approx(min(2.0, 0.2 / 0.03))
-    # six held-out images flagged = 2 %: still fine; seven is over
-    base = [cal.HeldOut(f"h{i}", 0.8, 0.01) for i in range(300)]
-    six = [cal.HeldOut(f"h{i}", 1.5 if i < 6 else 0.8, 0.01) for i in range(300)]
-    seven = [cal.HeldOut(f"h{i}", 1.5 if i < 7 else 0.8, 0.01) for i in range(300)]
-    assert cal.verdict(rows, base, "B", T).passed
-    assert cal.verdict(rows, six, "B", T).passed
-    over = cal.verdict(rows, seven, "B", T)
-    assert not over.passed and any("2 %" in p for p in over.problems)
-
-
-def test_po_escalation_lines_follow_the_agreed_limits():
-    assert "back to the PO" in cal.format_verdict(cal.verdict(a_rows(), ref_set(n_over=4), "A", T))
-    assert "back to the PO" not in cal.format_verdict(
-        cal.verdict(a_rows(), ref_set(n_over=3), "A", T)
-    )
-    rows = a_rows()
-    rows[16] = make_row("p4", "fit", 0.2, feat=0.7)
-    seven = [cal.HeldOut(f"h{i}", 1.5 if i < 7 else 0.8, 0.01) for i in range(300)]
-    assert "back to the PO" in cal.format_verdict(cal.verdict(rows, seven, "B", T))
-
-
-def test_held_out_block_lists_counts_percentiles_and_highest_rows():
-    ref = held([0.5 + i / 1000 for i in range(300)])
-    text = cal.format_held_out(ref, T)
-    assert "300" in text and "p99" in text and "max" in text
-    assert text.count("| h") == 5  # the five highest rows
-    assert text.index("h299") < text.index("h298")
-
-
-def test_held_out_scores_csv_round_trip(tmp_path: Path):
-    path = tmp_path / "s.csv"
-    path.write_text("id,featDist,aeError\n00000001_000,0.9,0.02\n00000002_000,1.1,0.03\n")
-    rows = cal.read_held_out_scores(path)
-    assert [(r.image, r.feat_dist, r.ae_error) for r in rows] == [
-        ("00000001_000", 0.9, 0.02),
-        ("00000002_000", 1.1, 0.03),
-    ]
-    assert cal.read_held_out_scores(tmp_path / "none.csv") == []
-
-
-def test_analyse_adds_the_feature_distance_when_asked():
-    import worker.pipelines.input_check as ic
-
-    rng = np.random.default_rng(0)
-    stats = ic.fit_feature_stats(rng.normal(size=(100, 1024)), k=8, meta={"weights": "w"})
-    checker = CxrInputChecker(FixedScorer(0.001), feature_stats=stats)
-    check, _ = cal.analyse(
-        si.synthetic_cxr(), checker, fake_normalize, lambda square: rng.normal(size=1024)
-    )
-    assert 0.5 < check.signals["featDist"] < 2
-
-
-def test_wikimedia_information_rows_come_with_their_attribution(tmp_path: Path):
-    folder = tmp_path / "info"
-    folder.mkdir()
-    (folder / "wiki-a.png").write_bytes(si.synthetic_cxr())
-    (folder / "sources.json").write_text(
-        json.dumps(
-            [
-                {
-                    "file": "wiki-a.png",
-                    "title": "File:A.png",
-                    "page": "https://commons.wikimedia.org/wiki/File:A.png",
-                    "author": "Someone",
-                    "licence": "CC0",
-                    "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
-                },
-                {
-                    "file": "wiki-gone.png",
-                    "title": "File:Gone.png",
-                    "page": "p",
-                    "author": "x",
-                    "licence": "CC0",
-                    "licence_url": "u",
-                },
-            ]
-        ),
-        encoding="utf-8",
-    )
-    found, skipped = cal.find_info(folder)
-    assert [e["file"] for e, _ in found] == ["wiki-a.png"]
-    assert skipped == ["wiki-gone.png"]
-    text = cal.format_attribution([e for e, _ in found], skipped)
-    assert "Someone" in text and "CC0" in text and "File:A.png" in text and "wiki-gone.png" in text
-    assert cal.find_info(tmp_path / "nowhere") == ([], [])
