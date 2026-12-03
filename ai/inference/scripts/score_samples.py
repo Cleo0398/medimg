@@ -25,6 +25,7 @@ import numpy as np
 
 from worker.pipelines.base import Finding
 from worker.pipelines.cxr_multilabel import DEFAULT_THRESHOLD, MAX_HEATMAPS, parse_threshold
+from worker.pipelines.input_check import OK, InputCheck
 
 NO_FINDING = "No Finding"
 TOP_N = 3
@@ -110,6 +111,21 @@ def heat_peak(alpha: np.ndarray) -> tuple[float, float] | None:
     return (float((xs.mean() + 0.5) / w), float((ys.mean() + 0.5) / h))
 
 
+def input_check_cell(check: InputCheck | None) -> str:
+    """ "OK (1.09)", "WARNING NOT_CHEST_XRAY (3.2)" or "UNAVAILABLE (FeatureStatsError)"."""
+    if check is None:
+        return "none"
+    if check.error is not None:
+        return f"{check.status} ({check.error})"
+    parts = [check.status, *(r.code for r in check.reasons)]
+    score = "" if check.score is None else f" ({check.score:.2f})"
+    return " ".join(parts) + score
+
+
+def input_check_failed(check: InputCheck | None) -> bool:
+    return check is None or check.status != OK
+
+
 def table_row(
     image_id: str,
     nih_label: str,
@@ -117,6 +133,7 @@ def table_row(
     verdict: Verdict,
     findings: list[Finding],
     peaks: dict[str, tuple[float, float] | None],
+    check: InputCheck | None = None,
 ) -> str:
     top = ", ".join(f"{n} {s:.2f}" for n, s in top_findings(findings))
     exp = ", ".join(f"{n} {s:.2f}" for n, s in verdict.matched) or (
@@ -129,7 +146,10 @@ def table_row(
     status = "PASS" if verdict.ok else "FAIL"
     if not expected:
         status = "n/a (no finding)"
-    return f"| {image_id} | {nih_label} | {exp} | {top} | {heat} | {status} |"
+    return (
+        f"| {image_id} | {nih_label} | {exp} | {top} | {heat} | {status} |"
+        f" {input_check_cell(check)} |"
+    )
 
 
 def table_header(threshold: float) -> list[str]:
@@ -138,8 +158,8 @@ def table_header(threshold: float) -> list[str]:
         f"at most {MAX_HEATMAPS} heatmaps per image).",
         "",
         "| Image | NIH label | Expected label score | Top findings | Heatmap peak (x, y) |"
-        " Result |",
-        "| --- | --- | --- | --- | --- | --- |",
+        " Result | Input check |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
 
 
@@ -173,6 +193,7 @@ def run(args: argparse.Namespace) -> int:
     pipeline = CxrMultilabelPipeline()
     lines = table_header(threshold)
     failed = 0
+    unchecked: list[str] = []
     for png in args.images:
         image_id, nih_label = read_nih_label(png)
         expected = expected_labels(nih_label)
@@ -186,15 +207,26 @@ def run(args: argparse.Namespace) -> int:
             composite, alpha = overlay(data, heatmap)
             (args.out / f"{image_id}-{label}.png").write_bytes(composite)
             peaks[label] = heat_peak(alpha)
-        lines.append(table_row(image_id, nih_label, expected, verdict, output.findings, peaks))
+        lines.append(
+            table_row(
+                image_id, nih_label, expected, verdict, output.findings, peaks, output.input_check
+            )
+        )
         if not verdict.ok:
             failed += 1
+        if input_check_failed(output.input_check):
+            unchecked.append(f"{image_id} ({input_check_cell(output.input_check)})")
     text = "\n".join(lines) + "\n"
     (args.out / "summary.md").write_text(text, encoding="utf-8")
     print(text)
     if failed:
         print(f"{failed} abnormal sample(s) without a matching finding", file=sys.stderr)
-    return 1 if failed else 0
+    if unchecked:
+        print(
+            "input check is not OK on a real chest X-ray sample: " + ", ".join(unchecked),
+            file=sys.stderr,
+        )
+    return 1 if failed or unchecked else 0
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -90,9 +90,16 @@ class CxrMultilabelPipeline:
     weights = "densenet121-res224-all"
     input_size = 224
 
-    def __init__(self, device_kind: str = "cpu", checker: CxrInputChecker | None = None) -> None:
+    def __init__(
+        self,
+        device_kind: str = "cpu",
+        checker: CxrInputChecker | None = None,
+        check_input: bool = True,
+    ) -> None:
+        """`checker` replaces the shipped input check; `check_input=False` switches the check and
+        its feature hooks off (the pipeline as it was before the check existed)."""
         self._device_kind = device_kind
-        self._checker = checker or default_checker(self.weights)
+        self._checker = (checker or default_checker(self.weights)) if check_input else None
         self._lock = threading.Lock()
         self._loaded: _LoadedModel | None = None
 
@@ -103,7 +110,8 @@ class CxrMultilabelPipeline:
 
     def warmup(self) -> None:
         self._load()
-        self._checker.warmup()
+        if self._checker is not None:
+            self._checker.warmup()
 
     def _load(self) -> _LoadedModel:
         if self._loaded is not None:
@@ -180,10 +188,11 @@ class CxrMultilabelPipeline:
         progress_cb(PROGRESS_PREPROCESSED)
 
         model = lm.model
+        checker = self._checker
         with self._lock:
             # the hooks only read: the forward pass is the same with or without them
             lm.taps.values = {}
-            lm.taps.enabled = True
+            lm.taps.enabled = checker is not None
             try:
                 with torch.no_grad():
                     backbone = model.features(x)  # last dense block + norm5: (1, 1024, 7, 7)
@@ -222,8 +231,10 @@ class CxrMultilabelPipeline:
             heatmaps[finding.label] = encode_png(render_heatmap(intensity))
 
         # the check never changes a finding or a heatmap, and never raises
-        features = {"final": pooled.detach().cpu().numpy()[0], **taps}
-        input_check = self._checker.run_safely(square, box, width, height, features)
+        input_check = None
+        if checker is not None:
+            features = {"final": pooled.detach().cpu().numpy()[0], **taps}
+            input_check = checker.run_safely(square, box, width, height, features)
         return PipelineOutput(
             model_version=self.model_version,
             findings=findings,

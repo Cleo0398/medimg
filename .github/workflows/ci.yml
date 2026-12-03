@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: ["**"]
+  # Manual: the input-check-refit job only.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,6 +18,7 @@ jobs:
   # Pushes to main and dev run every job, including the real-model tests. Pull requests and
   # pushes to other branches run only the jobs whose area changed (compared with dev).
   changes:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -28,7 +31,7 @@ jobs:
       tools: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.tools == 'true' }}
       stack: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.stack == 'true' }}
       samples: ${{ steps.filter.outputs.samples == 'true' }}
-      input-check: ${{ steps.filter.outputs.input-check == 'true' }}
+      input-check: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.input-check == 'true' }}
     steps:
       - id: scope
         run: echo "full=${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}" >> "$GITHUB_OUTPUT"
@@ -64,12 +67,15 @@ jobs:
               - .github/workflows/ci.yml
             input-check:
               - ai/inference/worker/pipelines/input_check.py
+              - ai/inference/worker/pipelines/cxr_feature_stats.npz
               - ai/inference/worker/pipelines/cxr_multilabel.py
+              - ai/inference/worker/consumer.py
               - ai/inference/scripts/calibrate_input_check.py
-              - ai/inference/scripts/fit_cxr_feature_stats.py
+              - ai/inference/scripts/input_check_expected.json
               - ai/inference/scripts/synthetic_inputs.py
               - ai/inference/tests/test_input_check_real.py
               - ai/inference/tests/test_input_check_cost.py
+              - ai/inference/tests/test_feature_taps_slow.py
               - ai/inference/Dockerfile
               - ai/inference/pyproject.toml
               - tools/fetch_samples.py
@@ -231,15 +237,18 @@ jobs:
           path: ${{ runner.temp }}/heatmaps
           if-no-files-found: warn
 
-  # The chest X-ray input check on real images. First the reference statistics are fitted on 1,200
-  # NIH chest X-rays (three DenseNet layers) and two fresh splits of 600 are scored: the threshold
-  # split and the test split (fit.md). Then the calibration scores the three samples, 12 more NIH
-  # chest X-rays, 10 non-NIH chest X-rays, photos, screenshots, 5 CT slices and synthetic images
-  # from Wikimedia Commons, scikit-image and TotalSegmentator, and prints the G1c verdict
-  # (summary.md): V1, else V2, else the fallback F, else no rule. The slow tests prove the layer
-  # taps do not change what the model returns. Needs the weights, torch and scikit-image, so it
-  # runs in the ai-worker test image. Report-only: it never fails the job. The artifact holds the
-  # statistics file and the scores.
+  # The chest X-ray input check against real images, with the statistics committed in the worker
+  # (nothing is fitted here). It enforces: it fails when a result differs from the recorded one
+  # (scripts/input_check_expected.json) or when a floor is not met. It fetches only what the
+  # check needs: the 3 samples, 12 NIH calibration images, the 600 NIH test-split images, 5 CT
+  # slices, and the Wikimedia Commons originals (27 files, pinned by SHA-256). A Commons file that
+  # is missing or whose checksum changed shows as a "skipped" line in the summary and the job
+  # judges with the rest, above a floor per group (see the docstring of
+  # scripts/calibrate_input_check.py); below a floor the job fails and names the files, which is a
+  # download problem: re-run it. The slow tests prove the layer hooks change nothing the model
+  # returns, the check's outcomes on synthetic images, and its cost (at most +1 s and +300 MB per
+  # job). Needs the weights, torch and scikit-image, so it runs in the ai-worker test image. The
+  # fit (1,200 + 1,200 NIH images) is not part of it: see input-check-refit.
   input-check:
     needs: changes
     if: needs.changes.outputs.input-check == 'true'
@@ -262,22 +271,98 @@ jobs:
           tags: medimg-ai-worker:test
           load: true
           cache-from: type=gha,scope=ai-worker
-      - name: Fetch the samples, the calibration and reference X-rays and the CTs
+      - name: Fetch the samples, the calibration and test-split X-rays and the CTs
+        run: |
+          python tools/fetch_samples.py --only xray --dest "$RUNNER_TEMP/samples"
+          python tools/fetch_samples.py --only xray-calibration --dest "$RUNNER_TEMP/samples"
+          python tools/fetch_samples.py --only xray-reference --reference-splits test --dest "$RUNNER_TEMP/samples"
+          python tools/fetch_samples.py --only ct --dest "$RUNNER_TEMP/samples"
+          python tools/fetch_samples.py --only ct-extra --dest "$RUNNER_TEMP/samples"
+      # A Commons file that cannot be fetched is skipped with a note (skipped.json); the
+      # calibration lists it and applies the floors.
+      - name: Fetch the Wikimedia Commons originals
+        run: |
+          python tools/fetch_samples.py --only xray-info --dest "$RUNNER_TEMP/samples"
+          python tools/fetch_samples.py --only web-calibration --dest "$RUNNER_TEMP/samples"
+      - name: Layer hooks leave the model output unchanged, and the check's outcomes
+        run: |
+          docker run --rm --cpus 3 --memory 6g medimg-ai-worker:test \
+            python -m pytest -q -s -m input_check tests/test_feature_taps_slow.py tests/test_input_check_real.py
+      - name: Cost of the check per X-ray job
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          docker run --rm --cpus 3 --memory 6g medimg-ai-worker:test \
+            python -m pytest -q -s -m input_check tests/test_input_check_cost.py | tee "$RUNNER_TEMP/cost.log"
+      - name: Cost line
+        if: always()
+        run: |
+          {
+            echo "### Cost of the input check (3 CPUs, 6 GB)"
+            echo
+            echo '```'
+            grep -a '^\[input-check-cost\]' "$RUNNER_TEMP/cost.log" || echo "(no [input-check-cost] line)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Calibration against the recorded results
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/calibration"
+          chmod 777 "$RUNNER_TEMP/calibration"
+          docker run --rm --cpus 3 --memory 6g \
+            -v "$RUNNER_TEMP/samples:/samples:ro" \
+            -v "$RUNNER_TEMP/calibration:/out" \
+            medimg-ai-worker:test \
+            python -m scripts.calibrate_input_check --samples /samples \
+              --calibration /samples/calibration --ct /samples --info /samples/info \
+              --web /samples/web --test-split /samples/reference/test \
+              --manifest /samples/reference/manifest.json --out /out
+      - name: Calibration table
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/calibration/summary.md" ]; then
+            cat "$RUNNER_TEMP/calibration/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: input-check-calibration
+          path: |
+            ${{ runner.temp }}/calibration/summary.md
+            ${{ runner.temp }}/calibration/scores.csv
+          if-no-files-found: warn
+
+  # Reproduces the reference statistics from scratch: 1,200 fit images and two fresh splits of
+  # 600 NIH chest X-rays (threshold split, test split), the three-layer fit and both variants'
+  # thresholds. Manual only (Actions > CI > Run workflow): the standing job above never needs the
+  # 2,400-image download. Its artifact holds the statistics file, fit.md and reference_scores.csv,
+  # to compare with the committed cxr_feature_stats.npz.
+  input-check-refit:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: docker/setup-buildx-action@v4
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: ai/inference
+          target: test
+          tags: medimg-ai-worker:test
+          load: true
+          cache-from: type=gha,scope=ai-worker
+      - name: Fetch the samples and the reference X-rays
         run: |
           python tools/fetch_samples.py --only xray --dest "$RUNNER_TEMP/samples"
           python tools/fetch_samples.py --only xray-calibration --dest "$RUNNER_TEMP/samples"
           python tools/fetch_samples.py --only xray-reference --dest "$RUNNER_TEMP/samples"
-          python tools/fetch_samples.py --only ct --dest "$RUNNER_TEMP/samples"
-          python tools/fetch_samples.py --only ct-extra --dest "$RUNNER_TEMP/samples"
-      # Information and fresh rows: a Commons file that cannot be fetched is skipped with a note.
-      - name: Fetch the Wikimedia Commons images
-        run: |
-          python tools/fetch_samples.py --only xray-info --dest "$RUNNER_TEMP/samples"
-          python tools/fetch_samples.py --only web-calibration --dest "$RUNNER_TEMP/samples"
-      - name: Layer taps leave the model output unchanged
-        run: |
-          docker run --rm --cpus 3 --memory 6g medimg-ai-worker:test \
-            python -m pytest -q -s -m input_check tests/test_feature_taps_slow.py
       - name: Fit the reference statistics
         run: |
           mkdir -p "$RUNNER_TEMP/calibration"
@@ -290,31 +375,17 @@ jobs:
               --threshold-split /samples/reference/threshold \
               --test-split /samples/reference/test --samples /samples \
               --manifest /samples/reference/manifest.json --out /out
-      - name: Calibration report
-        run: |
-          docker run --rm --cpus 3 --memory 6g \
-            -v "$RUNNER_TEMP/samples:/samples:ro" \
-            -v "$RUNNER_TEMP/calibration:/out" \
-            medimg-ai-worker:test \
-            python -m scripts.calibrate_input_check --samples /samples \
-              --calibration /samples/calibration --ct /samples --info /samples/info \
-              --web /samples/web --feature-stats /out/cxr_feature_stats.npz \
-              --reference-scores /out/reference_scores.csv --out /out --report-only
-      - name: Calibration tables
+      - name: Fit report
         if: always()
         run: |
-          for f in fit.md summary.md; do
-            if [ -f "$RUNNER_TEMP/calibration/$f" ]; then
-              cat "$RUNNER_TEMP/calibration/$f" >> "$GITHUB_STEP_SUMMARY"
-              echo >> "$GITHUB_STEP_SUMMARY"
-            fi
-          done
+          if [ -f "$RUNNER_TEMP/calibration/fit.md" ]; then
+            cat "$RUNNER_TEMP/calibration/fit.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: input-check-calibration
+          name: input-check-refit
           path: |
-            ${{ runner.temp }}/calibration/summary.md
             ${{ runner.temp }}/calibration/fit.md
             ${{ runner.temp }}/calibration/reference_scores.csv
             ${{ runner.temp }}/calibration/cxr_feature_stats.npz
@@ -387,6 +458,42 @@ jobs:
           tags: medimg-ai-worker:dev
           load: true
           cache-from: type=gha,scope=ai-worker
+      # The image size of the base branch next to this branch's (the PR lists both). The base
+      # image is built from the same cache, so only the layers that differ are new.
+      - uses: actions/checkout@v7
+        if: github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main'
+        with:
+          ref: dev
+          path: dev-src
+      - name: Build the ai-worker image of dev
+        if: github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main'
+        uses: docker/build-push-action@v7
+        with:
+          context: dev-src/ai/inference
+          target: runtime
+          tags: medimg-ai-worker:from-dev
+          load: true
+          cache-from: type=gha,scope=ai-worker
+      - name: ai-worker image sizes, dev and this branch
+        run: |
+          size() { docker image inspect -f '{{.Size}}' "$1" 2>/dev/null || echo 0; }
+          branch=$(size medimg-ai-worker:dev)
+          base=$(size medimg-ai-worker:from-dev)
+          mb() { echo "scale=1; $1 / 1048576" | bc; }
+          {
+            echo "### ai-worker runtime image size"
+            echo
+            echo "| image | size |"
+            echo "| --- | ---: |"
+            if [ "$base" != 0 ]; then echo "| dev | $(mb "$base") MB |"; fi
+            echo "| this branch | $(mb "$branch") MB |"
+            if [ "$base" != 0 ]; then echo "| difference | $(mb "$((branch - base))") MB |"; fi
+            echo
+            echo "Largest layers of this branch's image:"
+            echo '```'
+            docker history --no-trunc --human=false --format '{{.Size}} {{.CreatedBy}}' medimg-ai-worker:dev | sort -rn | head -5 | cut -c1-160
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Build core-service image
         uses: docker/build-push-action@v7
         with:

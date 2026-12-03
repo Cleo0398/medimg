@@ -1,0 +1,657 @@
+{
+ "reference": {
+  "ci_run": 47033658587,
+  "version": "V2",
+  "threshold": 2.5,
+  "stats_sha256": "5bd5020c6ba314325273f6b6c4da4e95b06b4e0c0a3cf883a5c7be63f60a47d2",
+  "screenshots": "scored only in the first G1c run (V2 8.886 and 5.669, flagged): Wikimedia re-rendered their thumbnails before run 2"
+ },
+ "test_split": {
+  "size": 600,
+  "warned": [
+   "00002733_000"
+  ]
+ },
+ "rows": [
+  {
+   "image": "00000025_000",
+   "block": "sample",
+   "kind": "NIH sample",
+   "verdict": "ok",
+   "score": 1.878,
+   "source": "local"
+  },
+  {
+   "image": "00000045_000",
+   "block": "sample",
+   "kind": "NIH sample",
+   "verdict": "ok",
+   "score": 1.093,
+   "source": "local"
+  },
+  {
+   "image": "00000190_000",
+   "block": "sample",
+   "kind": "NIH sample",
+   "verdict": "ok",
+   "score": 0.827,
+   "source": "local"
+  },
+  {
+   "image": "00000001_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 0.996,
+   "source": "local"
+  },
+  {
+   "image": "00000002_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 0.982,
+   "source": "local"
+  },
+  {
+   "image": "00000005_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 1.126,
+   "source": "local"
+  },
+  {
+   "image": "00000008_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 1.081,
+   "source": "local"
+  },
+  {
+   "image": "00000015_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 1.153,
+   "source": "local"
+  },
+  {
+   "image": "00000042_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 1.511,
+   "source": "local"
+  },
+  {
+   "image": "00000109_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 1.373,
+   "source": "local"
+  },
+  {
+   "image": "00000134_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 1.132,
+   "source": "local"
+  },
+  {
+   "image": "00000493_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 1.255,
+   "source": "local"
+  },
+  {
+   "image": "00000856_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 1.374,
+   "source": "local"
+  },
+  {
+   "image": "00000930_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 0.859,
+   "source": "local"
+  },
+  {
+   "image": "00001194_000",
+   "block": "nih",
+   "kind": "NIH",
+   "verdict": "ok",
+   "score": 1.381,
+   "source": "local"
+  },
+  {
+   "image": "File:Normal posteroanterior (PA) chest radiograph (X-ray).jpg",
+   "block": "nonnih",
+   "kind": "Commons chest",
+   "verdict": "ok",
+   "score": 1.649,
+   "source": "commons"
+  },
+  {
+   "image": "File:Normal PA chest x-ray (5414485536).jpg",
+   "block": "nonnih",
+   "kind": "Commons chest",
+   "verdict": "ok",
+   "score": 1.772,
+   "source": "commons"
+  },
+  {
+   "image": "File:Chest Xray PA 3-8-2010.png",
+   "block": "nonnih",
+   "kind": "Commons chest",
+   "verdict": "ok",
+   "score": 1.494,
+   "source": "commons"
+  },
+  {
+   "image": "File:Pektoralisschatten im Roentgenbild 38M - CR pa - 001.jpg",
+   "block": "nonnih",
+   "kind": "Commons chest",
+   "verdict": "ok",
+   "score": 1.672,
+   "source": "commons"
+  },
+  {
+   "image": "File:Chest x-ray - posteroanterior view.jpg",
+   "block": "nonnih",
+   "kind": "Commons chest",
+   "verdict": "ok",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Chest radiograph in influensa and H influenzae, posteroanterior.jpg",
+   "block": "nonnih",
+   "kind": "Commons chest",
+   "verdict": "ok",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Mitralklappenverkalkungen 80M - CR pa - 001.jpg",
+   "block": "nonnih",
+   "kind": "Commons chest",
+   "verdict": "ok",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Ablatio mammae rechts 46W - CR pa - 001.jpg",
+   "block": "nonnih",
+   "kind": "Commons chest",
+   "verdict": "ok",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Covid-19-Pneumonie im Roentgen-Thorax 56W - CR pa - 001.jpg",
+   "block": "nonnih",
+   "kind": "Commons chest",
+   "verdict": "ok",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Verschlusssystem fuer PFO-ASD-Verschluss im Thorax-Roentgenbild 54W - CR pa - 001.jpg",
+   "block": "nonnih",
+   "kind": "Commons chest",
+   "verdict": "ok",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "synthetic colour image",
+   "block": "old",
+   "kind": "synthetic",
+   "verdict": "warn",
+   "score": 3.065,
+   "source": "local"
+  },
+  {
+   "image": "synthetic uniform grey",
+   "block": "old",
+   "kind": "synthetic",
+   "verdict": "warn",
+   "score": 6.306,
+   "source": "local"
+  },
+  {
+   "image": "synthetic random noise",
+   "block": "old",
+   "kind": "synthetic",
+   "verdict": "warn",
+   "score": 53.657,
+   "source": "local"
+  },
+  {
+   "image": "synthetic text screenshot",
+   "block": "old",
+   "kind": "synthetic",
+   "verdict": "warn",
+   "score": 5.468,
+   "source": "local"
+  },
+  {
+   "image": "synthetic CT-like slice",
+   "block": "old",
+   "kind": "synthetic",
+   "verdict": "warn",
+   "score": 3.93,
+   "source": "local"
+  },
+  {
+   "image": "s0011 middle axial slice",
+   "block": "old",
+   "kind": "CT slice",
+   "verdict": "warn",
+   "score": 5.139,
+   "source": "local"
+  },
+  {
+   "image": "s0965 middle axial slice",
+   "block": "old",
+   "kind": "CT slice",
+   "verdict": "warn",
+   "score": 5.688,
+   "source": "local"
+  },
+  {
+   "image": "chelsea (cat photo)",
+   "block": "old",
+   "kind": "photo, colour decoded to grey",
+   "verdict": "warn",
+   "score": 3.201,
+   "source": "local"
+  },
+  {
+   "image": "chelsea (rgb2gray)",
+   "block": "old",
+   "kind": "photo, greyscale",
+   "verdict": "warn",
+   "score": 3.22,
+   "source": "local"
+  },
+  {
+   "image": "astronaut",
+   "block": "old",
+   "kind": "photo, colour decoded to grey",
+   "verdict": "warn",
+   "score": 4.11,
+   "source": "local"
+  },
+  {
+   "image": "skimage camera",
+   "block": "old",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 3.749,
+   "source": "local"
+  },
+  {
+   "image": "skimage text",
+   "block": "old",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 5.523,
+   "source": "local"
+  },
+  {
+   "image": "skimage coffee",
+   "block": "old",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 3.273,
+   "source": "local"
+  },
+  {
+   "image": "skimage rocket",
+   "block": "old",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 3.814,
+   "source": "local"
+  },
+  {
+   "image": "skimage moon",
+   "block": "old",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 3.663,
+   "source": "local"
+  },
+  {
+   "image": "skimage page",
+   "block": "old",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 6.655,
+   "source": "local"
+  },
+  {
+   "image": "skimage coins",
+   "block": "old",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 15.458,
+   "source": "local"
+  },
+  {
+   "image": "skimage horse",
+   "block": "old",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 8.593,
+   "source": "local"
+  },
+  {
+   "image": "skimage clock",
+   "block": "old",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 3.24,
+   "source": "local"
+  },
+  {
+   "image": "File:IcelandicHorseInWinter.jpg",
+   "block": "fresh",
+   "kind": "Commons animal",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Sleepy Tawny owl - geograph.org.uk - 4329280.jpg",
+   "block": "fresh",
+   "kind": "Commons animal",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Red Fox (Vulpes vulpes) (4).jpg",
+   "block": "fresh",
+   "kind": "Commons animal",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Albert Einstein photo 1921.jpg",
+   "block": "fresh",
+   "kind": "Commons people",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Marie Curie c. 1920s - original.jpg",
+   "block": "fresh",
+   "kind": "Commons people",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Official portrait of Barack Obama (1).jpg",
+   "block": "fresh",
+   "kind": "Commons people",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Matterhorn from Klein Matterhorn.jpg",
+   "block": "fresh",
+   "kind": "Commons place",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Golden Gate Bridge Yang Ming Line.jpg",
+   "block": "fresh",
+   "kind": "Commons place",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Marie-Curie-Oberschule-Berlin-Wilmersdorf-12-2017.jpg",
+   "block": "fresh",
+   "kind": "Commons place",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Violin MET 255844.jpg",
+   "block": "fresh",
+   "kind": "Commons object",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Teapot with arabesque design, British Museum.jpg",
+   "block": "fresh",
+   "kind": "Commons object",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Abandoned Bicycle on Norfolk Coastal Path - geograph.org.uk - 4149374.jpg",
+   "block": "fresh",
+   "kind": "Commons object",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "s0058 middle axial slice",
+   "block": "fresh",
+   "kind": "CT slice",
+   "verdict": "warn",
+   "score": 6.895,
+   "source": "local"
+  },
+  {
+   "image": "s0223 middle axial slice",
+   "block": "fresh",
+   "kind": "CT slice",
+   "verdict": "warn",
+   "score": 6.434,
+   "source": "local"
+  },
+  {
+   "image": "s0250 middle axial slice",
+   "block": "fresh",
+   "kind": "CT slice",
+   "verdict": "warn",
+   "score": 9.816,
+   "source": "local"
+  },
+  {
+   "image": "skimage brick",
+   "block": "fresh",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 10.704,
+   "source": "local"
+  },
+  {
+   "image": "skimage grass",
+   "block": "fresh",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 17.473,
+   "source": "local"
+  },
+  {
+   "image": "skimage gravel",
+   "block": "fresh",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 14.567,
+   "source": "local"
+  },
+  {
+   "image": "skimage cell",
+   "block": "fresh",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 4.439,
+   "source": "local"
+  },
+  {
+   "image": "skimage immunohistochemistry",
+   "block": "fresh",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 5.113,
+   "source": "local"
+  },
+  {
+   "image": "skimage logo",
+   "block": "fresh",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 4.354,
+   "source": "local"
+  },
+  {
+   "image": "skimage colorwheel",
+   "block": "fresh",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 3.408,
+   "source": "local"
+  },
+  {
+   "image": "skimage hubble_deep_field",
+   "block": "fresh",
+   "kind": "skimage image",
+   "verdict": "warn",
+   "score": 11.625,
+   "source": "local"
+  },
+  {
+   "image": "File:TECOC on Linux.png",
+   "block": "fresh",
+   "kind": "Commons screenshot",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Emacs-linux-console.png",
+   "block": "fresh",
+   "kind": "Commons screenshot",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Tuberculum adductorium 59M - CR ap - 001.jpg",
+   "block": "other",
+   "kind": "Commons other-body",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:Oblique hand radiograph showing tumoral calcinosis.jpg",
+   "block": "other",
+   "kind": "Commons other-body",
+   "verdict": "warn",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "File:X-Ray Skull.jpg",
+   "block": "other",
+   "kind": "Commons other-body",
+   "verdict": "ok",
+   "score": null,
+   "source": "commons"
+  },
+  {
+   "image": "stack E2E synthetic X-ray",
+   "block": "info",
+   "kind": "synthetic chest X-ray",
+   "verdict": "warn",
+   "score": 4.483,
+   "source": "local"
+  },
+  {
+   "image": "slow test synthetic_cxr()",
+   "block": "info",
+   "kind": "synthetic chest X-ray",
+   "verdict": "warn",
+   "score": 3.923,
+   "source": "local"
+  },
+  {
+   "image": "00000025_000 inverted",
+   "block": "info",
+   "kind": "sample, altered",
+   "verdict": "warn",
+   "score": 3.32,
+   "source": "local"
+  },
+  {
+   "image": "00000025_000 rotated 90 degrees",
+   "block": "info",
+   "kind": "sample, altered",
+   "verdict": "ok",
+   "score": 2.169,
+   "source": "local"
+  },
+  {
+   "image": "00000025_000 cropped to 3:4",
+   "block": "info",
+   "kind": "sample, altered",
+   "verdict": "warn",
+   "score": 2.633,
+   "source": "local"
+  },
+  {
+   "image": "00000025_000 downscaled to 512",
+   "block": "info",
+   "kind": "sample, altered",
+   "verdict": "ok",
+   "score": 1.847,
+   "source": "local"
+  },
+  {
+   "image": "00000045_000 cropped to 3:4",
+   "block": "info",
+   "kind": "sample, altered",
+   "verdict": "ok",
+   "score": 2.09,
+   "source": "local"
+  },
+  {
+   "image": "00000190_000 cropped to 3:4",
+   "block": "info",
+   "kind": "sample, altered",
+   "verdict": "ok",
+   "score": 2.102,
+   "source": "local"
+  }
+ ]
+}

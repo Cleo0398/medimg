@@ -1,10 +1,10 @@
-"""Calibration report: generators, rows, the declared rules V1, V2 and F, and the decision chain.
-
-No torch here. The real run is the `input-check` CI job.
-"""
+"""The enforcing calibration: generators, rows, the judgement against the record, the floors for
+the Commons files and the test split. No torch here; the real run is the `input-check` CI job."""
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+import worker.pipelines.input_check as ic
 from scripts import calibrate_input_check as cal
 from scripts import synthetic_inputs as si
 from worker.pipelines.input_check import (
@@ -69,33 +70,22 @@ def test_e2e_port_matches_the_typescript_formula():
 
 
 # ------------------------------------------------------------------ rows and table
-def make_row(
-    name="img",
-    block="sample",
-    feat=1.0,
-    feat2=1.0,
-    ms=12.34,
-    size=512,
-    headline=False,
-    p=(0.01, 0.05, 0.9, 0.95),
-):
+def make_row(name="img", block="sample", feat2=1.0, reasons=(), status="OK", kind="kind"):
     return cal.Row(
         image=name,
         block=block,
-        kind="kind",
-        expected=cal.EXPECTED[block],
-        status="OK",
-        reasons=(),
-        feat_dist=feat,
-        feat_dist2=feat2,
-        width=size,
-        height=size,
-        p01=p[0],
-        p05=p[1],
-        p95=p[2],
-        p99=p[3],
-        ms=ms,
-        headline=headline,
+        kind=kind,
+        status=status,
+        reasons=tuple(reasons),
+        feat_dist=feat2,
+        feat_dist2=None if status == "UNAVAILABLE" else feat2,
+        width=512,
+        height=512,
+        p01=0.01,
+        p05=0.05,
+        p95=0.9,
+        p99=0.95,
+        ms=12.34,
     )
 
 
@@ -114,10 +104,10 @@ def test_row_from_check_copies_the_signals():
             "height": 180,
         },
     )
-    row = cal.row_from_check("photo", "fresh", check, 15.0, "kind", True)
-    assert row.reasons == ("LOW_RESOLUTION",)
+    row = cal.row_from_check("photo", "fresh", check, 15.0, "kind")
+    assert row.reasons == ("LOW_RESOLUTION",) and not row.warned
     assert (row.feat_dist, row.feat_dist2, row.width, row.height) == (3.5, 4.5, 200, 180)
-    assert (row.p01, row.p99, row.ms, row.headline) == (0.0, 0.91, 15.0, True)
+    assert (row.p01, row.p99, row.ms) == (0.0, 0.91, 15.0)
 
 
 def test_row_from_unavailable_check_has_no_numbers():
@@ -125,276 +115,305 @@ def test_row_from_unavailable_check_has_no_numbers():
     assert row.status == "UNAVAILABLE" and row.feat_dist is None and row.p01 is None
 
 
-THRESHOLDS = cal.Variants(v1=2.0, v2=1.5)
-
-
-def test_row_formatting_shows_both_distances_and_the_flags():
-    line = cal.format_row(make_row("camera", "old", feat=3.0, feat2=1.0), THRESHOLDS)
-    assert line == (
-        "| camera | kind | NOT_CHEST_XRAY | 3.000 | 1.000 | warn | ok | 0.010 | 0.050 | 0.900 | "
-        "0.950 | 12.3 |"
+def test_row_formatting_shows_the_recorded_verdict_and_whether_it_was_reproduced():
+    expected = cal.Expected("camera", "old", "k", "warn", 3.0, "local")
+    row = make_row("camera", "old", feat2=3.0, reasons=("NOT_CHEST_XRAY",))
+    assert cal.format_row(row, expected, "yes") == (
+        "| camera | kind | warn | 3.000 | 3.000 | warn | yes | NOT_CHEST_XRAY | 0.050 | 0.900 | "
+        "12.3 |"
     )
-    missing = cal.format_row(
-        cal.row_from_check("x", "old", InputCheck.unavailable(OSError()), 0), THRESHOLDS
-    )
-    assert "| UNAVAILABLE | - | - | - | - | - |" not in missing  # no such status column
-    assert "| - | - | - | - | - | - | - | - | 0.0 |" in missing
+    gone = cal.row_from_check("x", "old", InputCheck.unavailable(OSError()), 0)
+    assert "| - | - | - | - | - | NO | - | - | - | 0.0 |" in cal.format_row(gone, None, "NO")
 
 
 def test_table_has_one_block_per_kind_in_order():
     rows = [make_row(f"{b}-1", b) for b in reversed(cal.BLOCKS)]
-    text = cal.format_table(rows, THRESHOLDS)
+    judgement = cal.Judgement([], [], [], {})
+    text = cal.format_table(rows, RECORD, judgement)
     for heading in cal.HEADINGS.values():
         assert heading in text
-    assert text.count("| image | kind | expected |") == len(cal.BLOCKS)
+    assert text.count("| image | kind | recorded |") == len(cal.BLOCKS)
     positions = [text.index(f"{b}-1") for b in cal.BLOCKS]
     assert positions == sorted(positions)
-    assert cal.format_table([make_row("s1")], None).count("| image |") == 1
 
 
-# ------------------------------------------------------------------ thresholds and reference scores
-def ref_scores(n_thr=600, n_test=600, test_over=0, v2_over=0, hi=2.0):
-    """Reference scores: threshold split ramps 0.5..1.5; test split below the thresholds except
-    `test_over` images that are above `hi`."""
-    thr = [
-        cal.ReferenceScore(f"t{i:03d}", "threshold", 0.5 + i / n_thr, 0.5 + i / n_thr)
-        for i in range(n_thr)
+# ------------------------------------------------------------------ the recorded results
+def record_rows():
+    rows = [
+        cal.Expected(f"s{i}", "sample", "NIH sample", "ok", 1.0 + i / 10, "local") for i in range(3)
     ]
-    test = [
-        cal.ReferenceScore(
-            f"x{i:03d}",
-            "test",
-            hi + 1 if i < test_over else 0.9,
-            hi + 1 if i < v2_over else 0.9,
-        )
-        for i in range(n_test)
+    rows += [cal.Expected(f"n{i}", "nih", "NIH", "ok", 1.2, "local") for i in range(12)]
+    rows += [
+        cal.Expected(f"File:chest{i}", "nonnih", "Commons chest", "ok", None, "commons")
+        for i in range(10)
     ]
-    return thr + test
-
-
-def test_p995_threshold_is_rounded_up():
-    assert cal.ceil_to(2.4413, 2) == 2.45
-    assert cal.ceil_to(2.45, 2) == 2.45
-    assert cal.percentile([1.0, 2.0, 3.0, 4.0, 5.0], 50) == 3.0
-    ref = ref_scores()
-    t = cal.thresholds(ref)
-    assert (
-        t.v1
-        == t.v2
-        == cal.ceil_to(cal.percentile([r.feat for r in ref if r.split == "threshold"], 99.5), 2)
-    )
-
-
-def test_reference_scores_csv_round_trip(tmp_path: Path):
-    path = tmp_path / "s.csv"
-    path.write_text("id,split,featDist,featDist2\na,threshold,0.9,1.1\nb,test,1.2,1.3\n")
-    rows = cal.read_reference_scores(path)
-    assert [(r.image, r.split, r.feat, r.feat2) for r in rows] == [
-        ("a", "threshold", 0.9, 1.1),
-        ("b", "test", 1.2, 1.3),
+    kinds = ["animal"] * 3 + ["people"] * 3 + ["place"] * 3 + ["object"] * 3
+    rows += [
+        cal.Expected(f"File:photo{i}", "fresh", f"Commons {k}", "warn", None, "commons")
+        for i, k in enumerate(kinds)
     ]
-    assert cal.read_reference_scores(tmp_path / "none.csv") == []
-
-
-# ------------------------------------------------------------------ the declared rules
-T = cal.Variants(v1=1.0, v2=1.0)
-
-
-def good_rows(**over):
-    """Rows that pass V1 and V2 at thresholds of 1.0."""
-    rows = [make_row(f"s{i}", "sample", 0.9, 0.9) for i in range(3)]
-    rows += [make_row(f"n{i}", "nih", 0.8 + i / 100, 0.8 + i / 100) for i in range(12)]
-    rows += [make_row(f"w{i}", "nonnih", 0.9, 0.9) for i in range(10)]
-    rows += [make_row(f"o{i}", "old", 3.0, 3.0, headline=i < 4) for i in range(8)]
-    rows += [make_row(f"f{i}", "fresh", 2.0 + i, 2.0 + i, headline=i < 4) for i in range(10)]
-    rows += [make_row("body", "other", 0.5, 0.5), make_row("inv", "info", 0.1, 0.1)]
+    rows += [
+        cal.Expected(f"File:shot{i}", "fresh", "Commons screenshot", "warn", None, "commons")
+        for i in range(2)
+    ]
+    rows += [
+        cal.Expected(f"File:bone{i}", "other", "Commons other-body", "warn", None, "commons")
+        for i in range(3)
+    ]
+    rows += [
+        cal.Expected(f"synthetic{i}", "old", "synthetic", "warn", 5.0, "local") for i in range(2)
+    ]
+    rows += [cal.Expected("ct0", "fresh", "CT slice", "warn", 6.0, "local")]
     return rows
 
 
-def ref_for(t=1.0, test_over=0):
-    ref = [
-        cal.ReferenceScore(f"t{i}", "threshold", t * (0.5 + i / 1200), t * (0.5 + i / 1200))
-        for i in range(600)
+RECORD = cal.Record(record_rows(), 600, ("t7",), "a" * 64, 123)
+NOT_XRAY = ("NOT_CHEST_XRAY",)
+
+
+def result_rows(drop=(), change=None):
+    """Results that reproduce the record, with some images dropped or changed."""
+    change = change or {}
+    out = []
+    for e in RECORD.rows:
+        if e.image in drop:
+            continue
+        score = e.score if e.score is not None else (5.0 if e.verdict == "warn" else 1.3)
+        reasons = NOT_XRAY if e.verdict == "warn" else ()
+        status = "WARNING" if reasons else "OK"
+        row = make_row(e.image, e.block, score, reasons, status, e.kind)
+        if e.image in change:
+            row = change[e.image](row)
+        out.append(row)
+    return out
+
+
+def with_(**over):
+    return lambda row: dataclasses.replace(row, **over)
+
+
+def unavailable_row(row):
+    return dataclasses.replace(row, status="UNAVAILABLE", feat_dist=None, feat_dist2=None)
+
+
+def split(n=600, warned=("t7",), any_warning=1, unavailable=0):
+    return cal.SplitScores(n, tuple(warned), any_warning, unavailable)
+
+
+def judged(rows=None, test=None, **kw):
+    return cal.judge(result_rows() if rows is None else rows, RECORD, test or split(), **kw)
+
+
+def test_results_that_reproduce_the_record_pass():
+    j = judged()
+    assert j.passed, j.problems
+    assert j.skipped == [] and j.notes == []
+    assert set(j.reproduced.values()) == {"yes"}
+
+
+def test_a_flagged_sample_or_a_calibration_image_with_any_reason_fails():
+    flagged = result_rows(change={"s1": with_(reasons=NOT_XRAY, status="WARNING", feat_dist2=3.0)})
+    assert any("s1" in p for p in cal.judge(flagged, RECORD, split()).problems)
+    dark = result_rows(change={"n3": with_(reasons=("TOO_DARK",), status="WARNING")})
+    problems = cal.judge(dark, RECORD, split()).problems
+    assert any("n3" in p for p in problems)
+
+
+def test_a_non_chest_row_that_is_not_flagged_fails():
+    rows = result_rows(change={"synthetic1": with_(reasons=(), status="OK", feat_dist2=1.5)})
+    assert any("synthetic1" in p for p in cal.judge(rows, RECORD, split()).problems)
+
+
+def test_a_moved_score_fails_beyond_the_tolerance_only():
+    near = result_rows(change={"s1": with_(feat_dist2=1.1 + 0.015)})
+    assert cal.judge(near, RECORD, split()).passed
+    far = result_rows(change={"s1": with_(feat_dist2=1.1 + 0.05)})
+    assert any("s1" in p for p in cal.judge(far, RECORD, split()).problems)
+    big = result_rows(change={"synthetic1": with_(feat_dist2=5.0 * 1.009)})
+    assert cal.judge(big, RECORD, split()).passed  # within 1 % of a high score
+
+
+def test_an_unavailable_row_fails():
+    rows = result_rows(change={"s0": unavailable_row})
+    assert any("s0" in p and "no score" in p for p in cal.judge(rows, RECORD, split()).problems)
+
+
+@pytest.mark.parametrize("name", ["s2", "n11", "synthetic0", "ct0"])
+def test_a_missing_required_image_fails_and_is_named(name):
+    j = cal.judge(result_rows(drop={name}), RECORD, split())
+    assert any(name in p and "required" in p for p in j.problems)
+
+
+# ---- the Commons floors
+def test_one_chest_xray_may_be_missing_and_is_listed_as_skipped():
+    j = cal.judge(
+        result_rows(drop={"File:chest4"}),
+        RECORD,
+        split(),
+        {"File:chest4": "checksum changed"},
+    )
+    assert j.passed, j.problems
+    assert j.skipped == ["File:chest4 (checksum changed)"]
+
+
+def test_two_chest_xrays_missing_fails_and_names_both():
+    j = cal.judge(result_rows(drop={"File:chest1", "File:chest2"}), RECORD, split())
+    (problem,) = j.problems
+    assert "8 of 10" in problem and "File:chest1" in problem and "File:chest2" in problem
+    assert len(j.skipped) == 2 and all("not available" in s for s in j.skipped)
+
+
+def warn(row):
+    return dataclasses.replace(row, reasons=NOT_XRAY, status="WARNING", feat_dist2=3.0)
+
+
+def test_at_most_one_present_chest_xray_may_be_warned():
+    one = result_rows(change={"File:chest0": warn})
+    assert cal.judge(one, RECORD, split()).passed
+    two = result_rows(change={"File:chest0": warn, "File:chest1": warn})
+    (problem,) = cal.judge(two, RECORD, split()).problems
+    assert "2 of 10" in problem and "File:chest0" in problem
+
+
+def test_the_allowance_counts_the_present_ones():
+    rows = result_rows(drop={"File:chest9"}, change={"File:chest0": warn})
+    assert cal.judge(rows, RECORD, split()).passed  # 9 present, 1 warned
+
+
+def test_a_changed_score_on_a_recorded_ok_chest_xray_still_fails():
+    # the four chest X-rays whose bytes did not change keep their recorded score
+    record = dataclasses.replace(
+        RECORD,
+        rows=[
+            dataclasses.replace(e, score=1.5) if e.image == "File:chest3" else e
+            for e in RECORD.rows
+        ],
+    )
+    rows = result_rows(change={"File:chest3": with_(feat_dist2=2.2)})
+    assert any("File:chest3" in p for p in cal.judge(rows, record, split()).problems)
+
+
+def test_ten_of_twelve_photos_are_enough_and_nine_are_not():
+    assert cal.judge(result_rows(drop={"File:photo0", "File:photo5"}), RECORD, split()).passed
+    j = cal.judge(result_rows(drop={"File:photo0", "File:photo5", "File:photo6"}), RECORD, split())
+    (problem,) = j.problems
+    assert "9 of 12" in problem and "File:photo6" in problem
+
+
+def test_every_present_photo_and_screenshot_must_be_warned():
+    rows = result_rows(
+        change={
+            "File:photo2": with_(reasons=(), status="OK", feat_dist2=2.0),
+            "File:shot1": with_(reasons=(), status="OK", feat_dist2=2.4),
+        }
+    )
+    problems = cal.judge(rows, RECORD, split()).problems
+    assert any("File:photo2" in p and "not flagged" in p for p in problems)
+    assert any("File:shot1" in p and "not flagged" in p for p in problems)
+
+
+def test_one_of_two_screenshots_is_enough():
+    assert cal.judge(result_rows(drop={"File:shot0"}), RECORD, split()).passed
+    j = cal.judge(result_rows(drop={"File:shot0", "File:shot1"}), RECORD, split())
+    (problem,) = j.problems
+    assert "0 of 2" in problem and "File:shot0" in problem and "File:shot1" in problem
+
+
+def test_other_body_radiographs_are_information_only():
+    rows = result_rows(
+        drop={"File:bone0"}, change={"File:bone1": with_(reasons=(), status="OK", feat_dist2=1.0)}
+    )
+    j = cal.judge(rows, RECORD, split())
+    assert j.passed, j.problems
+    assert any("File:bone1" in n for n in j.notes)
+    assert "File:bone0 (not available)" in j.skipped
+
+
+def test_skipped_lines_give_the_reason_the_fetch_recorded():
+    j = cal.judge(
+        result_rows(drop={"File:shot0"}), RECORD, split(), {"File:shot0": "checksum changed"}
+    )
+    assert j.skipped == ["File:shot0 (checksum changed)"]
+    text = cal.format_skipped(j.skipped)
+    assert "- skipped: File:shot0 (checksum changed)" in text
+    assert cal.format_skipped([]) == "Skipped files: none\n"
+
+
+# ---- the test split
+def test_the_test_split_is_required_in_full():
+    problems = cal.judge(result_rows(), RECORD, split(n=599)).problems
+    assert any("599 of 600" in p for p in problems)
+    assert any("not scored" in p for p in cal.judge(result_rows(), RECORD, None).problems)
+
+
+def test_false_warnings_are_capped_at_one_percent_and_must_match_the_record():
+    assert cal.judge(result_rows(), RECORD, split(any_warning=6)).passed
+    assert any(
+        "7 of 600" in p for p in cal.judge(result_rows(), RECORD, split(any_warning=7)).problems
+    )
+    newly = cal.judge(result_rows(), RECORD, split(warned=("t7", "t9"), any_warning=2)).problems
+    assert any("newly warned" in p and "t9" in p for p in newly)
+    gone = cal.judge(result_rows(), RECORD, split(warned=(), any_warning=0)).problems
+    assert any("recorded as warned and now OK" in p and "t7" in p for p in gone)
+    assert any(
+        "no score" in p for p in cal.judge(result_rows(), RECORD, split(unavailable=2)).problems
+    )
+
+
+# ---- the statistics and the manifest
+def test_other_statistics_than_the_recorded_fail():
+    j = cal.judge(result_rows(), RECORD, split(), stats_sha256="b" * 64)
+    assert any("not the recorded ones" in p for p in j.problems)
+    assert cal.judge(result_rows(), RECORD, split(), stats_sha256="a" * 64).passed
+
+
+def test_a_manifest_of_other_images_than_the_fit_fails():
+    j = cal.judge(
+        result_rows(), RECORD, split(), manifest_ids_sha256="c" * 8, stats_ids_sha256="d" * 8
+    )
+    assert any("other images" in p for p in j.problems)
+    same = cal.judge(
+        result_rows(), RECORD, split(), manifest_ids_sha256="c" * 8, stats_ids_sha256="c" * 8
+    )
+    assert same.passed
+
+
+# ---- the committed record
+def test_the_committed_record_holds_the_adopted_run():
+    record = cal.load_expected()
+    assert (record.ci_run, record.test_size, record.test_warned) == (
+        47033658587,
+        600,
+        ("00002733_000",),
+    )
+    assert record.stats_sha256 == hashlib.sha256(ic.default_stats_path().read_bytes()).hexdigest()
+    groups = [e.group for e in record.rows]
+    assert (groups.count("chest"), groups.count("photo"), groups.count("screenshot")) == (10, 12, 2)
+    by_block = {b: [e for e in record.rows if e.block == b] for b in cal.BLOCKS}
+    assert [len(by_block[b]) for b in ("sample", "nih", "nonnih", "other", "info")] == [
+        3,
+        12,
+        10,
+        3,
+        8,
     ]
-    ref += [
-        cal.ReferenceScore(
-            f"x{i}", "test", 0.9 if i >= test_over else 5.0, 0.9 if i >= test_over else 5.0
-        )
-        for i in range(600)
-    ]
-    return ref
+    assert all(e.verdict == "ok" for b in ("sample", "nih", "nonnih") for e in by_block[b])
+    assert all(e.verdict == "warn" for b in ("old", "fresh") for e in by_block[b])
+    assert len({e.image for e in record.rows}) == len(record.rows)
 
 
-def check(rows, ref=None, variant="V1", t=T):
-    return cal.evaluate(rows, ref or ref_for(), variant, getattr(t, variant.lower()))
-
-
-def test_a_variant_passes_on_good_rows():
-    v = check(good_rows())
-    assert v.passed and v.problems == []
-    assert v.test_false_warnings == 0 and v.n_test == 600
-    assert v.margin == pytest.approx(2.0)  # lowest fresh score 2.0 / threshold 1.0
-    assert v.misses == []
-
-
-def test_each_condition_fails_on_its_own():
-    rows = good_rows()
-    flag_sample = [make_row("s0", "sample", 1.4, 1.4), *rows[1:]]
-    assert any("s0" in p for p in check(flag_sample).problems)
-
-    two_nih = list(rows)
-    two_nih[3] = make_row("n0", "nih", 1.3, 1.3)
-    assert check(two_nih).passed  # one flagged is allowed
-    two_nih[4] = make_row("n1", "nih", 1.3, 1.3)
-    assert any("NIH" in p for p in check(two_nih).problems)
-
-    two_wiki = list(rows)
-    two_wiki[15] = make_row("w0", "nonnih", 1.3, 1.3)
-    assert check(two_wiki).passed
-    two_wiki[16] = make_row("w1", "nonnih", 1.3, 1.3)
-    assert any("non-NIH" in p for p in check(two_wiki).problems)
-
-    assert any("test" in p for p in check(rows, ref_for(test_over=7)).problems)
-    assert check(rows, ref_for(test_over=6)).passed
-
-    old_miss = list(rows)
-    old_miss[25] = make_row("o0", "old", 0.7, 0.7)
-    assert any("o0" in p for p in check(old_miss).problems)
-    fresh_miss = list(rows)
-    fresh_miss[34] = make_row("f5", "fresh", 0.7, 0.7)
-    assert any("f5" in p for p in check(fresh_miss).problems)
-
-
-def test_the_margin_uses_fresh_rows_only_and_needs_1_1():
-    rows = good_rows()
-    rows[25] = make_row("o0", "old", 1.01, 1.01)  # an old row near the line does not matter
-    assert check(rows).passed
-    rows[33] = make_row("f4", "fresh", 1.09, 1.09)
-    v = check(rows)
-    assert v.margin == pytest.approx(1.09) and not v.passed
-    assert any("1.1" in p for p in v.problems)
-    rows[33] = make_row("f4", "fresh", 1.1, 1.1)
-    assert check(rows).passed
-
-
-def test_information_rows_never_count_and_unavailable_rows_do():
-    rows = good_rows()
-    assert check(rows).passed  # 'body' (other body part) and 'inv' pass freely
-    rows[1] = cal.row_from_check("s1", "sample", InputCheck.unavailable(OSError()), 0)
-    assert any("s1" in p for p in check(rows).problems)
-
-
-def test_a_flat_non_chest_image_counts_as_flagged_by_the_flat_rule():
-    rows = good_rows()
-    rows[25] = make_row("o0", "old", 0.2, 0.2, p=(0.5, 0.5, 0.5, 0.5))
-    assert check(rows).passed
-
-
-def test_v2_uses_its_own_score_and_threshold():
-    rows = good_rows()
-    rows[25] = make_row("o0", "old", 3.0, 0.5)  # V1 flags it, V2 does not
-    assert check(rows, variant="V1").passed
-    assert any("o0" in p for p in check(rows, variant="V2").problems)
-
-
-def test_the_nonnih_rows_must_all_be_present():
-    rows = [r for r in good_rows() if not r.image.startswith("w")][:]
-    assert any("non-NIH" in p for p in check(rows).problems)
-
-
-# ------------------------------------------------------------------ the fallback F and the chain
-def test_f_threshold_keeps_the_samples_clear():
-    rows = good_rows()
-    rows[0] = make_row("s0", "sample", 2.3, 0.9)  # V1 would flag a sample at p99.5 = 1.0 + 0.0
-    ref = ref_for(t=1.0)
-    f = cal.fallback(rows, ref)
-    p995 = cal.ceil_to(cal.percentile([r.feat for r in ref if r.split == "threshold"], 99.5), 2)
-    assert f.threshold == cal.ceil_to(max(p995, 1.05 * 2.3), 2)
-    assert f.variant in ("F (V1)", "F (V2)")
-
-
-def headline_rows_all_above(rows, t):
-    return all(r.feat_dist > t for r in rows if r.headline)
-
-
-def test_f_prefers_the_variant_with_fewer_test_false_warnings_and_v1_on_a_tie():
-    rows = good_rows()
-    ref = ref_for(test_over=0)
-    assert cal.fallback(rows, ref).variant == "F (V1)"  # a tie goes to V1
-    ref = [
-        cal.ReferenceScore(
-            r.image, r.split, 5.0 if r.split == "test" and r.image < "x003" else r.feat, r.feat2
-        )
-        for r in ref_for()
-    ]
-    assert cal.fallback(rows, ref).variant == "F (V2)"
-
-
-def test_f_passes_only_with_the_headline_set_flagged_and_few_false_warnings():
-    rows = good_rows()
-    ref = ref_for()
-    rows[0] = make_row("s0", "sample", 2.3, 2.3)
-    f = cal.fallback(rows, ref)
-    assert f.threshold >= 1.05 * 2.3
-    # all headline rows (score >= 2.0) are above 2.42? no: fresh headline rows start at 2.0
-    assert not f.passed and any("headline" in p for p in f.problems)
-    for r in range(len(rows)):
-        if rows[r].headline:
-            rows[r] = make_row(rows[r].image, rows[r].block, 4.0, 4.0, headline=True)
-    f = cal.fallback(rows, ref)
-    assert f.passed, f.problems
-
-
-def test_f_lists_non_headline_non_chest_rows_that_pass_as_known_misses():
-    rows = good_rows()
-    for i, r in enumerate(rows):
-        if r.headline:
-            rows[i] = make_row(r.image, r.block, 4.0, 4.0, headline=True)
-    rows[0] = make_row("s0", "sample", 2.3, 2.3)
-    rows.append(make_row("clock", "old", 2.4, 2.4))
-    f = cal.fallback(rows, ref_for())
-    assert f.passed and [m.split(" ")[0] for m in f.misses] == ["clock"]
-
-
-def test_f_fails_on_false_warnings_and_on_the_non_nih_guard():
-    rows = good_rows()
-    for i, r in enumerate(rows):
-        if r.headline:
-            rows[i] = make_row(r.image, r.block, 9.0, 9.0, headline=True)
-    assert not cal.fallback(rows, ref_for(test_over=600)).passed
-    rows[15] = make_row("w0", "nonnih", 99.0, 99.0)
-    rows[16] = make_row("w1", "nonnih", 99.0, 99.0)
-    assert any("non-NIH" in p for p in cal.fallback(rows, ref_for()).problems)
-
-
-def test_the_chain_picks_v1_then_v2_then_f_then_nothing():
-    rows = good_rows()
-    ref = ref_for()
-    assert cal.decide(rows, ref).kind == "V1"
-
-    only_v2 = list(rows)
-    only_v2[25] = make_row("o0", "old", 0.7, 3.0)  # V1 misses an old row, V2 flags it
-    d = cal.decide(only_v2, ref)
-    assert d.kind == "V2"
-
-    neither = list(rows)
-    neither[25] = make_row("o0", "old", 0.7, 0.7, headline=False)
-    neither[26] = make_row("o1", "old", 0.7, 0.7, headline=False)
-    d = cal.decide(neither, ref)
-    assert d.kind == "F" and d.fallback.passed  # no headline row passes
-
-    nothing = list(rows)
-    nothing[25] = make_row("o0", "old", 0.7, 0.7, headline=True)
-    d = cal.decide(nothing, ref)
-    assert d.kind == "none"
-    assert "no NOT_CHEST_XRAY rule" in cal.format_decision(d, THRESHOLDS)
-
-
-def test_the_decision_text_gives_threshold_count_margin_and_misses():
-    rows = good_rows()
-    text = cal.format_decision(cal.decide(rows, ref_for()), cal.thresholds(ref_for()))
-    for needle in ("adopt V1", "false warnings", "of 600", "margin", "non-NIH"):
-        assert needle in text
+def test_the_committed_record_names_what_the_script_generates():
+    record = cal.load_expected()
+    local = {e.image for e in record.rows if e.source == "local"}
+    assert set(si.NON_CHEST) <= local
+    assert {"stack E2E synthetic X-ray", "slow test synthetic_cxr()"} <= local
+    skimage_names = {f"skimage {n}" for n in (*cal.OLD_SKIMAGE, *cal.FRESH_SKIMAGE)}
+    assert skimage_names <= local
+    assert {"chelsea (cat photo)", "chelsea (rgb2gray)", "astronaut"} <= local
+    cts = {e.image for e in record.rows if e.kind == "CT slice"}
+    assert cts == {f"{s} middle axial slice" for s in ("s0011", "s0965", "s0058", "s0223", "s0250")}
+    kinds = {e.kind for e in record.rows if e.source == "commons"}
+    assert kinds == {f"Commons {k}" for k in cal.WEB_BLOCKS}
 
 
 # ------------------------------------------------------------------ images and folders
@@ -453,26 +472,32 @@ def test_web_images_are_read_with_their_kind_and_missing_files_are_skipped(tmp_p
     (folder / "sources.json").write_text(json.dumps(entries), encoding="utf-8")
     found, skipped = cal.find_web(folder)
     assert [e["kind"] for e, _ in found] == ["animal"]
-    assert skipped == ["people/gone.png"]
-    assert cal.find_web(tmp_path / "nowhere") == ([], [])
-    text = cal.format_attribution([e for e, _ in found], skipped)
-    assert (
-        "Someone" in text and "CC0" in text and "File:fox.png" in text and "people/gone.png" in text
+    assert skipped == {"File:gone.png": "not available"}
+    assert cal.find_web(tmp_path / "nowhere") == ([], {})
+    text = cal.format_attribution([e for e, _ in found])
+    assert "Someone" in text and "CC0" in text and "File:fox.png" in text
+
+
+def test_the_fetch_records_why_a_file_was_skipped(tmp_path: Path):
+    folder = tmp_path / "web"
+    folder.mkdir()
+    (folder / "sources.json").write_text("[]", encoding="utf-8")
+    (folder / "skipped.json").write_text(
+        json.dumps([{"title": "File:a.png", "file": "x/a.png", "reason": "checksum changed"}]),
+        encoding="utf-8",
     )
+    assert cal.find_web(folder)[1] == {"File:a.png": "checksum changed"}
 
 
-def test_every_web_kind_has_a_block_and_the_photo_kinds_are_headlines():
+def test_every_web_kind_has_a_block_and_a_group():
     assert cal.WEB_BLOCKS["chest"] == "nonnih" and cal.WEB_BLOCKS["other-body"] == "other"
     for kind in ("animal", "people", "place", "object", "screenshot"):
         assert cal.WEB_BLOCKS[kind] == "fresh"
-    assert {"animal", "people", "screenshot"} == cal.WEB_HEADLINE
+    assert set(cal.GROUP_OF_KIND) == set(cal.WEB_BLOCKS) - {"other-body"}
+    assert cal.FLOORS == {"chest": 9, "photo": 10, "screenshot": 1}
 
 
 # ------------------------------------------------------------------ analyse and main
-class FakeStats:
-    pass
-
-
 def fake_normalize(pixels, maxval):
     return (2.0 * (pixels / maxval) - 1.0) * 1024.0
 
@@ -487,8 +512,6 @@ def fake_taps(square):
 
 
 def layered_checker():
-    import worker.pipelines.input_check as ic
-
     rng = np.random.default_rng(0)
     taps = {
         "final": rng.normal(size=(100, 1024)),
@@ -507,40 +530,93 @@ def test_analyse_adds_both_feature_distances():
     assert check.signals["width"] == 600 and ms >= 0
 
 
-def test_main_report_only_never_fails_and_writes_the_summary(tmp_path: Path):
-    out = tmp_path / "out"
-    code = cal.main(
-        ["--out", str(out), "--samples", str(tmp_path / "none"), "--report-only"],
-        checker=layered_checker(),
-        normalize=fake_normalize,
-        skimage_images=lambda: [],
-        features_fn=fake_taps,
-    )
-    assert code == 0
-    summary = (out / "summary.md").read_text(encoding="utf-8")
-    assert "synthetic uniform grey" in summary and "Information rows" in summary
-    assert "no reference scores" in summary
+def tiny_world(tmp_path: Path, warned=()):
+    """One sample, a test split of three images, and a record that matches them."""
+    folder = tmp_path / "samples" / "cxr-00000045_000"
+    folder.mkdir(parents=True)
+    (folder / "xray.png").write_bytes(si.synthetic_cxr())
+    test = tmp_path / "test"
+    test.mkdir()
+    for i in range(3):
+        (test / f"nih-0000{i}_000.png").write_bytes(si.synthetic_cxr())
+    record = {
+        "reference": {"ci_run": 1, "stats_sha256": "0" * 64},
+        "test_split": {"size": 3, "warned": list(warned)},
+        "rows": [
+            {
+                "image": "00000045_000",
+                "block": "sample",
+                "kind": "NIH sample",
+                "verdict": "ok",
+                "score": None,
+                "source": "local",
+            }
+        ],
+    }
+    path = tmp_path / "expected.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return path
 
 
-def test_main_exits_1_without_a_decision_unless_report_only(tmp_path: Path, capsys):
-    ref = tmp_path / "ref.csv"
-    rows = ["id,split,featDist,featDist2"]
-    rows += [f"t{i},threshold,{0.5 + i / 600},{0.5 + i / 600}" for i in range(600)]
-    rows += [f"x{i},test,0.9,0.9" for i in range(600)]
-    ref.write_text("\n".join(rows) + "\n")
-    code = cal.main(
+def run_main(tmp_path: Path, expected: Path, *extra: str) -> int:
+    return cal.main(
         [
             "--out",
             str(tmp_path / "out"),
             "--samples",
-            str(tmp_path / "none"),
-            "--reference-scores",
-            str(ref),
+            str(tmp_path / "samples"),
+            "--test-split",
+            str(tmp_path / "test"),
+            *extra,
         ],
         checker=layered_checker(),
         normalize=fake_normalize,
         skimage_images=lambda: [],
         features_fn=fake_taps,
+        expected_path=expected,
+        stats_path=tmp_path / "no-such-stats.npz",
+    )
+
+
+def test_main_passes_when_the_results_match_and_writes_the_summary_and_scores(tmp_path: Path):
+    code = run_main(tmp_path, tiny_world(tmp_path))
+    assert code == 0
+    text = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+    assert "**PASSED**" in text and "Skipped files: none" in text
+    assert "Test split: 0 of 3 warned" in text
+    scores = (tmp_path / "out" / "scores.csv").read_text(encoding="utf-8")
+    assert scores.startswith("image,block,status,reasons,featDist,featDist2")
+    assert "00000045_000,sample,OK" in scores
+
+
+def test_main_exits_1_and_names_the_problem_when_a_result_changed(tmp_path: Path, capsys):
+    code = run_main(tmp_path, tiny_world(tmp_path, warned=("00000_000",)))
+    assert code == 1
+    assert "recorded as warned and now OK" in capsys.readouterr().err
+    assert "**FAILED**" in (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+
+
+def test_main_exits_1_when_the_test_split_is_missing(tmp_path: Path, capsys):
+    path = tiny_world(tmp_path)
+    cal_args = [
+        "--out",
+        str(tmp_path / "out"),
+        "--samples",
+        str(tmp_path / "samples"),
+    ]
+    code = cal.main(
+        cal_args,
+        checker=layered_checker(),
+        normalize=fake_normalize,
+        skimage_images=lambda: [],
+        features_fn=fake_taps,
+        expected_path=path,
+        stats_path=tmp_path / "no-such-stats.npz",
     )
     assert code == 1
-    assert "no NOT_CHEST_XRAY rule" in (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+    assert "test split was not scored" in capsys.readouterr().err
+
+
+def test_main_has_no_report_only_switch():
+    with pytest.raises(SystemExit):
+        cal.main(["--samples", "x", "--report-only"])

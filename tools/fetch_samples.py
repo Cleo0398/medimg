@@ -17,9 +17,12 @@ files are read (under 10 MB in all), and each one is checked against a SHA-256 p
                                                    # 12 more NIH X-rays: data/samples/calibration/
     python tools/fetch_samples.py --only xray-reference
                                                    # 1200 + 600 + 600 NIH X-rays (reference/)
+    python tools/fetch_samples.py --only xray-reference --reference-splits test
+                                                   # only the 600 test-split X-rays (the CI check)
     python tools/fetch_samples.py --only ct-extra  # the 3 extra CTs of the input check calibration
     python tools/fetch_samples.py --only web-calibration
                                                    # 23 Wikimedia Commons files: data/samples/web/
+                                                   # (sources.json, and skipped.json for the misses)
     python tools/fetch_samples.py --only xray-info # 4 non-NIH chest X-rays from Wikimedia Commons
     python tools/fetch_samples.py --only ct        # just the CTs: data/samples/<id>/ct.nii.gz
     python tools/fetch_samples.py --list           # every CT subject with its study type and size
@@ -907,6 +910,7 @@ REFERENCE_HELD_OUT = 300  # of images_001: the held-out part of the first select
 REFERENCE_EXTRA_FIT = 300  # first eligible patients of images_002, added to the fit
 REFERENCE_THRESHOLD = 600  # the next ones: the threshold split
 REFERENCE_TEST = 600  # and the next: the test split
+REFERENCE_SPLITS = ("fit", "threshold", "test")
 
 
 def _one_per_patient(
@@ -1062,7 +1066,10 @@ def fetch_reference(
             test_cap=REFERENCE_TEST,
         )
         splits = {"fit": fit, "threshold": threshold, "test": test}
+        wanted = set(args.reference_splits)
         for split, ids in splits.items():
+            if split not in wanted:
+                continue
             (folder / split).mkdir(parents=True, exist_ok=True)
             fetched = 0
             for image_id in ids:
@@ -1090,6 +1097,10 @@ def fetch_reference(
 
 
 # ---------------------------------------------------------------------- Wikimedia Commons
+class ChecksumChanged(ValueError):
+    """A Commons file's bytes are not the pinned ones (it was re-uploaded or re-rendered)."""
+
+
 @dataclass(frozen=True)
 class WikiImage:
     """One non-NIH chest X-ray from Wikimedia Commons, for the input check's information rows.
@@ -1172,76 +1183,78 @@ _BY_2 = "https://creativecommons.org/licenses/by/2.0/"
 _BY_3 = "https://creativecommons.org/licenses/by/3.0/"
 _PD = "https://creativecommons.org/publicdomain/mark/1.0/"
 
-# The input check's fresh calibration images (fixed before the run; none is dropped after it):
-# 6 more non-NIH chest X-rays, 3 radiographs of other body parts (information), and 14 photos and
-# screenshots that are not chest X-rays. Free licences only. Wikimedia throttles originals (HTTP
-# 429, Retry-After 600 s) and asks clients for its standard thumbnail sizes, so each URL is the
-# thumbnail of the Commons file (the width is the largest standard size within the original),
-# pinned by SHA-256 like the originals above.
+# The input check's calibration images from Wikimedia Commons: 6 more non-NIH chest X-rays, 3
+# radiographs of other body parts (information), and 14 photos and screenshots that are not chest
+# X-rays. Free licences only. Each URL is the original file (all are under 10 MB), pinned by size
+# and SHA-256: an original's bytes change only when someone uploads a new version, unlike a
+# thumbnail, which Wikimedia re-renders. Wikimedia throttles clients (HTTP 429, Retry-After up to
+# 600 s), so the fetch backs off and passes over the files that failed a second time; a file that
+# is still missing, or whose checksum changed, is listed in skipped.json and the calibration
+# judges with the rest, above a floor per group.
 WEB_IMAGES = (
     WikiImage(
         "chest-1.jpg",
         "File:Chest x-ray - posteroanterior view.jpg",
         _COMMONS + "Chest_x-ray_-_posteroanterior_view.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9e/Chest_x-ray_-_posteroanterior_view.jpg/1280px-Chest_x-ray_-_posteroanterior_view.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/9/9e/Chest_x-ray_-_posteroanterior_view.jpg",
         "O'Dea",
         "CC BY-SA 3.0",
         _BY_SA_3,
         "PA",
-        247_983,
-        "101d4f824eeee4c246ec1a6fd3c2a77166a53383d50a2b20d58d35c4f5b9e4dd",
+        727_264,
+        "cbf1d18004f510eacd4c60e9d2531956ae3f16e855da7b70799ff05a09f605de",
         "chest",
     ),
     WikiImage(
         "chest-2.jpg",
         "File:Chest radiograph in influensa and H influenzae, posteroanterior.jpg",
         _COMMONS + "Chest_radiograph_in_influensa_and_H_influenzae,_posteroanterior.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/d/da/Chest_radiograph_in_influensa_and_H_influenzae%2C_posteroanterior.jpg/960px-Chest_radiograph_in_influensa_and_H_influenzae%2C_posteroanterior.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/d/da/Chest_radiograph_in_influensa_and_H_influenzae%2C_posteroanterior.jpg",
         "Mikael Häggström",
         "CC0",
         _CC0,
         "PA",
-        240_184,
-        "c4c8df3cd8891bd0de831a14030b582f9030d68757f3b6ad5c75e40d3912bd45",
+        454_394,
+        "8925f49b4c6aeee969d113813e5c0e3f62a2184254dd2d76acdddd861bfc2d2b",
         "chest",
     ),
     WikiImage(
         "chest-3.jpg",
         "File:Mitralklappenverkalkungen 80M - CR pa - 001.jpg",
         _COMMONS + "Mitralklappenverkalkungen_80M_-_CR_pa_-_001.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b3/Mitralklappenverkalkungen_80M_-_CR_pa_-_001.jpg/960px-Mitralklappenverkalkungen_80M_-_CR_pa_-_001.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/b/b3/Mitralklappenverkalkungen_80M_-_CR_pa_-_001.jpg",
         "Hellerhoff",
         "CC BY-SA 4.0",
         _BY_SA_4,
         "PA",
-        131_070,
-        "7b38c1a08785a92e9ca72f2d019454a9a5b1a578cea698424e2be9b8d0635bab",
+        114_409,
+        "7c89ab3f22415948199d7e7e563b6d6fff0037343b4e15b44aafefb85f560562",
         "chest",
     ),
     WikiImage(
         "chest-4.jpg",
         "File:Ablatio mammae rechts 46W - CR pa - 001.jpg",
         _COMMONS + "Ablatio_mammae_rechts_46W_-_CR_pa_-_001.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b4/Ablatio_mammae_rechts_46W_-_CR_pa_-_001.jpg/960px-Ablatio_mammae_rechts_46W_-_CR_pa_-_001.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/b/b4/Ablatio_mammae_rechts_46W_-_CR_pa_-_001.jpg",
         "Hellerhoff",
         "CC BY-SA 4.0",
         _BY_SA_4,
         "PA",
-        154_633,
-        "c1b34e3643506dec38dbf90667512fb645ddcbdb5afbdd2a71113164b7d5c403",
+        143_689,
+        "1a8abaf3fd83b43d43a46255636737f8480d3fe09557081f9a32f90954901b8c",
         "chest",
     ),
     WikiImage(
         "chest-5.jpg",
         "File:Covid-19-Pneumonie im Roentgen-Thorax 56W - CR pa - 001.jpg",
         _COMMONS + "Covid-19-Pneumonie_im_Roentgen-Thorax_56W_-_CR_pa_-_001.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e1/Covid-19-Pneumonie_im_Roentgen-Thorax_56W_-_CR_pa_-_001.jpg/960px-Covid-19-Pneumonie_im_Roentgen-Thorax_56W_-_CR_pa_-_001.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/e/e1/Covid-19-Pneumonie_im_Roentgen-Thorax_56W_-_CR_pa_-_001.jpg",
         "Hellerhoff",
         "CC BY-SA 4.0",
         _BY_SA_4,
         "PA",
-        147_086,
-        "43483eefa386725db2ac9d013a2a30a1b271e0112c6809ba39939a65a647f227",
+        116_067,
+        "1df1e895b2212461ed81efae07c998cf1342bbff7059ee887e3f77640eb2cb45",
         "chest",
     ),
     WikiImage(
@@ -1250,234 +1263,234 @@ WEB_IMAGES = (
         "- 001.jpg",
         _COMMONS
         + "Verschlusssystem_fuer_PFO-ASD-Verschluss_im_Thorax-Roentgenbild_54W_-_CR_pa_-_001.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/9/95/Verschlusssystem_fuer_PFO-ASD-Verschluss_im_Thorax-Roentgenbild_54W_-_CR_pa_-_001.jpg/1280px-Verschlusssystem_fuer_PFO-ASD-Verschluss_im_Thorax-Roentgenbild_54W_-_CR_pa_-_001.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/9/95/Verschlusssystem_fuer_PFO-ASD-Verschluss_im_Thorax-Roentgenbild_54W_-_CR_pa_-_001.jpg",
         "Hellerhoff",
         "CC BY-SA 4.0",
         _BY_SA_4,
         "PA",
-        228_196,
-        "06ba6b9dda068bdcdf4e295879120ea0edb24574d4745525939c4d72c63ab7ab",
+        179_591,
+        "538636f51e21d30a20efd74dbd9f39ea1a9d2b67a726f24a3c1ad3b53197e853",
         "chest",
     ),
     WikiImage(
         "other-body-1.jpg",
         "File:Tuberculum adductorium 59M - CR ap - 001.jpg",
         _COMMONS + "Tuberculum_adductorium_59M_-_CR_ap_-_001.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fd/Tuberculum_adductorium_59M_-_CR_ap_-_001.jpg/500px-Tuberculum_adductorium_59M_-_CR_ap_-_001.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/f/fd/Tuberculum_adductorium_59M_-_CR_ap_-_001.jpg",
         "Hellerhoff",
         "CC BY-SA 4.0",
         _BY_SA_4,
         "AP",
-        66_693,
-        "4a6ba950d5329a849c49e65320b176ca35109f3e1e98130565aff70f7b9f67fb",
+        66_670,
+        "4d799b42b8c9fd1a37a5cc7e8fc1da3492d6525c752c14dd3d18cb89dc35ebc5",
         "other-body",
     ),
     WikiImage(
         "other-body-2.jpg",
         "File:Oblique hand radiograph showing tumoral calcinosis.jpg",
         _COMMONS + "Oblique_hand_radiograph_showing_tumoral_calcinosis.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/Oblique_hand_radiograph_showing_tumoral_calcinosis.jpg/960px-Oblique_hand_radiograph_showing_tumoral_calcinosis.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/d/d3/Oblique_hand_radiograph_showing_tumoral_calcinosis.jpg",
         "Jto410",
         "CC BY-SA 3.0",
         _BY_SA_3,
         "",
-        106_978,
-        "c6df342954f7ae2a68d5f723ed1681b4ece990c5a4cfb76f685bf6e595002dd4",
+        84_998,
+        "3703cfcd9ccb936d1cc1f01f9479d98866d73cf9b304f968dd585fe70e475283",
         "other-body",
     ),
     WikiImage(
         "other-body-3.jpg",
         "File:X-Ray Skull.jpg",
         _COMMONS + "X-Ray_Skull.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8f/X-Ray_Skull.jpg/1280px-X-Ray_Skull.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/8/8f/X-Ray_Skull.jpg",
         "Mnolf",
         "CC BY-SA 3.0",
         _BY_SA_3,
         "",
-        373_898,
-        "f5828899605bca073339cad9e73a867a1407e585891311a848048588481c8d79",
+        1_086_715,
+        "65d58f27ab421cec43ff1453eb2a22176c9c717eb986448d6a6799aab876a46f",
         "other-body",
     ),
     WikiImage(
         "animal-1.jpg",
         "File:IcelandicHorseInWinter.jpg",
         _COMMONS + "IcelandicHorseInWinter.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/IcelandicHorseInWinter.jpg/1280px-IcelandicHorseInWinter.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/e/e6/IcelandicHorseInWinter.jpg",
         "Andreas Tille",
         "CC BY-SA 3.0",
         _BY_SA_3,
         "",
-        298_339,
-        "43bae77b917f13aff4a4cc2c5ad15a655a31e3ea2a92e6fc29b75aaeb91ea54d",
+        886_526,
+        "9c1daed2491dd883573c58c9782ce13317edbaadd86a9829e5bc489530b14167",
         "animal",
     ),
     WikiImage(
         "animal-2.jpg",
         "File:Sleepy Tawny owl - geograph.org.uk - 4329280.jpg",
         _COMMONS + "Sleepy_Tawny_owl_-_geograph.org.uk_-_4329280.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2b/Sleepy_Tawny_owl_-_geograph.org.uk_-_4329280.jpg/960px-Sleepy_Tawny_owl_-_geograph.org.uk_-_4329280.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/2/2b/Sleepy_Tawny_owl_-_geograph.org.uk_-_4329280.jpg",
         "Pauline E",
         "CC BY-SA 2.0",
         _BY_SA_2,
         "",
-        243_904,
-        "d9fc983642f1f09a951e77ce63c37ce0802af02124d65f2f1d5bafd7f789c4e0",
+        393_793,
+        "f9b3723c46e2df4d4118e87ed058937e23bc34bf80e834058bd963088da8b171",
         "animal",
     ),
     WikiImage(
         "animal-3.jpg",
         "File:Red Fox (Vulpes vulpes) (4).jpg",
         _COMMONS + "Red_Fox_(Vulpes_vulpes)_(4).jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8b/Red_Fox_%28Vulpes_vulpes%29_%284%29.jpg/1280px-Red_Fox_%28Vulpes_vulpes%29_%284%29.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/8/8b/Red_Fox_%28Vulpes_vulpes%29_%284%29.jpg",
         "Ken Billington",
         "CC BY-SA 3.0",
         _BY_SA_3,
         "",
-        510_638,
-        "77b15c68b4099ada35d7bdd7c5967e031bea3fdc32c7e4ab0e661df1cbfa60c6",
+        3_246_642,
+        "a6b6cfb5e3bcfadb015bccbc6cba72f13639d21ed23af73b2cb347697da04f13",
         "animal",
     ),
     WikiImage(
         "people-1.jpg",
         "File:Albert Einstein photo 1921.jpg",
         _COMMONS + "Albert_Einstein_photo_1921.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Albert_Einstein_photo_1921.jpg/500px-Albert_Einstein_photo_1921.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/1/11/Albert_Einstein_photo_1921.jpg",
         "Underwood and Underwood, New York",
         "Public domain",
         _PD,
         "",
-        60_794,
-        "db42524af1605050d21b9d76ae37c81cfedf03d9683d0ada589bebbb8f2fd0a0",
+        222_941,
+        "bb02d8986a28db4406ac84c3ec611fca73cf0f9b0a2ccf0b9b23af3cbd51f90e",
         "people",
     ),
     WikiImage(
         "people-2.jpg",
         "File:Marie Curie c. 1920s - original.jpg",
         _COMMONS + "Marie_Curie_c._1920s_-_original.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/9/97/Marie_Curie_c._1920s_-_original.jpg/1280px-Marie_Curie_c._1920s_-_original.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/9/97/Marie_Curie_c._1920s_-_original.jpg",
         "Henri Manuel",
         "Public domain",
         _PD,
         "",
-        417_883,
-        "667ed0d7c430cbd6405f1bb81be57201616e3d7247bd5a4bfad0dd476ffd2c38",
+        617_232,
+        "1d60fcbfe2f04496b97fd0b9cf2f52e201f4a39091802b2f014e39f3ddc2f36d",
         "people",
     ),
     WikiImage(
         "people-3.jpg",
         "File:Official portrait of Barack Obama (1).jpg",
         _COMMONS + "Official_portrait_of_Barack_Obama_(1).jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/0/04/Official_portrait_of_Barack_Obama_%281%29.jpg/1280px-Official_portrait_of_Barack_Obama_%281%29.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/0/04/Official_portrait_of_Barack_Obama_%281%29.jpg",
         "Pete Souza",
         "CC BY 3.0",
         _BY_3,
         "",
-        259_335,
-        "93bed579b14b72ec8a865bcb57a6f739d47e2cb81ad31c92a38abb5be79b7932",
+        702_629,
+        "c00719b14633924a844e3a174491411e7f7d106edb9a57d116518bd385f27b20",
         "people",
     ),
     WikiImage(
         "place-1.jpg",
         "File:Matterhorn from Klein Matterhorn.jpg",
         _COMMONS + "Matterhorn_from_Klein_Matterhorn.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6e/Matterhorn_from_Klein_Matterhorn.jpg/960px-Matterhorn_from_Klein_Matterhorn.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/6/6e/Matterhorn_from_Klein_Matterhorn.jpg",
         "simonsimages",
         "CC BY 2.0",
         _BY_2,
         "",
-        340_062,
-        "5506a4f317516b749eafe220dcb7002c26c83a23ff7924d15b4893f968927cc3",
+        312_866,
+        "88c619b22e61f46f3907f1452023b3c32b12dd527d51639af6fd4926d98e7dfa",
         "place",
     ),
     WikiImage(
         "place-2.jpg",
         "File:Golden Gate Bridge Yang Ming Line.jpg",
         _COMMONS + "Golden_Gate_Bridge_Yang_Ming_Line.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ac/Golden_Gate_Bridge_Yang_Ming_Line.jpg/1280px-Golden_Gate_Bridge_Yang_Ming_Line.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/a/ac/Golden_Gate_Bridge_Yang_Ming_Line.jpg",
         "Cary Bass",
         "CC BY-SA 3.0",
         _BY_SA_3,
         "",
-        240_990,
-        "36b598b2e5d827d9851c36be1e224bf9c42f246e22276f3b55f6b4db65efef5f",
+        672_787,
+        "d3b52da661dc9d817c12537bd728c874dadf1c4f45bcb23dde24d9c9758e29ab",
         "place",
     ),
     WikiImage(
         "place-3.jpg",
         "File:Marie-Curie-Oberschule-Berlin-Wilmersdorf-12-2017.jpg",
         _COMMONS + "Marie-Curie-Oberschule-Berlin-Wilmersdorf-12-2017.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/7/76/Marie-Curie-Oberschule-Berlin-Wilmersdorf-12-2017.jpg/1280px-Marie-Curie-Oberschule-Berlin-Wilmersdorf-12-2017.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/7/76/Marie-Curie-Oberschule-Berlin-Wilmersdorf-12-2017.jpg",
         "Gunnar Klack",
         "CC BY-SA 4.0",
         _BY_SA_4,
         "",
-        585_779,
-        "b3c2c90d7b24400b562508dc0adb726915a400397dee100524c8a8f00f98b1a4",
+        2_107_585,
+        "399cede11f6b2201d0e6423c6675d58df9e1ea030c01766b057927b85caf00cb",
         "place",
     ),
     WikiImage(
         "object-1.jpg",
         "File:Violin MET 255844.jpg",
         _COMMONS + "Violin_MET_255844.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/4/44/Violin_MET_255844.jpg/500px-Violin_MET_255844.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/4/44/Violin_MET_255844.jpg",
         "Joachim Tielke (The Metropolitan Museum of Art)",
         "CC0",
         _CC0,
         "",
-        60_985,
-        "d97283dc7e5e9e5278e0e221b053acd6f91958f47ed25a344897ad180d0a875e",
+        87_226,
+        "f5a0a60f977a1bbb18bd719a51404a6550884663c374ac9ad0379c9938ffb916",
         "object",
     ),
     WikiImage(
         "object-2.jpg",
         "File:Teapot with arabesque design, British Museum.jpg",
         _COMMONS + "Teapot_with_arabesque_design,_British_Museum.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4d/Teapot_with_arabesque_design%2C_British_Museum.jpg/1280px-Teapot_with_arabesque_design%2C_British_Museum.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/4/4d/Teapot_with_arabesque_design%2C_British_Museum.jpg",
         "14GTR",
         "CC0",
         _CC0,
         "",
-        356_919,
-        "3b6370ccd6f1abf591e465bd61925d8edd559671595b8ea76c755368bdaaca37",
+        1_406_160,
+        "6e7dfb7df158f74c810db14e3972aefdfa82635cdc623d2b0bc5ea1fa8039184",
         "object",
     ),
     WikiImage(
         "object-3.jpg",
         "File:Abandoned Bicycle on Norfolk Coastal Path - geograph.org.uk - 4149374.jpg",
         _COMMONS + "Abandoned_Bicycle_on_Norfolk_Coastal_Path_-_geograph.org.uk_-_4149374.jpg",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/9/99/Abandoned_Bicycle_on_Norfolk_Coastal_Path_-_geograph.org.uk_-_4149374.jpg/1280px-Abandoned_Bicycle_on_Norfolk_Coastal_Path_-_geograph.org.uk_-_4149374.jpg",
+        "https://upload.wikimedia.org/wikipedia/commons/9/99/Abandoned_Bicycle_on_Norfolk_Coastal_Path_-_geograph.org.uk_-_4149374.jpg",
         "Kim Fyson",
         "CC BY-SA 2.0",
         _BY_SA_2,
         "",
-        572_166,
-        "2a8e1fcd98983b1ec7192eb6af4a8d00dbf8e4e452dc057817f2d8a3f189b2f0",
+        891_670,
+        "6b613fcd43471a2e40e727a84d7bcff41c1ecf44cdbbc516d2cec10567002434",
         "object",
     ),
     WikiImage(
         "screenshot-1.png",
         "File:TECOC on Linux.png",
         _COMMONS + "TECOC_on_Linux.png",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/1/17/TECOC_on_Linux.png/960px-TECOC_on_Linux.png",
+        "https://upload.wikimedia.org/wikipedia/commons/1/17/TECOC_on_Linux.png",
         "Morn",
         "CC0",
         _CC0,
         "",
-        344_925,
-        "4c9b22deea1c0febe172d7e3bf9881b2f2da281c9254227d1a257dff061e4586",
+        96_968,
+        "5619b03662bcf5d091727e9c483cedbd1ef359b36fd219424165acdc8f214c30",
         "screenshot",
     ),
     WikiImage(
         "screenshot-2.png",
         "File:Emacs-linux-console.png",
         _COMMONS + "Emacs-linux-console.png",
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/3/36/Emacs-linux-console.png/1280px-Emacs-linux-console.png",
+        "https://upload.wikimedia.org/wikipedia/commons/3/36/Emacs-linux-console.png",
         "OMPIRE",
         "CC BY-SA 4.0",
         _BY_SA_4,
         "",
-        173_862,
-        "9b23a559297e0637c17aa4bcd019d780d26fb5661ca0806d87e0b3ca7e51f389",
+        189_450,
+        "9b43d5933cb437c6ee2c70c0295fde182024e0a39614666d7284857a6c401539",
         "screenshot",
     ),
 )
@@ -1498,6 +1511,7 @@ def _fetch_commons(
     note naming the URL, and nothing is raised."""
     folder.mkdir(parents=True, exist_ok=True)
     available: list[WikiImage] = []
+    reasons: dict[str, str] = {}
     state = {"first": True}
 
     def fetch_one(image: WikiImage) -> None:
@@ -1510,7 +1524,7 @@ def _fetch_commons(
         data = fetch(image.url, user_agent=WIKIMEDIA_USER_AGENT, delays=COMMONS_DELAYS)
         actual = hashlib.sha256(data).hexdigest()
         if actual != image.sha256:
-            raise ValueError(f"SHA-256 is {actual}, pinned {image.sha256}")
+            raise ChecksumChanged(f"SHA-256 is {actual}, pinned {image.sha256}")
         path.parent.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(path.name + ".part")
         try:
@@ -1519,22 +1533,28 @@ def _fetch_commons(
         finally:
             partial.unlink(missing_ok=True)
 
-    failed: list[WikiImage] = []
-    for image in images:
+    def attempt(image: WikiImage, again: bool) -> bool:
         try:
             fetch_one(image)
-            available.append(image)
         except Exception as exc:  # information rows must never fail the job
-            print(f"note: skipped {image.file} ({exc}) {image.url}", file=sys.stderr)
+            word = "skipped again" if again else "skipped"
+            print(f"note: {word} {image.file} ({exc}) {image.url}", file=sys.stderr)
+            reasons[image.title] = (
+                "checksum changed" if isinstance(exc, ChecksumChanged) else "not available"
+            )
+            return False
+        reasons.pop(image.title, None)
+        return True
+
+    failed: list[WikiImage] = []
+    for image in images:
+        if attempt(image, again=False):
+            available.append(image)
+        else:
             failed.append(image)
     if failed:
         sleep(COMMONS_RETRY_WAIT)
-        for image in failed:
-            try:
-                fetch_one(image)
-                available.append(image)
-            except Exception as exc:
-                print(f"note: skipped {image.file} again ({exc}) {image.url}", file=sys.stderr)
+        available += [image for image in failed if attempt(image, again=True)]
     available.sort(key=images.index)
     sources = []
     for i in available:
@@ -1553,6 +1573,16 @@ def _fetch_commons(
         sources.append(entry)
     (folder / "sources.json").write_text(
         json.dumps(sources, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    # a missing file or a changed checksum is never silent: the calibration lists each one
+    skipped = [
+        {"title": i.title, "file": f"{i.kind}/{i.file}" if by_kind else i.file, "url": i.url}
+        | {"reason": reasons[i.title]}
+        for i in images
+        if i.title in reasons
+    ]
+    (folder / "skipped.json").write_text(
+        json.dumps(skipped, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     print(f"{len(available)} of {len(images)} Commons images available in {folder}")
 
@@ -1609,6 +1639,16 @@ def main(
             "web-calibration",
         ),
         help="fetch just one kind (default: the CTs and the samples' X-rays)",
+    )
+    parser.add_argument(
+        "--reference-splits",
+        nargs="+",
+        choices=REFERENCE_SPLITS,
+        default=list(REFERENCE_SPLITS),
+        metavar="SPLIT",
+        help="with --only xray-reference: download just these splits (default: all of "
+        + ", ".join(REFERENCE_SPLITS)
+        + "); the manifest always lists every split",
     )
     parser.add_argument("--list", action="store_true", help="list CT subjects and exit")
     args = parser.parse_args(argv)

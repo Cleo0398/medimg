@@ -827,6 +827,44 @@ class FetchReferenceTest(unittest.TestCase):
         self.assertEqual(manifest["ids_sha256"], expected)
         self.assertEqual(self.opened, [fs.XRAY_ARCHIVE_URL, fs.XRAY_ARCHIVE_URL_2])
 
+    def test_only_the_asked_splits_are_downloaded_and_the_manifest_still_lists_all(self):
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(fs, "XRAY_ARCHIVE_BYTES", self.sizes[fs.XRAY_ARCHIVE_URL]),
+            mock.patch.object(fs, "XRAY_ARCHIVE_BYTES_2", self.sizes[fs.XRAY_ARCHIVE_URL_2]),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = fs.main(
+                [
+                    "--dest",
+                    str(self.dest),
+                    "--only",
+                    "xray-reference",
+                    "--reference-splits",
+                    "test",
+                ],
+                open_source=self.open_source,
+                xray_bytes=self.sizes[fs.XRAY_ARCHIVE_URL],
+                fetch_bytes_fn=self.fetch_csv,
+            )
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertEqual(len(self.ids("test")), 8)
+        self.assertFalse((self.dest / "reference" / "fit").exists())
+        self.assertFalse((self.dest / "reference" / "threshold").exists())
+        manifest = json.loads((self.dest / "reference" / "manifest.json").read_text())
+        self.assertEqual((len(manifest["fit"]), len(manifest["threshold"])), (13, 8))
+        self.assertEqual(manifest["test"], self.ids("test"))
+        full = self.dest.parent / "full"
+        self.dest = full
+        self.run_main()
+        full_manifest = json.loads((full / "reference" / "manifest.json").read_text())
+        self.assertEqual(manifest["ids_sha256"], full_manifest["ids_sha256"])
+
+    def test_an_unknown_split_is_refused(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            fs.main(["--only", "xray-reference", "--reference-splits", "train"])
+
     def test_the_splits_do_not_share_a_patient(self):
         self.run_main()
         everything = self.ids("fit") + self.ids("threshold") + self.ids("test")
@@ -1107,6 +1145,11 @@ class WebTableTest(unittest.TestCase):
             },
         )
 
+    def test_every_pinned_file_is_an_original_of_at_most_10_mb(self):
+        for w in fs.WEB_IMAGES:
+            self.assertNotIn("/thumb/", w.url, w.title)
+            self.assertLessEqual(w.size, 10_000_000, w.title)
+
     def test_every_entry_is_pinned_and_freely_licensed(self):
         allowed = {
             "Public domain",
@@ -1185,6 +1228,48 @@ class FetchWebTest(unittest.TestCase):
         self.assertEqual([e["file"] for e in sources], ["animal/a.jpg", "chest/b.png"])
         self.assertEqual([e["kind"] for e in sources], ["animal", "chest"])
         self.assertEqual(sources[0]["author"], "Someone")
+
+    def test_skipped_json_gives_the_reason_for_each_miss(self):
+        ghost = fs.WikiImage(
+            **{
+                **self.images[0].__dict__,
+                "file": "ghost.jpg",
+                "title": "File:ghost.jpg",
+                "url": "https://upload.wikimedia.org/x/ghost.jpg",
+            }
+        )
+        changed = fs.WikiImage(
+            **{**self.images[1].__dict__, "sha256": hashlib.sha256(b"other bytes").hexdigest()}
+        )
+        code, _ = self.run_fetch(images=(ghost, changed, self.images[0]))
+        self.assertEqual(code, 0)
+        skipped = json.loads((self.dest / "web" / "skipped.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            [(s["title"], s["reason"]) for s in skipped],
+            [("File:ghost.jpg", "not available"), ("File:b.png", "checksum changed")],
+        )
+        self.assertEqual(skipped[0]["url"], "https://upload.wikimedia.org/x/ghost.jpg")
+        sources = json.loads((self.dest / "web" / "sources.json").read_text(encoding="utf-8"))
+        self.assertEqual([e["title"] for e in sources], ["File:a.jpg"])
+
+    def test_skipped_json_is_empty_when_everything_was_fetched(self):
+        self.run_fetch()
+        skipped = json.loads((self.dest / "web" / "skipped.json").read_text(encoding="utf-8"))
+        self.assertEqual(skipped, [])
+
+    def test_a_file_fetched_on_the_second_pass_is_not_listed_as_skipped(self):
+        calls: dict[str, int] = {}
+
+        def fetch(url, **kwargs):
+            name = url.rsplit("/", 1)[1]
+            calls[name] = calls.get(name, 0) + 1
+            if name == "a.jpg" and calls[name] == 1:
+                raise fs.DownloadError(f"{url}: HTTP 429")
+            return self.data[name]
+
+        self.run_fetch(fetch=fetch)
+        skipped = json.loads((self.dest / "web" / "skipped.json").read_text(encoding="utf-8"))
+        self.assertEqual(skipped, [])
 
     def test_a_missing_file_or_a_wrong_checksum_is_skipped_with_a_note(self):
         ghost = fs.WikiImage(

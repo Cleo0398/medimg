@@ -1,42 +1,41 @@
-"""Score a set of images with the chest X-ray input check and print the calibration table.
+"""Check the chest X-ray input check against real images, with the statistics shipped in the worker.
 
 Runs inside the AI worker test image (torch, TorchXRayVision, scikit-image), with the images fetched
 by `tools/fetch_samples.py` mounted read-only:
 
     python -m scripts.calibrate_input_check --out /out --samples /samples \\
         --calibration /samples/calibration --ct /samples --info /samples/info \\
-        --web /samples/web --feature-stats /out/cxr_feature_stats.npz \\
-        --reference-scores /out/reference_scores.csv --report-only
+        --web /samples/web --test-split /samples/reference/test \\
+        --manifest /samples/reference/manifest.json
 
-Two variants of the feature distance are judged by rules declared before any run:
-- V1: the distance of the final pooled DenseNet features (`featDist`);
-- V2: the mean over three layers of each layer's distance divided by its fit median (`featDist2`).
-The threshold of a variant is the 99.5th percentile of its scores on the threshold split of fresh
-NIH images, rounded up to 2 decimals. A variant passes when all hold:
-- the 3 samples show no reason;
-- at most 1 of the 12 calibration NIH images and at most 1 of the 10 non-NIH chest X-rays are
-  flagged;
-- the false warnings on the separate test split are at most 1 % (6 of 600);
-- every non-chest row, old and fresh, is flagged NOT_CHEST_XRAY;
-- the lowest fresh non-chest score is at least 1.1 times the threshold.
-The decision is mechanical: V1 if it passes, else V2, else fallback F, else no rule. F takes the
-variant with fewer test false warnings at T = max(p99.5, 1.05 x the highest sample score) rounded up
-to 2 decimals; it passes when test false warnings are at most 1 %, at most 1 of the 10 non-NIH chest
-X-rays is flagged and every headline row is flagged (the other non-chest rows that pass are listed
-as known misses). Information rows never count.
+There is no fit here and no threshold to choose: the check is the worker's own (`FEAT_DIST_MAX` and
+the committed `cxr_feature_stats.npz`). The run enforces: it exits 1 when a result differs from the
+recorded one (`input_check_expected.json`: the verdicts, and the scores of the images whose bytes
+did not change, as recorded by the calibration run that adopted the rule) or when a floor is not
+met.
+
+Required in full (a missing file is a failure that names it): the 3 samples, the 12 calibration NIH
+images, the 600 test-split images, the CT slices, the scikit-image images, the synthetic and
+altered images. Wikimedia Commons files are judged with what could be fetched, above a floor:
+- non-NIH chest X-rays: at least 9 of 10, and at most 1 of those present warned;
+- photos (animals, people, places, objects): at least 10 of 12, each present one warned;
+- screenshots: at least 1 of 2, each present one warned;
+- radiographs of other body parts: information only.
+A Commons file that is missing or whose checksum changed is listed as "skipped" in the summary.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import math
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -46,10 +45,10 @@ from scripts import synthetic_inputs as si
 from worker.pipelines.cxr_multilabel import CxrMultilabelPipeline
 from worker.pipelines.imaging import decode_grayscale, letterbox
 from worker.pipelines.input_check import (
-    BRIGHT_P05_MIN,
-    DARK_P95_MAX,
-    FLAT_RANGE_MIN,
-    MIN_SIDE,
+    FEAT_DIST_MAX,
+    NOT_CHEST_XRAY,
+    OK,
+    UNAVAILABLE,
     CxrInputChecker,
     InputCheck,
     default_stats_path,
@@ -60,39 +59,21 @@ Normalize = Callable[[np.ndarray, float], np.ndarray]
 FeaturesFn = Callable[[np.ndarray], dict[str, np.ndarray]]
 ExtraImages = Callable[[], list[tuple[str, str, str, bytes]]]  # (name, block, kind, png)
 
+EXPECTED_PATH = Path(__file__).with_name("input_check_expected.json")
 BLOCKS = ("sample", "nih", "nonnih", "old", "fresh", "other", "info")
 HEADINGS = {
     "sample": "Real chest X-rays: the three samples",
     "nih": "Real chest X-rays: the 12 calibration NIH images",
     "nonnih": "Real chest X-rays: 10 non-NIH images (Wikimedia Commons)",
-    "old": "Not chest X-rays: rows already scored in earlier runs",
-    "fresh": "Not chest X-rays: fresh rows, never scored before the rules were fixed",
+    "old": "Not chest X-rays: rows scored before the rules were fixed",
+    "fresh": "Not chest X-rays: rows added after the rules were fixed",
     "other": "Radiographs of other body parts (information, not judged)",
-    "info": "Information rows (not part of the rule)",
+    "info": "Information rows (known limits, reproduced like the others)",
 }
-EXPECTED = {
-    "sample": "OK",
-    "nih": "OK",
-    "nonnih": "OK",
-    "old": "NOT_CHEST_XRAY",
-    "fresh": "NOT_CHEST_XRAY",
-    "other": "-",
-    "info": "-",
-}
-NON_CHEST = ("old", "fresh")
-MIN_NIH_ROWS = 10
-MIN_NONNIH_ROWS = 10
-MAX_NIH_FLAGGED = 1
-MAX_NONNIH_FLAGGED = 1
-MIN_TEST_ROWS = 100
-TEST_FALSE_WARNING_SHARE = 0.01
-FRESH_MARGIN = 1.1
-F_SAMPLE_MARGIN = 1.05
-THRESHOLD_PERCENTILE = 99.5
 CT_WINDOW = (-160.0, 240.0)  # soft-tissue window, HU
 OLD_CTS = {"s0011", "s0965"}
 
-# Commons kinds -> the block of the table; the photo kinds that are part of the headline set
+# Commons kinds -> the block of the table, and the group a floor is counted in
 WEB_BLOCKS = {
     "chest": "nonnih",
     "other-body": "other",
@@ -102,19 +83,26 @@ WEB_BLOCKS = {
     "object": "fresh",
     "screenshot": "fresh",
 }
-WEB_HEADLINE = {"animal", "people", "screenshot"}
-# the other headline rows: both cat photos, astronaut, the synthetic CT-like slice and text
-# screenshot, and every CT slice (see build_rows)
-HEADLINE_NAMES = {
-    "chelsea (cat photo)",
-    "chelsea (rgb2gray)",
-    "astronaut",
-    "synthetic CT-like slice",
-    "synthetic text screenshot",
+GROUP_OF_KIND = {
+    "chest": "chest",
+    "animal": "photo",
+    "people": "photo",
+    "place": "photo",
+    "object": "photo",
+    "screenshot": "screenshot",
 }
+GROUP_TITLES = {
+    "chest": "non-NIH chest X-rays",
+    "photo": "photos",
+    "screenshot": "screenshots",
+}
+FLOORS = {"chest": 9, "photo": 10, "screenshot": 1}  # at least this many present
+MAX_CHEST_WARNED = 1
+TEST_FALSE_WARNING_SHARE = 0.01
+# a score may move a little: three decimals in the record, and float sums on another CPU
+SCORE_TOLERANCE = (0.02, 0.01)  # absolute, and relative to the recorded score
 
-# scikit-image bundled images: scored in earlier runs ("old") and not scored yet ("fresh"). A name
-# that cannot be loaded is skipped with a note.
+# scikit-image bundled images; a name that cannot be loaded is a missing required row.
 OLD_SKIMAGE = ("camera", "text", "coffee", "rocket", "moon", "page", "coins", "horse", "clock")
 FRESH_SKIMAGE = (
     "brick",
@@ -133,7 +121,6 @@ class Row:
     image: str
     block: str
     kind: str
-    expected: str
     status: str
     reasons: tuple[str, ...]
     feat_dist: float | None
@@ -145,18 +132,18 @@ class Row:
     p95: float | None
     p99: float | None
     ms: float
-    headline: bool = field(default=False)
+
+    @property
+    def warned(self) -> bool:
+        return NOT_CHEST_XRAY in self.reasons
 
 
-def row_from_check(
-    image: str, block: str, check: InputCheck, ms: float, kind: str = "", headline: bool = False
-) -> Row:
+def row_from_check(image: str, block: str, check: InputCheck, ms: float, kind: str = "") -> Row:
     signals = check.signals or {}
     return Row(
         image=image,
         block=block,
         kind=kind,
-        expected=EXPECTED[block],
         status=check.status,
         reasons=tuple(r.code for r in check.reasons),
         feat_dist=signals.get("featDist"),
@@ -168,15 +155,7 @@ def row_from_check(
         p95=signals.get("p95"),
         p99=signals.get("p99"),
         ms=ms,
-        headline=headline,
     )
-
-
-# ---------------------------------------------------------------------- thresholds
-@dataclass(frozen=True)
-class Variants:
-    v1: float
-    v2: float
 
 
 @dataclass(frozen=True)
@@ -198,20 +177,8 @@ def percentile(values: list[float], q: float) -> float:
     return float(np.percentile(values, q, method="linear"))
 
 
-def _scores(ref: list[ReferenceScore], split: str, variant: str) -> list[float]:
-    return [r.feat if variant == "V1" else r.feat2 for r in ref if r.split == split]
-
-
-def thresholds(ref: list[ReferenceScore]) -> Variants:
-    """p99.5 of each variant on the threshold split, rounded up to 2 decimals."""
-    return Variants(
-        v1=ceil_to(percentile(_scores(ref, "threshold", "V1"), THRESHOLD_PERCENTILE), 2),
-        v2=ceil_to(percentile(_scores(ref, "threshold", "V2"), THRESHOLD_PERCENTILE), 2),
-    )
-
-
 def read_reference_scores(path: Path | None) -> list[ReferenceScore]:
-    """`id,split,featDist,featDist2` rows from the fit script (none if the file is missing)."""
+    """`id,split,featDist,featDist2` rows of the fit script (none if the file is missing)."""
     if path is None or not path.is_file():
         return []
     with path.open(encoding="utf-8", newline="") as handle:
@@ -221,261 +188,293 @@ def read_reference_scores(path: Path | None) -> list[ReferenceScore]:
         ]
 
 
+# ---------------------------------------------------------------------- the recorded results
+@dataclass(frozen=True)
+class Expected:
+    image: str
+    block: str
+    kind: str
+    verdict: str  # "ok" or "warn" (NOT_CHEST_XRAY)
+    score: float | None  # featDist2, only when the image's bytes did not change
+    source: str  # "local" (required in full) or "commons" (judged above a floor)
+
+    @property
+    def group(self) -> str | None:
+        """The floor group of a Commons row (`None`: local rows and other-body radiographs)."""
+        if self.source != "commons":
+            return None
+        return GROUP_OF_KIND.get(self.kind.removeprefix("Commons "))
+
+
+@dataclass(frozen=True)
+class Record:
+    rows: list[Expected]
+    test_size: int
+    test_warned: tuple[str, ...]
+    stats_sha256: str
+    ci_run: int
+
+
+def load_expected(path: Path = EXPECTED_PATH) -> Record:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    ref = data["reference"]
+    return Record(
+        [Expected(**r) for r in data["rows"]],
+        int(data["test_split"]["size"]),
+        tuple(data["test_split"]["warned"]),
+        ref["stats_sha256"],
+        int(ref["ci_run"]),
+    )
+
+
+# ---------------------------------------------------------------------- the test split
+@dataclass(frozen=True)
+class SplitScores:
+    """The fresh NIH test split scored with the shipped check."""
+
+    n: int
+    warned: tuple[str, ...]  # ids with NOT_CHEST_XRAY
+    any_warning: int  # images with any reason
+    unavailable: int
+
+
+def find_images(folder: Path) -> list[tuple[str, Path]]:
+    """`<folder>/nih-<id>.png` -> (id, path), sorted by id."""
+    return sorted((p.stem.removeprefix("nih-"), p) for p in folder.glob("nih-*.png"))
+
+
+def score_test_split(
+    folder: Path,
+    checker: CxrInputChecker,
+    normalize: Normalize,
+    features_fn: FeaturesFn,
+) -> SplitScores:
+    warned: list[str] = []
+    any_warning = unavailable = n = 0
+    for image_id, path in find_images(folder):
+        check, _ = analyse(path.read_bytes(), checker, normalize, features_fn)
+        n += 1
+        if check.status == UNAVAILABLE:
+            unavailable += 1
+        elif check.status != OK:
+            any_warning += 1
+        if any(r.code == NOT_CHEST_XRAY for r in check.reasons):
+            warned.append(image_id)
+    return SplitScores(n, tuple(warned), any_warning, unavailable)
+
+
+# ---------------------------------------------------------------------- the judgement
+@dataclass(frozen=True)
+class Judgement:
+    problems: list[str]
+    skipped: list[str]  # Commons files not scored, with the reason
+    notes: list[str]  # information: other-body radiographs that changed, and so on
+    reproduced: dict[str, str]  # image -> "yes" or "NO"
+
+    @property
+    def passed(self) -> bool:
+        return not self.problems
+
+
+def _names(values: list[str], limit: int = 8) -> str:
+    shown = ", ".join(values[:limit])
+    return shown + (f" and {len(values) - limit} more" if len(values) > limit else "")
+
+
+def _score_ok(expected: float, actual: float) -> bool:
+    absolute, relative = SCORE_TOLERANCE
+    return abs(actual - expected) <= absolute + relative * abs(expected)
+
+
+def judge(
+    rows: list[Row],
+    record: Record,
+    test: SplitScores | None,
+    skipped_reasons: dict[str, str] | None = None,
+    stats_sha256: str | None = None,
+    manifest_ids_sha256: str | None = None,
+    stats_ids_sha256: str | None = None,
+) -> Judgement:
+    """Compare every result with the record and apply the floors. Pure: no model, no files."""
+    problems: list[str] = []
+    notes: list[str] = []
+    reproduced: dict[str, str] = {}
+    skipped: list[str] = []
+    reasons = skipped_reasons or {}
+    by_name = {r.image: r for r in rows}
+    present: dict[str, list[tuple[Expected, Row]]] = {g: [] for g in FLOORS}
+    missing: dict[str, list[str]] = {g: [] for g in FLOORS}
+
+    if stats_sha256 is not None and stats_sha256 != record.stats_sha256:
+        problems.append(
+            f"the shipped statistics are not the recorded ones (SHA-256 {stats_sha256}, "
+            f"recorded {record.stats_sha256})"
+        )
+    if (
+        manifest_ids_sha256 is not None
+        and stats_ids_sha256 is not None
+        and manifest_ids_sha256 != stats_ids_sha256
+    ):
+        problems.append(
+            "the reference manifest lists other images than the statistics were fitted on "
+            f"(SHA-256 of the id lists {manifest_ids_sha256}, statistics {stats_ids_sha256})"
+        )
+
+    for e in record.rows:
+        row = by_name.get(e.image)
+        if row is None:
+            if e.source == "commons":
+                skipped.append(f"{e.image} ({reasons.get(e.image, 'not available')})")
+                if e.group is not None:
+                    missing[e.group].append(e.image)
+            else:
+                problems.append(f"required image not scored: {e.image} ({e.block})")
+            continue
+        if row.status == UNAVAILABLE or row.feat_dist2 is None:
+            reproduced[e.image] = "NO"
+            text = f"{e.image}: no score (the check was unavailable)"
+            if e.block == "other":
+                notes.append(text)
+            else:
+                problems.append(text)
+            continue
+        verdict_same = row.warned == (e.verdict == "warn")
+        if e.verdict == "ok" and e.block in ("sample", "nih") and row.status != OK:
+            verdict_same = False  # a real chest X-ray shows no reason at all
+        score_same = e.score is None or _score_ok(e.score, row.feat_dist2)
+        reproduced[e.image] = "yes" if verdict_same and score_same else "NO"
+        if e.group is not None:
+            present[e.group].append((e, row))
+        if verdict_same and score_same:
+            continue
+        want = "NOT_CHEST_XRAY" if e.verdict == "warn" else "OK"
+        detail = f"{e.image} ({e.block}): recorded {want}"
+        if e.score is not None:
+            detail += f" at {e.score:.3f}"
+        detail += f", now {', '.join(row.reasons) or 'OK'} at {row.feat_dist2:.3f}"
+        if e.block == "other":
+            notes.append(detail)
+        elif e.block == "nonnih" and not verdict_same:
+            pass  # a warned non-NIH chest X-ray counts against the allowance below
+        else:
+            problems.append(detail)
+
+    for group, wanted in FLOORS.items():
+        total = sum(1 for e in record.rows if e.group == group)
+        floor = min(wanted, total)
+        if len(present[group]) < floor:
+            problems.append(
+                f"{GROUP_TITLES[group]}: {len(present[group])} of {total} present, at least "
+                f"{floor} are required; missing: {_names(missing[group]) or 'none'}"
+            )
+    flagged = [e.image for e, r in present["chest"] if r.warned]
+    if len(flagged) > MAX_CHEST_WARNED:
+        problems.append(
+            f"{len(flagged)} of {len(present['chest'])} non-NIH chest X-rays are warned "
+            f"(at most {MAX_CHEST_WARNED}): {_names(flagged)}"
+        )
+    for group in ("photo", "screenshot"):
+        problems += [
+            f"{e.image}: not flagged (score {r.feat_dist2:.3f})"
+            for e, r in present[group]
+            if not r.warned
+        ]
+
+    if test is None:
+        problems.append("the test split was not scored")
+        return Judgement(problems, skipped, notes, reproduced)
+    if test.n < record.test_size:
+        problems.append(
+            f"test split: {test.n} of {record.test_size} images present (all are required)"
+        )
+    if test.unavailable:
+        problems.append(f"test split: {test.unavailable} images have no score")
+    limit = math.floor(TEST_FALSE_WARNING_SHARE * record.test_size)
+    if test.any_warning > limit:
+        problems.append(
+            f"test split: {test.any_warning} of {test.n} images carry a warning (at most {limit}, "
+            "1 %)"
+        )
+    newly = sorted(set(test.warned) - set(record.test_warned))
+    if newly:
+        problems.append(f"test split: newly warned: {_names(newly)}")
+    gone = sorted(set(record.test_warned) - set(test.warned))
+    if gone and test.n >= record.test_size:
+        problems.append(f"test split: recorded as warned and now OK: {_names(gone)}")
+    return Judgement(problems, skipped, notes, reproduced)
+
+
 # ---------------------------------------------------------------------- table
 def _num(value: float | None, digits: int) -> str:
     return "-" if value is None else f"{value:.{digits}f}"
 
 
-def score_of(row: Row, variant: str) -> float | None:
-    return row.feat_dist if variant == "V1" else row.feat_dist2
-
-
-def reasons_under(row: Row, variant: str, threshold: float) -> list[str]:
-    """The reasons a row would get under a variant at a threshold, with the flat, resolution and
-    exposure rules as in the worker."""
-    reasons: list[str] = []
-    score = score_of(row, variant)
-    flat = row.p01 is not None and row.p99 is not None and row.p99 - row.p01 < FLAT_RANGE_MIN
-    if flat or (score is not None and score > threshold):
-        reasons.append("NOT_CHEST_XRAY")
-    if row.width is not None and row.height is not None and min(row.width, row.height) < MIN_SIDE:
-        reasons.append("LOW_RESOLUTION")
-    if row.p95 is not None and row.p95 < DARK_P95_MAX:
-        reasons.append("TOO_DARK")
-    if row.p05 is not None and row.p05 > BRIGHT_P05_MIN:
-        reasons.append("TOO_BRIGHT")
-    return reasons
-
-
-def _flag(row: Row, variant: str, t: Variants | None) -> str:
-    if t is None or row.status == "UNAVAILABLE" or score_of(row, variant) is None:
-        return "-"
-    threshold = t.v1 if variant == "V1" else t.v2
-    return "warn" if "NOT_CHEST_XRAY" in reasons_under(row, variant, threshold) else "ok"
-
-
-def format_row(row: Row, t: Variants | None) -> str:
+def format_row(row: Row, expected: Expected | None, reproduced: str) -> str:
+    verdict = "-" if row.status == UNAVAILABLE else ("warn" if row.warned else "ok")
     cells = [
         row.image,
         row.kind or "-",
-        row.expected,
+        "-" if expected is None else expected.verdict,
         _num(row.feat_dist, 3),
         _num(row.feat_dist2, 3),
-        _flag(row, "V1", t),
-        _flag(row, "V2", t),
-        _num(row.p01, 3),
+        verdict,
+        reproduced,
+        ", ".join(row.reasons) or "-",
         _num(row.p05, 3),
         _num(row.p95, 3),
-        _num(row.p99, 3),
         f"{row.ms:.1f}",
     ]
     return "| " + " | ".join(cells) + " |"
 
 
 _HEADER = (
-    "| image | kind | expected | featDist | featDist2 | V1 | V2 | p01 | p05 | p95 | p99 | ms |\n"
-    "| --- | --- | --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |"
+    "| image | kind | recorded | featDist | featDist2 | now | reproduced | reasons | p05 | p95 |"
+    " ms |\n"
+    "| --- | --- | --- | ---: | ---: | --- | --- | --- | ---: | ---: | ---: |"
 )
 
 
-def format_table(rows: list[Row], t: Variants | None) -> str:
+def format_table(rows: list[Row], record: Record, judgement: Judgement) -> str:
+    recorded = {e.image: e for e in record.rows}
     parts: list[str] = []
     for block in BLOCKS:
         block_rows = [r for r in rows if r.block == block]
         if not block_rows:
             continue
-        body = "\n".join(format_row(r, t) for r in block_rows)
+        body = "\n".join(
+            format_row(r, recorded.get(r.image), judgement.reproduced.get(r.image, "-"))
+            for r in block_rows
+        )
         parts.append(f"#### {HEADINGS[block]}\n\n{_HEADER}\n{body}")
     return "\n\n".join(parts) + "\n"
 
 
-# ---------------------------------------------------------------------- the declared rules
-@dataclass(frozen=True)
-class Verdict:
-    variant: str  # "V1", "V2" or "F (V1)" / "F (V2)"
-    threshold: float
-    passed: bool
-    problems: list[str]
-    test_false_warnings: int
-    n_test: int
-    margin: float | None  # lowest fresh non-chest score / threshold
-    nonnih_flagged: int
-    n_nonnih: int
-    misses: list[str]  # non-chest rows that are not flagged
+def format_numbers(rows: list[Row], test: SplitScores | None) -> str:
+    """The numbers the README quotes: the margin, the highest chest score, the test-split rate."""
 
+    def scores(blocks: tuple[str, ...]) -> list[float]:
+        return [r.feat_dist2 for r in rows if r.block in blocks and r.feat_dist2 is not None]
 
-def _common(
-    rows: list[Row], ref: list[ReferenceScore], variant: str, threshold: float
-) -> tuple[list[str], int, int, int, int, list[str]]:
-    """Checks shared by the variants and F: unavailable rows, samples, the non-NIH guard, the test
-    split. Returns problems, test false warnings, test count, flagged non-NIH, non-NIH count and the
-    misses (non-chest rows not flagged)."""
-    found: list[str] = []
-    counted = [r for r in rows if r.block in ("sample", "nih", "nonnih", "old", "fresh")]
-    for row in counted:
-        if row.status == "UNAVAILABLE" or score_of(row, variant) is None:
-            found.append(f"{row.image}: no score (the check was unavailable)")
-    scored = [r for r in counted if r.status != "UNAVAILABLE" and score_of(r, variant) is not None]
-    samples = [r for r in counted if r.block == "sample"]
-    if len(samples) < 3:
-        found.append(f"only {len(samples)} of the 3 sample X-rays were scored")
-    for r in scored:
-        if r.block == "sample" and reasons_under(r, variant, threshold):
-            found.append(
-                f"sample {r.image} is flagged ({', '.join(reasons_under(r, variant, threshold))})"
-            )
-    nonnih = [r for r in counted if r.block == "nonnih"]
-    flagged_nonnih = [r.image for r in nonnih if reasons_under(r, variant, threshold)]
-    if len(nonnih) < MIN_NONNIH_ROWS:
-        found.append(f"only {len(nonnih)} of the 10 non-NIH chest X-rays were scored")
-    if len(flagged_nonnih) > MAX_NONNIH_FLAGGED:
-        found.append(
-            f"{len(flagged_nonnih)} of the non-NIH chest X-rays are flagged (at most "
-            f"{MAX_NONNIH_FLAGGED}): " + ", ".join(flagged_nonnih)
+    lines = [f"- Threshold: featDist2 > {FEAT_DIST_MAX}"]
+    chest = scores(("sample", "nih", "nonnih"))
+    if chest:
+        lines.append(f"- Highest real chest X-ray score: {max(chest):.3f}")
+    non_chest = scores(("old", "fresh"))
+    if non_chest:
+        low = min(non_chest)
+        lines.append(f"- Lowest non-chest score: {low:.3f} ({low / FEAT_DIST_MAX:.2f} x threshold)")
+    fresh = scores(("fresh",))
+    if fresh:
+        low = min(fresh)
+        lines.append(
+            f"- Lowest score among the rows added after the rules were fixed: {low:.3f} "
+            f"({low / FEAT_DIST_MAX:.2f} x threshold)"
         )
-    test = _scores(ref, "test", variant)
-    false_warnings = sum(v > threshold for v in test)
-    if len(test) < MIN_TEST_ROWS:
-        found.append(f"only {len(test)} test-split images were scored (at least {MIN_TEST_ROWS})")
-    elif false_warnings > math.floor(TEST_FALSE_WARNING_SHARE * len(test)):
-        found.append(
-            f"{false_warnings} of {len(test)} test-split images are flagged "
-            f"(at most {math.floor(TEST_FALSE_WARNING_SHARE * len(test))}, 1 %)"
+    if test is not None:
+        lines.append(
+            f"- Test split: {len(test.warned)} of {test.n} warned for NOT_CHEST_XRAY, "
+            f"{test.any_warning} of {test.n} with any warning"
         )
-    misses = [
-        f"{r.image} ({variant} {score_of(r, variant):.3f}, {r.block})"
-        for r in scored
-        if r.block in NON_CHEST and "NOT_CHEST_XRAY" not in reasons_under(r, variant, threshold)
-    ]
-    return found, false_warnings, len(test), len(flagged_nonnih), len(nonnih), misses
-
-
-def evaluate(rows: list[Row], ref: list[ReferenceScore], variant: str, threshold: float) -> Verdict:
-    """Judge one variant (V1 or V2) at its threshold with the declared pass conditions."""
-    found, fw, n_test, nn_flagged, n_nonnih, misses = _common(rows, ref, variant, threshold)
-    nih = [
-        r
-        for r in rows
-        if r.block == "nih" and r.status != "UNAVAILABLE" and score_of(r, variant) is not None
-    ]
-    if len(nih) < MIN_NIH_ROWS:
-        found.append(
-            f"only {len(nih)} calibration NIH images were scored (at least {MIN_NIH_ROWS})"
-        )
-    flagged = [r.image for r in nih if reasons_under(r, variant, threshold)]
-    if len(flagged) > MAX_NIH_FLAGGED:
-        found.append(
-            f"{len(flagged)} calibration NIH images are flagged (at most {MAX_NIH_FLAGGED}): "
-            + ", ".join(flagged)
-        )
-    found += [f"non-chest row not flagged: {m}" for m in misses]
-    fresh = [
-        score_of(r, variant)
-        for r in rows
-        if r.block == "fresh" and r.status != "UNAVAILABLE" and score_of(r, variant) is not None
-    ]
-    margin = min(fresh) / threshold if fresh else None
-    if margin is None:
-        found.append("no fresh non-chest rows were scored")
-    elif margin < FRESH_MARGIN:
-        found.append(
-            f"the lowest fresh non-chest score is {margin:.2f} times the threshold, "
-            f"below the required {FRESH_MARGIN}"
-        )
-    return Verdict(
-        variant, threshold, not found, found, fw, n_test, margin, nn_flagged, n_nonnih, misses
-    )
-
-
-def fallback(rows: list[Row], ref: list[ReferenceScore]) -> Verdict:
-    """Fallback F: the variant with fewer test false warnings at T = max(p99.5, 1.05 x the highest
-    sample score) rounded up to 2 decimals (a tie goes to V1). Passes when the samples are clear,
-    test false warnings are at most 1 %, at most 1 of the 10 non-NIH chest X-rays is flagged and the
-    whole headline set is flagged. Other non-chest rows that pass are known misses."""
-    base = thresholds(ref)
-    options: list[tuple[int, int, str, float]] = []
-    for order, variant in enumerate(("V1", "V2")):
-        p995 = base.v1 if variant == "V1" else base.v2
-        top = max(
-            (s for r in rows if r.block == "sample" and (s := score_of(r, variant)) is not None),
-            default=0.0,
-        )
-        threshold = ceil_to(max(p995, F_SAMPLE_MARGIN * top), 2)
-        warnings = sum(v > threshold for v in _scores(ref, "test", variant))
-        options.append((warnings, order, variant, threshold))
-    _, _, variant, threshold = min(options)
-    found, fw, n_test, nn_flagged, n_nonnih, misses = _common(rows, ref, variant, threshold)
-    missed_headlines = [
-        r.image
-        for r in rows
-        if r.headline
-        and r.status != "UNAVAILABLE"
-        and score_of(r, variant) is not None
-        and "NOT_CHEST_XRAY" not in reasons_under(r, variant, threshold)
-    ]
-    if missed_headlines:
-        found.append("headline rows not flagged: " + ", ".join(missed_headlines))
-    headline_names = set(missed_headlines)
-    known = [m for m in misses if m.split(" ")[0] not in headline_names]
-    return Verdict(
-        f"F ({variant})", threshold, not found, found, fw, n_test, None, nn_flagged, n_nonnih, known
-    )
-
-
-@dataclass(frozen=True)
-class Decision:
-    kind: str  # "V1", "V2", "F" or "none"
-    thresholds: Variants
-    verdicts: dict[str, Verdict]
-    fallback: Verdict | None
-    adopted: Verdict | None
-
-
-def decide(rows: list[Row], ref: list[ReferenceScore]) -> Decision:
-    """The declared chain: V1 if it passes, else V2, else F, else no NOT_CHEST_XRAY rule."""
-    t = thresholds(ref)
-    verdicts = {
-        "V1": evaluate(rows, ref, "V1", t.v1),
-        "V2": evaluate(rows, ref, "V2", t.v2),
-    }
-    for kind in ("V1", "V2"):
-        if verdicts[kind].passed:
-            return Decision(kind, t, verdicts, None, verdicts[kind])
-    f = fallback(rows, ref)
-    return Decision("F" if f.passed else "none", t, verdicts, f, f if f.passed else None)
-
-
-def format_verdict(v: Verdict) -> str:
-    margin = "-" if v.margin is None else f"{v.margin:.2f}"
-    lines = [
-        f"- {v.variant}: **{'PASSED' if v.passed else 'FAILED'}**; threshold {v.threshold}; "
-        f"test-split false warnings {v.test_false_warnings} of {v.n_test}; "
-        f"margin on fresh rows {margin}; non-NIH chest X-rays flagged "
-        f"{v.nonnih_flagged} of {v.n_nonnih}"
-    ]
-    lines += [f"  - {p}" for p in v.problems]
-    return "\n".join(lines)
-
-
-def format_decision(d: Decision, t: Variants | None = None) -> str:
-    t = t or d.thresholds
-    head = {
-        "V1": f"adopt V1 (threshold {t.v1})",
-        "V2": f"adopt V2 (threshold {t.v2})",
-        "F": f"adopt fallback {d.fallback.variant if d.fallback else ''} "
-        f"(threshold {d.fallback.threshold if d.fallback else ''}; criterion 3 narrowed)",
-        "none": "no NOT_CHEST_XRAY rule (the variants and the fallback all failed)",
-    }[d.kind]
-    lines = [f"### G1c verdict: {head}", ""]
-    lines += [format_verdict(v) for v in d.verdicts.values()]
-    if d.fallback is not None:
-        lines.append(format_verdict(d.fallback))
-    if d.adopted is not None:
-        lines += [
-            "",
-            "Known misses (non-chest rows that are not flagged), listed with their scores:",
-        ]
-        lines += [f"- {m}" for m in d.adopted.misses] or ["- none"]
     return "\n".join(lines) + "\n"
 
 
@@ -520,7 +519,7 @@ def find_samples(folder: Path) -> list[tuple[str, Path]]:
 
 def find_calibration(folder: Path) -> list[tuple[str, Path]]:
     """`<folder>/nih-<id>.png` -> (id, path), sorted by id."""
-    return sorted((p.stem.removeprefix("nih-"), p) for p in folder.glob("nih-*.png"))
+    return find_images(folder)
 
 
 def find_cts(folder: Path) -> list[tuple[str, Path]]:
@@ -537,9 +536,8 @@ def ct_slice_png(path: Path) -> bytes:
 
 
 def skimage_images() -> list[tuple[str, str, str, bytes]]:
-    """Photos bundled with scikit-image, as (name, block, kind, png): the ones scored in earlier
-    runs (`old`) and the ones not scored yet (`fresh`). An image that cannot be loaded is skipped
-    with a note on stderr."""
+    """Photos bundled with scikit-image, as (name, block, kind, png). An image that cannot be
+    loaded is skipped with a note on stderr; the judgement then names it as a missing row."""
     from skimage import color, data
 
     def to_png(arr: np.ndarray) -> bytes:
@@ -575,30 +573,35 @@ def skimage_images() -> list[tuple[str, str, str, bytes]]:
 # ---------------------------------------------------------------------- Commons images
 def find_web(
     folder: Path | None, default_kind: str | None = None
-) -> tuple[list[tuple[dict[str, str], Path]], list[str]]:
+) -> tuple[list[tuple[dict[str, str], Path]], dict[str, str]]:
     """Images listed in `<folder>/sources.json` (`file` is relative to the folder): (found, with
-    their entry; skipped file names). A listed file that is not there is skipped, never an error.
-    Entries without a `kind` get `default_kind`."""
-    if folder is None or not (folder / "sources.json").is_file():
-        return [], []
+    their entry; the skipped files and why, from `<folder>/skipped.json`). A listed file that is not
+    there is skipped, never an error. Entries without a `kind` get `default_kind`."""
+    if folder is None:
+        return [], {}
+    skipped: dict[str, str] = {}
+    if (folder / "skipped.json").is_file():
+        for entry in json.loads((folder / "skipped.json").read_text(encoding="utf-8")):
+            skipped[entry["title"]] = entry["reason"]
+    if not (folder / "sources.json").is_file():
+        return [], skipped
     entries = json.loads((folder / "sources.json").read_text(encoding="utf-8"))
     found: list[tuple[dict[str, str], Path]] = []
-    skipped: list[str] = []
     for entry in entries:
         entry = {"kind": default_kind or "chest", **entry}
         path = folder / entry["file"]
         if path.is_file():
             found.append((entry, path))
         else:
-            skipped.append(entry["file"])
+            skipped.setdefault(entry["title"], "not available")
     return found, skipped
 
 
-def format_attribution(entries: list[dict[str, str]], skipped: list[str]) -> str:
-    if not entries and not skipped:
+def format_attribution(entries: list[dict[str, str]]) -> str:
+    if not entries:
         return ""
     lines = [
-        "#### Wikimedia Commons images (information and fresh rows, not committed)",
+        "#### Wikimedia Commons images (not committed)",
         "",
         "| file | page | author | licence |",
         "| --- | --- | --- | --- |",
@@ -607,7 +610,6 @@ def format_attribution(entries: list[dict[str, str]], skipped: list[str]) -> str
         lines.append(
             f"| {e['title']} | {e['page']} | {e['author']} | [{e['licence']}]({e['licence_url']}) |"
         )
-    lines += [""] + [f"Skipped (file not available): {name}" for name in skipped]
     return "\n".join(lines) + "\n"
 
 
@@ -650,9 +652,9 @@ def build_rows(
 ) -> list[Row]:
     rows: list[Row] = []
 
-    def add(name: str, block: str, kind: str, png: bytes, headline: bool = False) -> None:
+    def add(name: str, block: str, kind: str, png: bytes) -> None:
         check, ms = analyse(png, checker, normalize, features_fn)
-        rows.append(row_from_check(name, block, check, ms, kind, headline))
+        rows.append(row_from_check(name, block, check, ms, kind))
 
     samples = find_samples(args.samples)
     for image_id, path in samples:
@@ -663,57 +665,70 @@ def build_rows(
     for folder, default in ((args.info, "chest"), (args.web, None)):
         for entry, path in find_web(folder, default)[0]:
             kind = entry["kind"]
-            block = WEB_BLOCKS[kind]
-            add(
-                entry["title"],
-                block,
-                f"Commons {kind}",
-                path.read_bytes(),
-                kind in WEB_HEADLINE,
-            )
+            add(entry["title"], WEB_BLOCKS[kind], f"Commons {kind}", path.read_bytes())
     for name, make in si.NON_CHEST.items():
-        add(name, "old", "synthetic", make(), name in HEADLINE_NAMES)
+        add(name, "old", "synthetic", make())
     if args.ct:
         for subject, path in find_cts(args.ct):
-            block = "old" if subject in OLD_CTS else "fresh"
-            add(f"{subject} middle axial slice", block, "CT slice", ct_slice_png(path), True)
+            add(
+                f"{subject} middle axial slice",
+                "old" if subject in OLD_CTS else "fresh",
+                "CT slice",
+                ct_slice_png(path),
+            )
     for name, block, kind, png in extra():
-        add(name, block, kind, png, name in HEADLINE_NAMES)
+        add(name, block, kind, png)
     add("stack E2E synthetic X-ray", "info", "synthetic chest X-ray", si.e2e_chest_xray_png())
     add("slow test synthetic_cxr()", "info", "synthetic chest X-ray", si.synthetic_cxr())
     for sample_id, sample_path in samples:
-        data = sample_path.read_bytes()
-        info = information_images(data)
+        info = information_images(sample_path.read_bytes())
         wanted = info if sample_id == samples[0][0] else {"cropped to 3:4": info["cropped to 3:4"]}
         for label, png in wanted.items():
             add(f"{sample_id} {label}", "info", "sample, altered", png)
     return rows
 
 
+def format_skipped(skipped: list[str]) -> str:
+    if not skipped:
+        return "Skipped files: none\n"
+    lines = ["Skipped files (not scored; the floors decide):", ""]
+    lines += [f"- skipped: {s}" for s in skipped]
+    return "\n".join(lines) + "\n"
+
+
 def summary(
-    rows: list[Row], ref: list[ReferenceScore] | None = None, args: argparse.Namespace | None = None
-) -> tuple[str, Decision | None]:
-    ref = ref or []
-    decision = decide(rows, ref) if ref else None
-    lines = ["### Chest X-ray input check: calibration", ""]
-    if decision is not None:
-        lines += [format_decision(decision)]
-        t: Variants | None = decision.thresholds
-    else:
-        lines += ["No reference scores were given (no reference scores, no verdict).", ""]
-        t = None
-    lines.append(format_table(rows, t))
-    attributions: list[str] = []
-    for folder, default in (
-        (getattr(args, "info", None), "chest"),
-        (getattr(args, "web", None), None),
-    ):
-        found, skipped = find_web(folder, default)
-        text = format_attribution([e for e, _ in found], skipped)
+    rows: list[Row],
+    record: Record,
+    judgement: Judgement,
+    test: SplitScores | None,
+    args: argparse.Namespace | None = None,
+) -> str:
+    head = "PASSED" if judgement.passed else "FAILED"
+    lines = [
+        "### Chest X-ray input check: calibration",
+        "",
+        f"**{head}** against the recorded results of CI run {record.ci_run} "
+        f"(threshold {FEAT_DIST_MAX}, statistics SHA-256 {record.stats_sha256[:12]}...).",
+        "",
+    ]
+    if judgement.problems:
+        lines += ["Problems:", ""] + [f"- {p}" for p in judgement.problems] + [""]
+    lines += [format_skipped(judgement.skipped)]
+    if judgement.notes:
+        lines += ["Information (not judged):", ""] + [f"- {n}" for n in judgement.notes] + [""]
+    lines += [format_numbers(rows, test), format_table(rows, record, judgement)]
+    for folder in (getattr(args, "info", None), getattr(args, "web", None)):
+        found, _ = find_web(folder, "chest")
+        text = format_attribution([e for e, _ in found])
         if text:
-            attributions.append(text)
-    lines += attributions
-    return "\n".join(lines) + "\n", decision
+            lines.append(text)
+    return "\n".join(lines) + "\n"
+
+
+def _read_json(path: Path | None) -> dict:
+    if path is None or not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def main(
@@ -722,6 +737,8 @@ def main(
     normalize: Normalize | None = None,
     skimage_images: ExtraImages = skimage_images,
     features_fn: FeaturesFn | None = None,
+    expected_path: Path = EXPECTED_PATH,
+    stats_path: Path | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--samples", type=Path, required=True, help="folder with cxr-<id>/xray.png")
@@ -729,28 +746,60 @@ def main(
     parser.add_argument("--ct", type=Path, help="folder with <subject>/ct.nii.gz")
     parser.add_argument("--info", type=Path, help="folder with sources.json (4 chest X-rays)")
     parser.add_argument("--web", type=Path, help="folder with sources.json (the Commons list)")
-    parser.add_argument("--feature-stats", type=Path, help="cxr_feature_stats.npz from the fit")
-    parser.add_argument("--reference-scores", type=Path, help="reference_scores.csv from the fit")
+    parser.add_argument("--test-split", type=Path, help="folder with the 600 test nih-<id>.png")
+    parser.add_argument("--manifest", type=Path, help="reference/manifest.json")
     parser.add_argument("--out", type=Path, default=Path("out"))
-    parser.add_argument("--report-only", action="store_true", help="never exit 1")
     args = parser.parse_args(argv)
 
+    record = load_expected(expected_path)
+    stats_file = stats_path or default_stats_path()
     if checker is None:
-        stats_path = args.feature_stats or default_stats_path()
         weights = CxrMultilabelPipeline.weights
-        checker = CxrInputChecker(lambda: load_feature_stats_set(stats_path, weights))
+        checker = CxrInputChecker(lambda: load_feature_stats_set(stats_file, weights))
     if features_fn is None:
         pipeline = CxrMultilabelPipeline("cpu")
         pipeline.warmup()
         features_fn = pipeline.features
     checker.warmup()
-    rows = build_rows(args, checker, normalize or _default_normalize, skimage_images, features_fn)
-    text, decision = summary(rows, read_reference_scores(args.reference_scores), args)
+    normalize = normalize or _default_normalize
+    rows = build_rows(args, checker, normalize, skimage_images, features_fn)
+    test = (
+        score_test_split(args.test_split, checker, normalize, features_fn)
+        if args.test_split
+        else None
+    )
+    skipped_reasons: dict[str, str] = {}
+    for folder in (args.info, args.web):
+        skipped_reasons.update(find_web(folder, "chest")[1])
+    stats_sha = (
+        hashlib.sha256(stats_file.read_bytes()).hexdigest() if stats_file.is_file() else None
+    )
+    try:
+        stats_ids = str(load_feature_stats_set(stats_file).meta.get("ids_sha256"))
+    except Exception:  # the checker reports an unusable file as UNAVAILABLE rows
+        stats_ids = None
+    judgement = judge(
+        rows,
+        record,
+        test,
+        skipped_reasons,
+        stats_sha256=stats_sha,
+        manifest_ids_sha256=_read_json(args.manifest).get("ids_sha256"),
+        stats_ids_sha256=stats_ids,
+    )
+    text = summary(rows, record, judgement, test, args)
     print(text)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "summary.md").write_text(text, encoding="utf-8")
-    if (decision is None or decision.kind == "none") and not args.report_only:
-        print("calibration: no variant and no fallback passed the declared rules", file=sys.stderr)
+    with (args.out / "scores.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["image", "block", "status", "reasons", "featDist", "featDist2"])
+        for r in rows:
+            writer.writerow(
+                [r.image, r.block, r.status, " ".join(r.reasons), r.feat_dist, r.feat_dist2]
+            )
+    if not judgement.passed:
+        print("calibration: " + "; ".join(judgement.problems), file=sys.stderr)
         return 1
     return 0
 

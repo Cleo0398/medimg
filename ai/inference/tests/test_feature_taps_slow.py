@@ -79,6 +79,13 @@ def test_run_is_byte_identical_with_the_hooks(with_taps, without_taps, name):
     reference = without_taps.run(data, params, lambda _: None)
     first = with_taps.run(data, params, lambda _: None)
     _same(first, reference)
+    # run() reads the taps for the input check: it has all three layers, the model without
+    # hooks has none (its check is UNAVAILABLE, and its findings are the same)
+    assert first.input_check.status in ("OK", "WARNING")
+    assert (reference.input_check.status, reference.input_check.error) == (
+        "UNAVAILABLE",
+        "KeyError",
+    )
     # reading the taps in between (tapping switched on, then off) leaves run() untouched
     with_taps.features(_square(data))
     after = with_taps.run(data, params, lambda _: None)
