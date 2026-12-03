@@ -1,3 +1,4 @@
+#!lua
 -- Reserves a slot for one attempt on every counter, or says why not.
 -- KEYS: log1, block1, log2, block2, ...
 -- ARGV: now (ms), attempt id, then per counter: limit, window (ms)

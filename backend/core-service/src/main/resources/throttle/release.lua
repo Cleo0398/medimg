@@ -1,3 +1,4 @@
+#!lua
 -- The attempt was not a failed password check: it stops counting. Counters flagged 1 are cleared altogether.
 -- KEYS: log1, log2, ...
 -- ARGV: attempt id, then per counter: clear flag (1 or 0)
