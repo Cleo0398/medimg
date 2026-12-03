@@ -13,6 +13,7 @@ import com.medimg.identity.application.UserDto;
 import com.medimg.shared.security.CurrentUser;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -39,9 +40,14 @@ class AuthController {
         this.auth = auth;
     }
 
+    /**
+     * 429 with {@code Retry-After} and type {@code /problems/too-many-attempts} while too many wrong passwords were
+     * tried (the password is then not checked). The address is the real client's: Tomcat has resolved it from
+     * {@code X-Forwarded-For} for trusted proxies.
+     */
     @PostMapping("/auth/login")
-    TokenResponse login(@Valid @RequestBody LoginRequest req) {
-        return auth.login(req.username(), req.password());
+    TokenResponse login(@Valid @RequestBody LoginRequest req, HttpServletRequest request) {
+        return auth.login(req.username(), req.password(), request.getRemoteAddr());
     }
 
     @PostMapping("/auth/refresh")
@@ -60,7 +66,10 @@ class AuthController {
         return auth.me(CurrentUser.id());
     }
 
-    /** 204; 422 with type {@code /problems/wrong-current-password} or {@code /problems/password-policy}. */
+    /**
+     * 204; 422 with type {@code /problems/wrong-current-password} or {@code /problems/password-policy}; 429 with
+     * type {@code /problems/too-many-attempts} after too many wrong current passwords.
+     */
     @PostMapping("/me/password")
     ResponseEntity<Void> changePassword(@Valid @RequestBody ChangePasswordRequest req) {
         auth.changePassword(CurrentUser.id(), req.currentPassword(), req.newPassword());

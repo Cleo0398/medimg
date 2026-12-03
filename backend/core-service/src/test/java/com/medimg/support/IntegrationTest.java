@@ -123,6 +123,23 @@ public abstract class IntegrationTest {
                 .build();
     }
 
+    /**
+     * Every test starts with no throttle counters, so that tests of other features cannot trip a counter through the
+     * shared client address (loopback). The limits themselves are the production defaults.
+     */
+    @BeforeEach
+    void clearThrottleCounters() {
+        var keys = redis.keys("throttle:*");
+        if (keys != null && !keys.isEmpty()) {
+            redis.delete(keys);
+        }
+    }
+
+    /** A password that meets the policy and that no other test (or run) uses; never write a password literal. */
+    protected static String freshPassword() {
+        return "Fresh-" + java.util.UUID.randomUUID().toString().substring(0, 12) + "-9a";
+    }
+
     protected record Response(int status, JsonNode body) {
     }
 
@@ -192,14 +209,19 @@ public abstract class IntegrationTest {
 
     /** Creates an account and sets its own password ({@link #OWN_PASSWORD}); returns a session of it. */
     protected Session createActiveUser(String username, String... roles) {
+        return createActiveUserWithPassword(username, OWN_PASSWORD, roles);
+    }
+
+    /** Like {@link #createActiveUser}, with the password the test gives (use {@link #freshPassword()}). */
+    protected Session createActiveUserWithPassword(String username, String password, String... roles) {
         String temporary = createUser(username, roles).get("temporaryPassword").asString();
         Session first = session(username, temporary);
         Response changed = post("/me/password", first.accessToken(),
-                Map.of("currentPassword", temporary, "newPassword", OWN_PASSWORD));
+                Map.of("currentPassword", temporary, "newPassword", password));
         if (changed.status() != 204) {
             throw new IllegalStateException("password change failed: " + changed);
         }
-        return session(username, OWN_PASSWORD);
+        return session(username, password);
     }
 
     /** A connection to the test database as its superuser, for checks the application role may not run. */
