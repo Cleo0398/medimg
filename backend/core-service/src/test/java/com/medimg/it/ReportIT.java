@@ -309,10 +309,15 @@ class ReportIT extends IntegrationTest {
                 "AI input check: the image may not be a chest X-ray. Read the AI findings with care.");
         String path = "/reports/" + draft.get("id").asString();
 
-        Response signed = post(path + "/finalize", doctor, Map.of("rowVersion", draft.get("rowVersion").asLong()));
+        // signing needs an impression
+        Response edited = call("PUT", path, doctor, Map.of("impression", "Không thấy bất thường rõ.",
+                "rowVersion", draft.get("rowVersion").asLong()), Map.of());
+        assertThat(edited.status()).isEqualTo(200);
+        String technique = edited.body().get("technique").asString();
+        Response signed = post(path + "/finalize", doctor, Map.of("rowVersion", edited.body().get("rowVersion").asLong()));
         assertThat(signed.status()).isEqualTo(200);
         warnedPrediction(doctor, study, "{\"code\":\"TOO_BRIGHT\"}");
-        assertThat(get(path, doctor).body().get("technique").asString()).isEqualTo(draft.get("technique").asString());
+        assertThat(get(path, doctor).body().get("technique").asString()).isEqualTo(technique);
     }
 
     private void warnedPrediction(String token, String[] study, String reasonsJson) {
