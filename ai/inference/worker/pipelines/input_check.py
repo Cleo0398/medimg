@@ -6,19 +6,23 @@ image's content box, so letterbox padding never counts. Exposure values are expr
 `v = (square + 1024) / 2048` in [0, 1]. Only `LOW_RESOLUTION` uses the original width and height.
 
 | Signal                                    | Rule                       | Reason           |
-| autoencoder error (mean |x - AE(x)| / 2048) | > AE_ERROR_MAX             | NOT_CHEST_XRAY   |
+| feature distance `featDist2` (3 layers)   | > FEAT_DIST_MAX            | NOT_CHEST_XRAY   |
 | p99 - p01 of v                            | < FLAT_RANGE_MIN           | NOT_CHEST_XRAY   |
 | shorter original side                     | < MIN_SIDE                 | LOW_RESOLUTION   |
 | p95 of v                                  | < DARK_P95_MAX             | TOO_DARK         |
 | p05 of v                                  | > BRIGHT_P05_MIN           | TOO_BRIGHT       |
 
-Any change of a threshold, a signal or the autoencoder weights must bump INPUT_CHECK_VERSION.
+`featDist2` is the mean over three DenseNet layers (the final pooled features and the pooled outputs
+of denseblock3 and denseblock2) of each layer's Mahalanobis distance (probabilistic PCA) from real
+NIH chest X-rays, divided by that layer's median over the fit images. The reference statistics are
+a file of numbers (`cxr_feature_stats.npz`) fitted by `scripts/fit_cxr_feature_stats.py`.
+
+Any change of a threshold, a signal or the reference statistics must bump INPUT_CHECK_VERSION.
 This module imports no torch at module level.
 """
 
 from __future__ import annotations
 
-import contextlib
 import io
 import json
 import logging
@@ -28,7 +32,7 @@ import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import numpy as np
 
@@ -42,8 +46,10 @@ MIN_SIDE = 256
 FLAT_RANGE_MIN = 0.05
 DARK_P95_MAX = 0.25
 BRIGHT_P05_MIN = 0.75
-# Provisional: fixed from the calibration report once real images have been scored.
-AE_ERROR_MAX = 0.05
+# The 99.5th percentile of V2 over 600 held-out NIH chest X-rays, rounded up to 2 decimals
+# (the calibration's threshold split). Fixed in code: not an admin setting.
+FEAT_DIST_MAX = 2.5
+STATS_FILE = "cxr_feature_stats.npz"
 
 NOT_CHEST_XRAY = "NOT_CHEST_XRAY"
 LOW_RESOLUTION = "LOW_RESOLUTION"
@@ -119,19 +125,13 @@ def exposure_stats(v: np.ndarray) -> Stats:
 
 
 def decide(
-    width: int,
-    height: int,
-    stats: Stats,
-    ae_error: float | None,
-    feat_dist: float | None = None,
-    feat_dist2: float | None = None,
+    width: int, height: int, stats: Stats, feat_dist: float, feat_dist2: float
 ) -> InputCheck:
     """Apply the rules. Reason order is fixed: NOT_CHEST_XRAY, LOW_RESOLUTION, TOO_DARK,
-    TOO_BRIGHT; NOT_CHEST_XRAY appears once even when both of its rules fire."""
+    TOO_BRIGHT; NOT_CHEST_XRAY appears once even when both of its rules fire. The score is the
+    three-layer distance `featDist2`; `featDist` (final layer only) is a signal."""
     reasons: list[Reason] = []
-    if (ae_error is not None and ae_error > AE_ERROR_MAX) or (
-        stats.p99 - stats.p01 < FLAT_RANGE_MIN
-    ):
+    if feat_dist2 > FEAT_DIST_MAX or stats.p99 - stats.p01 < FLAT_RANGE_MIN:
         reasons.append(Reason(NOT_CHEST_XRAY))
     if min(width, height) < MIN_SIDE:
         reasons.append(Reason(LOW_RESOLUTION, width=width, height=height))
@@ -139,26 +139,20 @@ def decide(
         reasons.append(Reason(TOO_DARK))
     if stats.p05 > BRIGHT_P05_MIN:
         reasons.append(Reason(TOO_BRIGHT))
-    signals: dict[str, float | int] = {}
-    if ae_error is not None:
-        signals["aeError"] = ae_error
-    # the feature distances are reported only for now: they do not change the decision
-    if feat_dist is not None:
-        signals["featDist"] = feat_dist
-    if feat_dist2 is not None:
-        signals["featDist2"] = feat_dist2
-    signals.update(
-        p01=stats.p01,
-        p05=stats.p05,
-        p95=stats.p95,
-        p99=stats.p99,
-        width=width,
-        height=height,
-    )
+    signals: dict[str, float | int] = {
+        "featDist": feat_dist,
+        "featDist2": feat_dist2,
+        "p01": stats.p01,
+        "p05": stats.p05,
+        "p95": stats.p95,
+        "p99": stats.p99,
+        "width": width,
+        "height": height,
+    }
     return InputCheck(
         status=WARNING if reasons else OK,
         reasons=tuple(reasons),
-        score=ae_error if ae_error is not None else feat_dist,
+        score=feat_dist2,
         signals=signals,
     )
 
@@ -244,12 +238,6 @@ def _layer_arrays(stats: FeatureStats, prefix: str = "") -> dict[str, np.ndarray
     }
 
 
-def save_feature_stats(stats: FeatureStats, path: str | os.PathLike[str]) -> None:
-    arrays = _layer_arrays(stats)
-    arrays["meta"] = np.array(json.dumps(stats.meta, sort_keys=True))
-    _write_npz(arrays, path)
-
-
 def _check_layer(
     mean: np.ndarray,
     components: np.ndarray,
@@ -271,45 +259,6 @@ def _check_layer(
     values = np.concatenate([mean.ravel(), components.ravel(), eigenvalues, residual.ravel()])
     if not np.all(np.isfinite(values)) or np.any(eigenvalues <= 0) or float(residual) <= 0:
         raise FeatureStatsError("feature statistics hold non-finite or non-positive variances")
-
-
-def load_feature_stats(
-    path: str | os.PathLike[str],
-    weights: str | None = None,
-    k: int = FEATURE_K,
-    dim: int = FEATURE_DIM,
-) -> FeatureStats:
-    """Read the statistics (`allow_pickle=False`) and check them against the model: the file's
-    weights name must be `weights`, and `k` and every shape must be as expected. Anything else
-    raises FeatureStatsError, so a model change never gives a silently wrong check."""
-    try:
-        with np.load(path, allow_pickle=False) as data:
-            mean = data["mean"]
-            components = data["components"]
-            eigenvalues = data["eigenvalues"]
-            residual = data["residual_var"]
-            meta = json.loads(str(data["meta"]))
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
-        raise FeatureStatsError(
-            f"cannot read the feature statistics: {type(exc).__name__}"
-        ) from exc
-    if not isinstance(meta, dict):
-        raise FeatureStatsError("feature statistics have no metadata")
-    if weights is not None and meta.get("weights") != weights:
-        raise FeatureStatsError(
-            f"feature statistics were fitted for weights {meta.get('weights')!r}, "
-            f"the model uses {weights!r}"
-        )
-    if meta.get("k") != k:
-        raise FeatureStatsError(f"feature statistics have k={meta.get('k')}, expected {k}")
-    _check_layer(mean, components, eigenvalues, residual, k, dim)
-    return FeatureStats(
-        mean=mean.astype(np.float32),
-        components=components.astype(np.float32),
-        eigenvalues=eigenvalues.astype(np.float32),
-        residual_var=float(residual),
-        meta=meta,
-    )
 
 
 # ---------------------------------------------------------------------- three layers (V2)
@@ -419,115 +368,37 @@ def load_feature_stats_set(
     return FeatureStatsSet(layers, medians, meta)
 
 
-class Scorer(Protocol):
-    def warmup(self) -> None: ...
-
-    def score(self, square: np.ndarray, box: Letterbox) -> float:
-        """Reconstruction error over the content box, in [0, 1] (1 = the full 2048 range)."""
-        ...
+def default_stats_path() -> Path:
+    """The reference statistics shipped with the worker (numbers only, in the package)."""
+    return Path(__file__).with_name(STATS_FILE)
 
 
-AE_WEIGHTS = "101-elastic"
+StatsSource = FeatureStatsSet | Callable[[], FeatureStatsSet]
 
 
-def default_weights_path() -> Path:
-    """Where TorchXRayVision caches the autoencoder weights (baked into the image at build)."""
-    import torchxrayvision as xrv
-
-    url = xrv.autoencoders.model_urls[AE_WEIGHTS]["weights_url"]
-    return Path(xrv.utils.get_cache_dir()) / os.path.basename(url)
-
-
-class AeScorer:
-    """Reconstruction error of the TorchXRayVision chest X-ray autoencoder (`101-elastic`).
-
-    The weights file is memory-mapped, so its pages are file-backed (page cache): they cost no
-    anonymous memory until the first X-ray job touches them and the kernel can drop them under
-    pressure. The file must already be in the cache: this class never downloads anything, a
-    missing file raises FileNotFoundError (the job then reports UNAVAILABLE).
-    """
-
-    def __init__(
-        self,
-        device_kind: str = "cpu",
-        weights_path: Callable[[], Path] = default_weights_path,
-    ) -> None:
-        self._device_kind = device_kind
-        self._weights_path = weights_path
-        self._lock = threading.Lock()
-        self._loaded: tuple[Any, Any] | None = None  # (model, device)
-
-    @property
-    def loaded(self) -> bool:
-        return self._loaded is not None
-
-    def warmup(self) -> None:
-        self._load()
-
-    def _load(self) -> tuple[Any, Any]:
-        if self._loaded is not None:
-            return self._loaded
-        with self._lock:
-            if self._loaded is None:
-                path = self._weights_path()
-                if not os.path.isfile(path):  # before any torch import: never a download
-                    raise FileNotFoundError(f"autoencoder weights not cached: {path.name}")
-                import torch
-                import torchxrayvision as xrv
-
-                state = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
-                with torch.device("meta"):
-                    model = xrv.autoencoders.ResNetAE101()
-                model.load_state_dict(state, assign=True)
-                use_cuda = self._device_kind == "gpu" and torch.cuda.is_available()
-                device = torch.device("cuda" if use_cuda else "cpu")
-                model = model.to(device).eval()
-                model.requires_grad_(False)
-                self._loaded = (model, device)
-                log.info("loaded autoencoder %s on %s", AE_WEIGHTS, device)
-        return self._loaded
-
-    def score(self, square: np.ndarray, box: Letterbox) -> float:
-        model, device = self._load()  # raises before torch is imported when the file is missing
-        import torch
-
-        # its own tensor: nothing is shared with the DenseNet's input
-        x = torch.from_numpy(np.ascontiguousarray(square, dtype=np.float32)).clone()
-        x = x[None, None].to(device)
-        with torch.no_grad():
-            recon = model(x)["out"]
-        x0, y0, x1, y1 = box.content_box
-        diff = (x - recon).abs()[0, 0, y0:y1, x0:x1]
-        return float(diff.mean().item()) / 2048.0
-
-
-StatsSource = FeatureStats | FeatureStatsSet | Callable[[], FeatureStats | FeatureStatsSet]
+def default_checker(weights: str, path: Path | None = None) -> CxrInputChecker:
+    """The worker's checker: loads the shipped statistics lazily and checks them against the
+    model's weights name, `k` and the shapes; a mismatch gives UNAVAILABLE, never a wrong check."""
+    source = path or default_stats_path()
+    return CxrInputChecker(lambda: load_feature_stats_set(source, weights))
 
 
 class CxrInputChecker:
-    def __init__(self, scorer: Scorer | None, feature_stats: StatsSource | None = None) -> None:
-        self._scorer = scorer
+    """Reads the image's exposure and the three-layer feature distance and applies the rules.
+
+    `feature_stats` is the reference statistics or a function that loads them (called once; a
+    failure is remembered and logged once). Without usable statistics every check is UNAVAILABLE."""
+
+    def __init__(self, feature_stats: StatsSource) -> None:
         self._feature_stats = feature_stats
-        self._stats: FeatureStats | FeatureStatsSet | None = None
+        self._stats: FeatureStatsSet | None = None
         self._stats_error: Exception | None = None
-        self._warned: set[str] = set()
+        self._logged = False
         self._lock = threading.Lock()
 
-    def _warn_once(self, what: str, exc: Exception) -> None:
-        with self._lock:
-            first = what not in self._warned
-            self._warned.add(what)
-        if first:
-            log.warning(
-                "input check could not be loaded: %s", what, extra={"error": type(exc).__name__}
-            )
-
-    def _load_stats(self) -> FeatureStats | FeatureStatsSet | None:
-        """The reference statistics, loaded once. A failure is remembered and logged once."""
+    def _load_stats(self) -> FeatureStatsSet:
         source = self._feature_stats
-        if source is None:
-            return None
-        if isinstance(source, FeatureStats | FeatureStatsSet):
+        if isinstance(source, FeatureStatsSet):
             return source
         with self._lock:
             if self._stats is None and self._stats_error is None:
@@ -535,27 +406,27 @@ class CxrInputChecker:
                     self._stats = source()
                 except Exception as exc:
                     self._stats_error = exc
-                    failed = exc
-                else:
-                    failed = None
-            else:
-                failed = None
+            failed = self._stats_error
+            first = failed is not None and not self._logged
+            self._logged = self._logged or failed is not None
+        if first and failed is not None:
+            # the class name only: a message may hold a path
+            log.warning(
+                "input check could not be loaded: feature statistics",
+                extra={"error": type(failed).__name__},
+            )
         if failed is not None:
-            self._warn_once("feature statistics", failed)
-        if self._stats_error is not None:
-            raise self._stats_error
+            raise failed
+        assert self._stats is not None
         return self._stats
 
     def warmup(self) -> None:
-        """Load the scorer and the statistics. A failure is logged once and never raised: the
-        worker and the DenseNet must still start, and each job then reports UNAVAILABLE."""
+        """Load the statistics. A failure is logged once and never raised: the worker and the
+        DenseNet must still start, and each job then reports UNAVAILABLE."""
         try:
-            if self._scorer is not None:
-                self._scorer.warmup()
-        except Exception as exc:
-            self._warn_once("scorer", exc)
-        with contextlib.suppress(Exception):  # already logged
             self._load_stats()
+        except Exception:  # already logged
+            return
 
     def check(
         self,
@@ -563,23 +434,20 @@ class CxrInputChecker:
         box: Letterbox,
         width: int,
         height: int,
-        features: np.ndarray | dict[str, np.ndarray] | None = None,
+        features: dict[str, np.ndarray] | None,
     ) -> InputCheck:
+        """`features` holds the pooled DenseNet features of this image: `final`, `block3` and
+        `block2` (see `CxrMultilabelPipeline.features`)."""
         x0, y0, x1, y1 = box.content_box
         content = square[y0:y1, x0:x1]
         v = (content.astype(np.float64) + 1024.0) / 2048.0
         stats = exposure_stats(v)
         feat_stats = self._load_stats()
-        feat_dist = feat_dist2 = None
-        if isinstance(feat_stats, FeatureStatsSet) and features is not None:
-            if not isinstance(features, dict):
-                raise TypeError("a feature statistics set needs the tapped features")
-            feat_dist = feature_distance_v1(features["final"], feat_stats)
-            feat_dist2 = feature_distance_v2(features, feat_stats)
-        elif isinstance(feat_stats, FeatureStats) and features is not None:
-            feat_dist = feature_distance(np.asarray(features), feat_stats)
-        ae_error = None if self._scorer is None else float(self._scorer.score(square, box))
-        return decide(width, height, stats, ae_error, feat_dist, feat_dist2)
+        if features is None:
+            raise ValueError("the check needs the image's DenseNet features")
+        feat_dist = feature_distance_v1(features["final"], feat_stats)
+        feat_dist2 = feature_distance_v2(features, feat_stats)
+        return decide(width, height, stats, feat_dist, feat_dist2)
 
     def run_safely(
         self,
@@ -587,8 +455,9 @@ class CxrInputChecker:
         box: Letterbox,
         width: int,
         height: int,
-        features: np.ndarray | dict[str, np.ndarray] | None = None,
+        features: dict[str, np.ndarray] | None,
     ) -> InputCheck:
+        """Never raises: any failure of the check is the UNAVAILABLE outcome."""
         try:
             return self.check(square, box, width, height, features)
         except Exception as exc:

@@ -1,6 +1,8 @@
-"""Rules of the chest X-ray input check, with synthetic arrays and a fake scorer (no torch)."""
+"""Rules of the chest X-ray input check, with synthetic arrays and fake statistics (no torch)."""
 
 from __future__ import annotations
+
+import dataclasses
 
 import numpy as np
 import pytest
@@ -8,7 +10,7 @@ import pytest
 from worker.pipelines import input_check as ic
 from worker.pipelines.imaging import letterbox
 from worker.pipelines.input_check import (
-    AE_ERROR_MAX,
+    FEAT_DIST_MAX,
     CxrInputChecker,
     InputCheck,
     Stats,
@@ -17,33 +19,15 @@ from worker.pipelines.input_check import (
 )
 
 GOOD = Stats(p01=0.05, p05=0.10, p95=0.80, p99=0.90)  # a plausible chest X-ray exposure
-LOW_AE = AE_ERROR_MAX / 2
+NEAR = FEAT_DIST_MAX / 2  # a distance like the reference images'
 
 
 def codes(check: InputCheck) -> list[str]:
     return [r.code for r in check.reasons]
 
 
-class FixedScorer:
-    def __init__(self, value: float) -> None:
-        self.value = value
-        self.warmed = 0
-        self.calls = 0
-
-    def warmup(self) -> None:
-        self.warmed += 1
-
-    def score(self, square, box) -> float:
-        self.calls += 1
-        return self.value
-
-
-class RaisingScorer:
-    def warmup(self) -> None:
-        raise FileNotFoundError("/home/someone/.torchxrayvision/weights.pt")
-
-    def score(self, square, box) -> float:
-        raise FileNotFoundError("/home/someone/.torchxrayvision/weights.pt")
+def verdict(width: int, height: int, stats: Stats, dist2: float, dist: float = 1.0) -> InputCheck:
+    return decide(width, height, stats, dist, dist2)
 
 
 def square_from_v(v: np.ndarray, size: int = 224):
@@ -52,26 +36,31 @@ def square_from_v(v: np.ndarray, size: int = 224):
     return letterbox(arr, size, fill=-1024.0)
 
 
+def test_the_threshold_is_the_adopted_one():
+    assert FEAT_DIST_MAX == 2.5
+    assert ic.INPUT_CHECK_VERSION == "1"
+
+
 # ------------------------------------------------------------------ resolution
 def test_resolution_boundary_carries_width_and_height():
-    short = decide(255, 300, GOOD, LOW_AE)
+    short = verdict(255, 300, GOOD, NEAR)
     assert codes(short) == ["LOW_RESOLUTION"]
     assert (short.reasons[0].width, short.reasons[0].height) == (255, 300)
-    assert codes(decide(256, 300, GOOD, LOW_AE)) == []
-    wide = decide(300, 255, GOOD, LOW_AE)
+    assert codes(verdict(256, 300, GOOD, NEAR)) == []
+    wide = verdict(300, 255, GOOD, NEAR)
     assert codes(wide) == ["LOW_RESOLUTION"]
     assert (wide.reasons[0].width, wide.reasons[0].height) == (300, 255)
 
 
 # ------------------------------------------------------------------ exposure
 def test_too_dark_boundary():
-    assert codes(decide(512, 512, Stats(0.0, 0.05, 0.249, 0.30), LOW_AE)) == ["TOO_DARK"]
-    assert codes(decide(512, 512, Stats(0.0, 0.05, 0.251, 0.30), LOW_AE)) == []
+    assert codes(verdict(512, 512, Stats(0.0, 0.05, 0.249, 0.30), NEAR)) == ["TOO_DARK"]
+    assert codes(verdict(512, 512, Stats(0.0, 0.05, 0.251, 0.30), NEAR)) == []
 
 
 def test_too_bright_boundary():
-    assert codes(decide(512, 512, Stats(0.70, 0.751, 0.95, 0.99), LOW_AE)) == ["TOO_BRIGHT"]
-    assert codes(decide(512, 512, Stats(0.70, 0.749, 0.95, 0.99), LOW_AE)) == []
+    assert codes(verdict(512, 512, Stats(0.70, 0.751, 0.95, 0.99), NEAR)) == ["TOO_BRIGHT"]
+    assert codes(verdict(512, 512, Stats(0.70, 0.749, 0.95, 0.99), NEAR)) == []
 
 
 def test_percentiles_land_on_the_value():
@@ -84,125 +73,77 @@ def test_percentiles_land_on_the_value():
 def test_exposure_limits_found_through_the_arrays():
     dark = np.linspace(0.0, 0.249, 101).reshape(1, 101)
     assert exposure_stats(dark).p95 < 0.25
-    assert codes(decide(512, 512, exposure_stats(dark), LOW_AE)) == ["TOO_DARK"]
+    assert codes(verdict(512, 512, exposure_stats(dark), NEAR)) == ["TOO_DARK"]
     bright = np.linspace(0.751, 1.0, 101).reshape(1, 101)
     assert exposure_stats(bright).p05 > 0.75
-    assert "TOO_BRIGHT" in codes(decide(512, 512, exposure_stats(bright), LOW_AE))
+    assert "TOO_BRIGHT" in codes(verdict(512, 512, exposure_stats(bright), NEAR))
 
 
 # ------------------------------------------------------------------ flat image
 def test_uniform_grey_is_flat_and_only_that():
     s = exposure_stats(np.full((50, 50), 0.5))
-    assert codes(decide(512, 512, s, 0.0)) == ["NOT_CHEST_XRAY"]
+    assert codes(verdict(512, 512, s, 0.0)) == ["NOT_CHEST_XRAY"]
 
 
 def test_flat_range_boundary():
-    assert codes(decide(512, 512, Stats(0.40, 0.42, 0.52, 0.449), 0.0)) == ["NOT_CHEST_XRAY"]
-    assert codes(decide(512, 512, Stats(0.40, 0.42, 0.52, 0.451), 0.0)) == []
+    assert codes(verdict(512, 512, Stats(0.40, 0.42, 0.52, 0.449), 0.0)) == ["NOT_CHEST_XRAY"]
+    assert codes(verdict(512, 512, Stats(0.40, 0.42, 0.52, 0.451), 0.0)) == []
 
 
 def test_black_image_is_not_xray_and_too_dark():
     s = exposure_stats(np.zeros((50, 50)))
-    assert codes(decide(512, 512, s, 0.0)) == ["NOT_CHEST_XRAY", "TOO_DARK"]
+    assert codes(verdict(512, 512, s, 0.0)) == ["NOT_CHEST_XRAY", "TOO_DARK"]
 
 
-# ------------------------------------------------------------------ autoencoder error
-def test_ae_error_boundary():
-    assert codes(decide(512, 512, GOOD, AE_ERROR_MAX + 1e-6)) == ["NOT_CHEST_XRAY"]
-    assert codes(decide(512, 512, GOOD, AE_ERROR_MAX)) == []
-    assert codes(decide(512, 512, GOOD, AE_ERROR_MAX - 1e-6)) == []
+# ------------------------------------------------------------------ feature distance rule
+def test_feature_distance_boundary():
+    assert codes(verdict(512, 512, GOOD, FEAT_DIST_MAX + 1e-6)) == ["NOT_CHEST_XRAY"]
+    assert codes(verdict(512, 512, GOOD, FEAT_DIST_MAX)) == []
+    assert codes(verdict(512, 512, GOOD, FEAT_DIST_MAX - 1e-6)) == []
 
 
-def test_flat_and_high_error_give_one_reason():
+def test_only_the_three_layer_distance_decides():
+    # a high final-layer distance alone (V1) is not a reason: V2 is the adopted rule
+    assert codes(verdict(512, 512, GOOD, NEAR, dist=FEAT_DIST_MAX * 4)) == []
+    assert codes(verdict(512, 512, GOOD, FEAT_DIST_MAX * 2, dist=0.5)) == ["NOT_CHEST_XRAY"]
+
+
+def test_flat_and_far_give_one_reason():
     flat = Stats(0.5, 0.5, 0.5, 0.5)
-    assert codes(decide(512, 512, flat, AE_ERROR_MAX * 3)) == ["NOT_CHEST_XRAY"]
+    assert codes(verdict(512, 512, flat, FEAT_DIST_MAX * 3)) == ["NOT_CHEST_XRAY"]
 
 
 def test_reason_order_is_fixed():
     # everything but TOO_BRIGHT (it excludes TOO_DARK)
     dark = Stats(0.0, 0.0, 0.1, 0.1)
-    all_dark = decide(100, 90, dark, AE_ERROR_MAX * 2)
+    all_dark = verdict(100, 90, dark, FEAT_DIST_MAX * 2)
     assert codes(all_dark) == ["NOT_CHEST_XRAY", "LOW_RESOLUTION", "TOO_DARK"]
     bright = Stats(0.8, 0.8, 0.9, 0.9)
-    all_bright = decide(100, 90, bright, AE_ERROR_MAX * 2)
+    all_bright = verdict(100, 90, bright, FEAT_DIST_MAX * 2)
     assert codes(all_bright) == ["NOT_CHEST_XRAY", "LOW_RESOLUTION", "TOO_BRIGHT"]
 
 
 def test_status_follows_reasons():
-    ok = decide(512, 512, GOOD, LOW_AE)
+    ok = verdict(512, 512, GOOD, NEAR)
     assert (ok.status, ok.reasons) == ("OK", ())
-    assert decide(512, 512, GOOD, AE_ERROR_MAX * 2).status == "WARNING"
-
-
-# ------------------------------------------------------------------ checker
-def test_letterbox_padding_is_excluded():
-    rng = np.random.default_rng(1)
-    v = np.clip(rng.normal(0.45, 0.2, (224, 448)), 0, 1)  # 2:1 image, padded top and bottom
-    square, box = square_from_v(v)
-    assert box.content_box != (0, 0, 224, 224)
-    x0, y0, x1, y1 = box.content_box
-    content = (square[y0:y1, x0:x1] + 1024.0) / 2048.0
-    expected = exposure_stats(content)
-    padded = exposure_stats((square + 1024.0) / 2048.0)
-    assert padded != expected  # the padding would have changed the numbers
-
-    out = CxrInputChecker(FixedScorer(LOW_AE)).check(square, box, 448, 224)
-    for key in ("p01", "p05", "p95", "p99"):
-        assert out.signals[key] == pytest.approx(getattr(expected, key))
-
-
-def test_scorer_gets_square_and_box_and_its_value_is_the_score():
-    rng = np.random.default_rng(2)
-    square, box = square_from_v(np.clip(rng.normal(0.45, 0.2, (300, 300)), 0, 1))
-    scorer = FixedScorer(0.01234567)
-    out = CxrInputChecker(scorer).check(square, box, 300, 300)
-    assert scorer.calls == 1
-    assert out.to_payload()["score"] == 0.0123
-    assert out.signals["aeError"] == out.score
-
-
-def test_raising_scorer_gives_unavailable_and_nothing_escapes(caplog):
-    square, box = square_from_v(np.random.default_rng(3).random((256, 256)))
-    out = CxrInputChecker(RaisingScorer()).run_safely(square, box, 256, 256)
-    assert out.status == "UNAVAILABLE"
-    assert out.reasons == ()
-    assert out.score is None
-    assert out.error == "FileNotFoundError"
-    assert "someone" not in str(out.to_payload())
-
-
-def test_warmup_failure_is_logged_once_and_does_not_raise(caplog):
-    checker = CxrInputChecker(RaisingScorer())
-    with caplog.at_level("WARNING"):
-        checker.warmup()
-        checker.warmup()
-    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-    assert len(warnings) == 1
-    assert "someone" not in warnings[0].getMessage()
-
-
-def test_warmup_calls_the_scorer():
-    scorer = FixedScorer(0.0)
-    CxrInputChecker(scorer).warmup()
-    assert scorer.warmed == 1
+    assert verdict(512, 512, GOOD, FEAT_DIST_MAX * 2).status == "WARNING"
 
 
 # ------------------------------------------------------------------ payload
 def test_payload_shape_and_rounding():
     stats = Stats(0.012345, 0.05, 0.83, 0.911111)
-    ae = AE_ERROR_MAX + 0.0123456
-    payload = decide(200, 180, stats, ae).to_payload()
-    rounded = round(ae, 4)
+    payload = decide(200, 180, stats, 3.123456, 4.987654).to_payload()
     assert payload == {
         "status": "WARNING",
         "reasons": [
             {"code": "NOT_CHEST_XRAY"},
             {"code": "LOW_RESOLUTION", "width": 200, "height": 180},
         ],
-        "score": rounded,
+        "score": 4.9877,
         "version": "1",
         "signals": {
-            "aeError": rounded,
+            "featDist": 3.1235,
+            "featDist2": 4.9877,
             "p01": 0.0123,
             "p05": 0.05,
             "p95": 0.83,
@@ -213,15 +154,22 @@ def test_payload_shape_and_rounding():
     }
 
 
+def test_score_is_the_three_layer_distance():
+    out = decide(512, 512, GOOD, 1.5, 2.25)
+    assert out.score == 2.25
+    assert out.signals["featDist"] == 1.5 and out.signals["featDist2"] == 2.25
+    assert "aeError" not in out.signals
+
+
 def test_payload_width_and_height_only_on_low_resolution():
-    payload = decide(200, 180, GOOD, AE_ERROR_MAX * 2).to_payload()
+    payload = verdict(200, 180, GOOD, FEAT_DIST_MAX * 2).to_payload()
     by_code = {r["code"]: r for r in payload["reasons"]}
     assert by_code["NOT_CHEST_XRAY"] == {"code": "NOT_CHEST_XRAY"}
     assert by_code["LOW_RESOLUTION"] == {"code": "LOW_RESOLUTION", "width": 200, "height": 180}
 
 
 def test_ok_payload():
-    payload = decide(512, 512, GOOD, LOW_AE).to_payload()
+    payload = verdict(512, 512, GOOD, NEAR).to_payload()
     assert payload["status"] == "OK"
     assert payload["reasons"] == []
     assert payload["version"] == ic.INPUT_CHECK_VERSION == "1"
@@ -236,14 +184,6 @@ def test_unavailable_payload_has_the_class_name_only():
         "version": "1",
         "error": "FileNotFoundError",
     }
-
-
-def test_same_input_twice_gives_equal_payloads():
-    square, box = square_from_v(np.random.default_rng(4).random((300, 400)))
-    checker = CxrInputChecker(FixedScorer(0.02))
-    a = checker.run_safely(square, box, 400, 300).to_payload()
-    b = checker.run_safely(square, box, 400, 300).to_payload()
-    assert a == b
 
 
 # ------------------------------------------------------------------ feature distance
@@ -294,130 +234,9 @@ def test_fit_is_float32_and_shaped(world):
     assert stats.meta["k"] == K
 
 
-def test_saved_file_is_identical_twice_and_round_trips(world, tmp_path):
-    stats = world[3]
-    a, b = tmp_path / "a.npz", tmp_path / "b.npz"
-    ic.save_feature_stats(stats, a)
-    ic.save_feature_stats(stats, b)
-    assert a.read_bytes() == b.read_bytes()
-    loaded = ic.load_feature_stats(a, weights=WEIGHTS)
-    assert np.array_equal(loaded.mean, stats.mean)
-    assert np.array_equal(loaded.components, stats.components)
-    assert np.array_equal(loaded.eigenvalues, stats.eigenvalues)
-    assert loaded.residual_var == stats.residual_var
-    assert loaded.meta == stats.meta
-    probe = world[0](1)[0]
-    assert ic.feature_distance(probe, loaded) == pytest.approx(ic.feature_distance(probe, stats))
-
-
-def test_the_fit_is_deterministic():
-    sample, _, _ = gaussian_world(3)
-    x = sample(300)
-    meta = {"weights": WEIGHTS}
-    one = ic.fit_feature_stats(x, k=K, meta=meta)
-    two = ic.fit_feature_stats(x.copy(), k=K, meta=meta)
-    assert np.array_equal(one.components, two.components)
-
-
-def test_a_pickled_file_is_refused(tmp_path):
-    path = tmp_path / "bad.npz"
-    np.savez(path, mean=np.array([object()], dtype=object))
-    with pytest.raises(ic.FeatureStatsError):
-        ic.load_feature_stats(path, weights=WEIGHTS)
-
-
-def test_missing_file_is_a_stats_error(tmp_path):
-    with pytest.raises(ic.FeatureStatsError):
-        ic.load_feature_stats(tmp_path / "none.npz", weights=WEIGHTS)
-
-
-def rewrite(stats, tmp_path, **changes):
-    """Save a copy of `stats` with some fields replaced (to fake a bad file)."""
-    import dataclasses
-
-    path = tmp_path / "changed.npz"
-    ic.save_feature_stats(dataclasses.replace(stats, **changes), path)
-    return path
-
-
-def test_a_mis_shaped_file_is_refused(world, tmp_path):
-    stats = world[3]
-    short = rewrite(stats, tmp_path, components=stats.components[:-1])
-    with pytest.raises(ic.FeatureStatsError, match="shape"):
-        ic.load_feature_stats(short, weights=WEIGHTS)
-    narrow = rewrite(stats, tmp_path, mean=stats.mean[:-1])
-    with pytest.raises(ic.FeatureStatsError, match="shape"):
-        ic.load_feature_stats(narrow, weights=WEIGHTS)
-
-
-def test_stats_of_another_model_are_refused(world, tmp_path):
-    stats = world[3]
-    path = rewrite(stats, tmp_path, meta={**stats.meta, "weights": "some-other-weights"})
-    with pytest.raises(ic.FeatureStatsError, match="weights"):
-        ic.load_feature_stats(path, weights=WEIGHTS)
-    other_k = rewrite(stats, tmp_path, meta={**stats.meta, "k": 32})
-    with pytest.raises(ic.FeatureStatsError, match="k"):
-        ic.load_feature_stats(other_k, weights=WEIGHTS)
-
-
 def good_square_and_box():
     rng = np.random.default_rng(5)
     return square_from_v(np.clip(rng.normal(0.45, 0.2, (300, 300)), 0, 1))
-
-
-def test_feat_dist_is_a_signal_only_with_features_and_stats(world):
-    stats = world[3]
-    square, box = good_square_and_box()
-    feats = world[0](1)[0]
-    scorer = FixedScorer(LOW_AE)
-    both = CxrInputChecker(scorer, feature_stats=stats).check(square, box, 300, 300, feats)
-    assert both.signals["featDist"] == pytest.approx(ic.feature_distance(feats, stats))
-    no_features = CxrInputChecker(scorer, feature_stats=stats).check(square, box, 300, 300)
-    no_stats = CxrInputChecker(scorer).check(square, box, 300, 300, feats)
-    assert "featDist" not in no_features.signals and "featDist" not in no_stats.signals
-
-
-def test_the_decision_ignores_the_feature_distance(world):
-    stats = world[3]
-    square, box = good_square_and_box()
-    far = world[0](1)[0] * 50  # a huge distance, still no reason in this task
-    with_feat = CxrInputChecker(FixedScorer(LOW_AE), feature_stats=stats)
-    plain = CxrInputChecker(FixedScorer(LOW_AE))
-    a = with_feat.check(square, box, 300, 300, far)
-    b = plain.check(square, box, 300, 300)
-    assert (a.status, a.reasons, a.score) == (b.status, b.reasons, b.score)
-
-
-def test_unusable_stats_give_unavailable_and_one_warning(tmp_path, caplog):
-    def loader():
-        raise ic.FeatureStatsError("weights mismatch: file has 'x'")
-
-    checker = CxrInputChecker(FixedScorer(LOW_AE), feature_stats=loader)
-    square, box = good_square_and_box()
-    feats = np.zeros(DIM, dtype=np.float32)
-    with caplog.at_level("WARNING"):
-        checker.warmup()
-        first = checker.run_safely(square, box, 300, 300, feats)
-        second = checker.run_safely(square, box, 300, 300, feats)
-    assert first.status == second.status == "UNAVAILABLE"
-    assert first.error == "FeatureStatsError"
-    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
-
-
-def test_a_lazy_loader_is_used_once(world):
-    calls = []
-
-    def loader():
-        calls.append(1)
-        return world[3]
-
-    checker = CxrInputChecker(FixedScorer(LOW_AE), feature_stats=loader)
-    square, box = good_square_and_box()
-    feats = world[0](1)[0]
-    checker.warmup()
-    checker.check(square, box, 300, 300, feats)
-    checker.check(square, box, 300, 300, feats)
-    assert len(calls) == 1
 
 
 # ------------------------------------------------------------------ three-layer feature set (V2)
@@ -513,20 +332,174 @@ def test_a_set_of_another_model_or_with_bad_shapes_is_refused(layered, tmp_path)
         ic.load_feature_stats_set(pickled, weights=WEIGHTS)
 
 
-def test_the_checker_reports_both_distances_without_the_autoencoder(layered):
+# ------------------------------------------------------------------ the checker
+def taps_for(samplers, n=1, shift=None):
+    return {k: v[0] for k, v in taps_of(samplers, n, shift).items()}
+
+
+def test_the_checker_reports_both_distances_and_decides_on_the_three_layer_one(layered):
     samplers, stats = layered
     square, box = good_square_and_box()
-    taps = {k: v[0] for k, v in taps_of(samplers).items()}
-    out = CxrInputChecker(None, feature_stats=stats).check(square, box, 300, 300, taps)
+    taps = taps_for(samplers)
+    out = CxrInputChecker(stats).check(square, box, 300, 300, taps)
     assert out.signals["featDist"] == pytest.approx(ic.feature_distance_v1(taps["final"], stats))
     assert out.signals["featDist2"] == pytest.approx(ic.feature_distance_v2(taps, stats))
+    assert out.score == pytest.approx(out.signals["featDist2"])
     assert "aeError" not in out.signals
-    assert out.status == "OK"  # report-only: the distances change nothing
+    assert out.status == "OK"
 
 
-def test_a_set_with_features_of_the_wrong_kind_is_unavailable(layered):
+def test_an_image_far_from_the_references_is_not_a_chest_xray(layered):
+    samplers, stats = layered
     square, box = good_square_and_box()
-    out = CxrInputChecker(None, feature_stats=layered[1]).run_safely(
-        square, box, 300, 300, np.zeros(1024)
+    far = taps_for(samplers, shift=("block3", 40.0))
+    out = CxrInputChecker(stats).check(square, box, 300, 300, far)
+    assert out.signals["featDist2"] > FEAT_DIST_MAX
+    assert (out.status, codes(out)) == ("WARNING", ["NOT_CHEST_XRAY"])
+
+
+def test_features_do_not_change_the_exposure_rules(layered):
+    samplers, stats = layered
+    dark = np.full((300, 300), 0.1) + np.random.default_rng(6).random((300, 300)) * 0.1
+    square, box = square_from_v(dark)
+    out = CxrInputChecker(stats).check(square, box, 300, 300, taps_for(samplers))
+    assert codes(out) == ["TOO_DARK"]
+
+
+def test_letterbox_padding_is_excluded(layered):
+    rng = np.random.default_rng(1)
+    v = np.clip(rng.normal(0.45, 0.2, (224, 448)), 0, 1)  # 2:1 image, padded top and bottom
+    square, box = square_from_v(v)
+    assert box.content_box != (0, 0, 224, 224)
+    x0, y0, x1, y1 = box.content_box
+    content = (square[y0:y1, x0:x1] + 1024.0) / 2048.0
+    expected = exposure_stats(content)
+    padded = exposure_stats((square + 1024.0) / 2048.0)
+    assert padded != expected  # the padding would have changed the numbers
+
+    out = CxrInputChecker(layered[1]).check(square, box, 448, 224, taps_for(layered[0]))
+    for key in ("p01", "p05", "p95", "p99"):
+        assert out.signals[key] == pytest.approx(getattr(expected, key))
+
+
+def test_same_input_twice_gives_equal_payloads(layered):
+    samplers, stats = layered
+    square, box = square_from_v(np.random.default_rng(4).random((300, 400)))
+    taps = taps_for(samplers)
+    checker = CxrInputChecker(stats)
+    a = checker.run_safely(square, box, 400, 300, taps).to_payload()
+    b = checker.run_safely(square, box, 400, 300, taps).to_payload()
+    assert a == b
+
+
+def test_missing_or_wrong_features_give_unavailable_and_nothing_escapes(layered):
+    samplers, stats = layered
+    square, box = good_square_and_box()
+    checker = CxrInputChecker(stats)
+    none = checker.run_safely(square, box, 300, 300, None)
+    assert (none.status, none.reasons, none.score, none.error) == (
+        "UNAVAILABLE",
+        (),
+        None,
+        "ValueError",
     )
-    assert out.status == "UNAVAILABLE"
+    taps = taps_for(samplers)
+    del taps["block2"]
+    partial = checker.run_safely(square, box, 300, 300, taps)
+    assert (partial.status, partial.error) == ("UNAVAILABLE", "KeyError")
+    wrong_kind = checker.run_safely(square, box, 300, 300, np.zeros(1024))
+    assert wrong_kind.status == "UNAVAILABLE"
+
+
+# ------------------------------------------------------------------ the shipped statistics (R1)
+def test_unusable_stats_give_unavailable_and_one_warning(caplog, layered):
+    def loader():
+        raise ic.FeatureStatsError("weights mismatch: file has '/home/someone/x'")
+
+    checker = CxrInputChecker(loader)
+    square, box = good_square_and_box()
+    taps = taps_for(layered[0])
+    with caplog.at_level("WARNING"):
+        checker.warmup()
+        first = checker.run_safely(square, box, 300, 300, taps)
+        second = checker.run_safely(square, box, 300, 300, taps)
+    assert first.status == second.status == "UNAVAILABLE"
+    assert first.error == "FeatureStatsError"
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "someone" not in warnings[0].getMessage()
+    assert "someone" not in str(vars(warnings[0]).get("error", ""))
+
+
+def test_a_lazy_loader_is_used_once(layered):
+    calls = []
+
+    def loader():
+        calls.append(1)
+        return layered[1]
+
+    checker = CxrInputChecker(loader)
+    square, box = good_square_and_box()
+    taps = taps_for(layered[0])
+    checker.warmup()
+    assert checker.check(square, box, 300, 300, taps).status == "OK"
+    checker.check(square, box, 300, 300, taps)
+    assert len(calls) == 1
+
+
+def test_stats_fitted_for_other_weights_are_unavailable_with_one_warning(layered, tmp_path, caplog):
+    """R1 with a fake file: a model change never gives a silently wrong check."""
+    samplers, stats = layered
+    path = tmp_path / "stats.npz"
+    other = dataclasses.replace(stats, meta={**stats.meta, "weights": "some-other-weights"})
+    ic.save_feature_stats_set(other, path)
+    checker = ic.default_checker(WEIGHTS, path)
+    square, box = good_square_and_box()
+    taps = taps_for(samplers)
+    with caplog.at_level("WARNING"):
+        checker.warmup()
+        out = checker.run_safely(square, box, 300, 300, taps)
+        again = checker.run_safely(square, box, 300, 300, taps)
+    assert out.status == again.status == "UNAVAILABLE"
+    assert out.error == "FeatureStatsError"
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
+def test_stats_with_another_k_or_shape_are_unavailable(layered, tmp_path):
+    samplers, stats = layered
+    square, box = good_square_and_box()
+    taps = taps_for(samplers)
+    other_k = dataclasses.replace(stats, meta={**stats.meta, "k": 32})
+    ic.save_feature_stats_set(other_k, tmp_path / "k.npz")
+    assert (
+        ic.default_checker(WEIGHTS, tmp_path / "k.npz").run_safely(square, box, 300, 300, taps)
+    ).status == "UNAVAILABLE"
+    layers = dict(stats.layers)
+    layers["final"] = dataclasses.replace(layers["final"], mean=layers["final"].mean[:-1])
+    ic.save_feature_stats_set(dataclasses.replace(stats, layers=layers), tmp_path / "s.npz")
+    assert (
+        ic.default_checker(WEIGHTS, tmp_path / "s.npz").run_safely(square, box, 300, 300, taps)
+    ).status == "UNAVAILABLE"
+    missing = ic.default_checker(WEIGHTS, tmp_path / "nothing.npz")
+    assert missing.run_safely(square, box, 300, 300, taps).error == "FeatureStatsError"
+
+
+def test_the_committed_statistics_load_for_the_pipeline_weights():
+    """The file in the image matches the DenseNet weights name, k and the three layer shapes."""
+    from worker.pipelines.cxr_multilabel import CxrMultilabelPipeline
+
+    stats = ic.load_feature_stats_set(ic.default_stats_path(), CxrMultilabelPipeline.weights)
+    assert {n: len(s.eigenvalues) for n, s in stats.layers.items()} == dict.fromkeys(
+        ic.LAYERS, ic.FEATURE_K
+    )
+    assert {n: s.mean.shape[0] for n, s in stats.layers.items()} == ic.LAYER_DIMS
+    assert stats.meta["weights"] == "densenet121-res224-all"
+    assert stats.meta["n_fit"] == 1200
+    assert all(0.5 < m < 2 for m in stats.medians.values())
+
+
+def test_the_committed_statistics_are_the_ones_of_the_adopted_run():
+    import hashlib
+
+    digest = hashlib.sha256(ic.default_stats_path().read_bytes()).hexdigest()
+    assert digest == "5bd5020c6ba314325273f6b6c4da4e95b06b4e0c0a3cf883a5c7be63f60a47d2"

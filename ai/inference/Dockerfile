@@ -52,26 +52,6 @@ EOF
 # xrv caches its weights under ~/.torchxrayvision of the user that runs it.
 USER app
 RUN python -c "import torchxrayvision as xrv; m = xrv.models.DenseNet(weights='densenet121-res224-all'); print('weights ok', len(m.pathologies))"
-# The chest X-ray input check uses xrv's autoencoder (125 MB). The worker never downloads it: it is
-# fetched here and its SHA-256 is pinned, so a changed upstream file fails the build.
-RUN python - <<'EOF'
-import hashlib
-import os
-
-import torchxrayvision as xrv
-
-PINNED_SHA256 = "877ded430383a2bbce756737b316d76de42defed3079eebf2cce305f7be34df9"
-xrv.autoencoders.ResNetAE(weights="101-elastic")
-url = xrv.autoencoders.model_urls["101-elastic"]["weights_url"]
-path = os.path.join(xrv.utils.get_cache_dir(), os.path.basename(url))
-digest = hashlib.sha256()
-with open(path, "rb") as handle:
-    for block in iter(lambda: handle.read(1 << 20), b""):
-        digest.update(block)
-if digest.hexdigest() != PINNED_SHA256:
-    raise SystemExit(f"autoencoder weights changed: {digest.hexdigest()} != {PINNED_SHA256}")
-print("autoencoder ok", os.path.getsize(path), "bytes")
-EOF
 USER root
 
 # ---------------------------------------------------------------- test (dev deps + tests)

@@ -52,6 +52,7 @@ from worker.pipelines.input_check import (
     MIN_SIDE,
     CxrInputChecker,
     InputCheck,
+    default_stats_path,
     load_feature_stats_set,
 )
 
@@ -735,11 +736,10 @@ def main(
     args = parser.parse_args(argv)
 
     if checker is None:
-        stats_path = args.feature_stats
+        stats_path = args.feature_stats or default_stats_path()
         weights = CxrMultilabelPipeline.weights
-        loader = (lambda: load_feature_stats_set(stats_path, weights)) if stats_path else None
-        checker = CxrInputChecker(None, loader)
-    if features_fn is None and args.feature_stats:
+        checker = CxrInputChecker(lambda: load_feature_stats_set(stats_path, weights))
+    if features_fn is None:
         pipeline = CxrMultilabelPipeline("cpu")
         pipeline.warmup()
         features_fn = pipeline.features

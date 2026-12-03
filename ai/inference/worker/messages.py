@@ -4,6 +4,8 @@ AI jobs (stream `ai.jobs.{cpu|gpu}`, group `ai-workers`): jobId, attempt, modelC
 task, inputType, inputUri, outputPrefix, params (JSON string).
 Results (stream `ai.results`): jobId, attempt, workerId, type (STARTED|PROGRESS|DONE|FAILED),
 progress (0-100), payload (DONE, JSON string), error + retryable ("true"/"false") (FAILED).
+The DONE payload of `cxr-multilabel` also carries `inputCheck`: `{status: OK|WARNING|UNAVAILABLE,
+reasons: [{code, width?, height?}], score, version, signals?, error?}` (absent for other models).
 
 Ingest jobs (stream `imaging.jobs`, group `ingest-workers`): uploadId, attempt, inputType
 (DICOM_2D|ZIP|NIFTI), inputUri, outputPrefix, modalityHint, bodyPartHint, sliceSpacingMm (JSON

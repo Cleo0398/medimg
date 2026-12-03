@@ -15,9 +15,7 @@ from PIL import Image
 
 from scripts import calibrate_input_check as cal
 from scripts import synthetic_inputs as si
-from worker.pipelines.imaging import Letterbox
 from worker.pipelines.input_check import (
-    AeScorer,
     CxrInputChecker,
     InputCheck,
     Reason,
@@ -498,7 +496,7 @@ def layered_checker():
         "block2": rng.normal(size=(100, 512)),
     }
     stats = ic.fit_feature_stats_set(taps, k=8, meta={"weights": "w"})
-    return CxrInputChecker(None, feature_stats=stats)
+    return CxrInputChecker(stats)
 
 
 def test_analyse_adds_both_feature_distances():
@@ -546,22 +544,3 @@ def test_main_exits_1_without_a_decision_unless_report_only(tmp_path: Path, caps
     )
     assert code == 1
     assert "no NOT_CHEST_XRAY rule" in (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
-
-
-# ------------------------------------------------------------------ AeScorer offline guard
-def test_ae_scorer_without_weights_raises_file_not_found_and_never_downloads(tmp_path: Path):
-    missing = tmp_path / "no-cache" / "ae.pt"
-    scorer = AeScorer("cpu", weights_path=lambda: missing)
-    with pytest.raises(FileNotFoundError):
-        scorer.warmup()
-    with pytest.raises(FileNotFoundError):
-        scorer.score(np.zeros((224, 224), dtype=np.float32), None)
-    assert not missing.parent.exists()
-
-
-def test_checker_with_missing_weights_reports_unavailable(tmp_path: Path):
-    checker = CxrInputChecker(AeScorer("cpu", weights_path=lambda: tmp_path / "ae.pt"))
-    checker.warmup()
-    square = np.full((224, 224), -1024.0, dtype=np.float32)
-    out = checker.run_safely(square, Letterbox.compute(300, 300, 224), 300, 300)
-    assert out.status == "UNAVAILABLE" and out.error == "FileNotFoundError"

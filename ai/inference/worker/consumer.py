@@ -24,6 +24,7 @@ from worker.errors import UnknownModelError
 from worker.memory import MachineMemory
 from worker.messages import CONSUMER_GROUP, JobMessage
 from worker.pipelines.base import FilePipeline, Finding, PipelineOutput, ProgressCallback
+from worker.pipelines.input_check import UNAVAILABLE, InputCheck
 from worker.pipelines.registry import PipelineRegistry
 from worker.storage import ObjectStorage
 from worker.stream_consumer import (
@@ -147,6 +148,7 @@ class AiJobWorkload:
         t0 = time.perf_counter()
         output = pipeline.run(image_bytes, job.params, progress)
         inference_ms = round((time.perf_counter() - t0) * 1000)
+        _log_input_check(job, output.input_check)
         progress(PROGRESS_UPLOAD)
         return self.upload_artifacts(job, output, inference_ms)
 
@@ -187,12 +189,37 @@ class AiJobWorkload:
             "findings": [_finding(f) for f in output.findings],
             "artifacts": artifacts,
         }
+        if output.input_check is not None:
+            payload["inputCheck"] = output.input_check.to_payload()
         self.storage.put_bytes(
             job.artifact_uri("result.json"),
             messages.dump_json(payload).encode("utf-8"),
             RESULT_CONTENT_TYPE,
         )
         return payload
+
+
+def _log_input_check(job: JobMessage, check: InputCheck | None) -> None:
+    """One line per X-ray job: the outcome, its reason codes and score. Never pixels, never a
+    patient, case or study field: only the job id."""
+    if check is None:
+        return
+    if check.status == UNAVAILABLE:
+        log.warning(
+            "input check unavailable",
+            extra={"jobId": job.job_id, "status": check.status, "error": check.error},
+        )
+        return
+    log.info(
+        "input check",
+        extra={
+            "jobId": job.job_id,
+            "status": check.status,
+            "reasons": [r.code for r in check.reasons],
+            "score": None if check.score is None else round(check.score, 4),
+            "version": check.version,
+        },
+    )
 
 
 def _log_threads(chosen: JobThreads) -> None:
