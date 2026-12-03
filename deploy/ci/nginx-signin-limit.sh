@@ -17,14 +17,15 @@ EMPTY_BODY='{"username":"","password":""}'
 
 # ---- pure helpers: they read a full `curl -i` response (headers, blank line, body) on stdin ----
 
-resp_status() { tr -d '\r' | awk 'NR==1 {print $2; exit}'; }
+# The awk scripts read to the end: an early exit closes the pipe and, under pipefail, tr fails with SIGPIPE.
+resp_status() { tr -d '\r' | awk 'NR==1 {print $2}'; }
 
 # Value of a header, name matched without regard to case; empty when absent.
 resp_header() {
   tr -d '\r' | awk -v n="$(printf '%s' "$1" | tr 'A-Z' 'a-z')" '
-    /^$/ {exit}
-    NR > 1 { i = index($0, ":"); if (i > 0 && tolower(substr($0, 1, i - 1)) == n) {
-      v = substr($0, i + 1); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); print v; exit } }'
+    /^$/ {done = 1}
+    !done && NR > 1 { i = index($0, ":"); if (i > 0 && tolower(substr($0, 1, i - 1)) == n) {
+      v = substr($0, i + 1); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); print v; done = 1 } }'
 }
 
 resp_body() { tr -d '\r' | awk 'body {print} /^$/ && !body {body = 1}'; }
