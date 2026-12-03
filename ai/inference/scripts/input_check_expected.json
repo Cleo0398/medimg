@@ -4,7 +4,7 @@
   "version": "V2",
   "threshold": 2.5,
   "stats_sha256": "5bd5020c6ba314325273f6b6c4da4e95b06b4e0c0a3cf883a5c7be63f60a47d2",
-  "screenshots": "scored only in the first G1c run (V2 8.886 and 5.669, flagged): Wikimedia re-rendered their thumbnails before run 2"
+  "screenshots": "scored only in the first calibration run (V2 8.886 and 5.669, flagged): Wikimedia re-rendered their thumbnails before run 2"
  },
  "test_split": {
   "size": 600,

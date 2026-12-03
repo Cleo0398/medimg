@@ -90,8 +90,8 @@ class UploadAndPredictionIT extends IntegrationTest {
         String payload = """
                 {"modelVersion":"0.1.0-xrv","inferenceMs":987,
                  "inputCheck":{"status":"WARNING","reasons":[{"code":"NOT_CHEST_XRAY"},
-                   {"code":"LOW_RESOLUTION","width":200,"height":180}],"score":0.0712,"version":"1",
-                   "signals":{"aeError":0.0712,"p01":0.0}},
+                   {"code":"LOW_RESOLUTION","width":200,"height":180}],"score":4.4812,"version":"1",
+                   "signals":{"featDist2":4.4812,"p01":0.0}},
                  "findings":[{"label":"Effusion","confidence":0.31,"bbox":null},
                              {"label":"Cardiomegaly","confidence":0.87123,"bbox":[1,2,3,4]}],
                  "artifacts":{"heatmaps":{"Cardiomegaly":"s3://medimg/predictions/%s/2/heatmap-Cardiomegaly.png"}}}
