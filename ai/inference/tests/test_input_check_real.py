@@ -186,8 +186,10 @@ def test_the_features_the_check_receives_are_those_of_features(pipeline):
 
     class Recorder(ic.CxrInputChecker):
         def run_safely(self, square, box, width, height, features):
-            seen.append(features)
-            return super().run_safely(square, box, width, height, features)
+            # run() hands over a builder so that building the features is guarded too.
+            built = features() if callable(features) else features
+            seen.append(built)
+            return super().run_safely(square, box, width, height, built)
 
     from worker.pipelines.cxr_multilabel import CxrMultilabelPipeline
 
