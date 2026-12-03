@@ -73,7 +73,8 @@ ingest-worker (same image, WORKER_ROLE=ingest) ◄── imaging.jobs / imaging.
   and TotalSegmentator 2.18 (`--fast`, CPU) for CT, merging its classes into 21 structures and building one smoothed,
   decimated GLB mesh per organ in patient LPS millimetres; `ingest` normalises CT uploads. A job past its
   deadline (CT 10 min, X-ray 5 min) fails as retryable and the worker restarts itself, so one hung job cannot
-  stop the queue (see [ai/inference](ai/inference/README.md)).
+  stop the queue (see [ai/inference](ai/inference/README.md)). For X-rays the AI also warns, and never refuses, when an
+  image may not be a chest X-ray or is of poor quality ([input check](ai/inference/README.md#input-check)).
 - **frontend** (`frontend`): React 19, TypeScript, Ant Design, TanStack Query. X-rays use a canvas viewer with heatmap
   overlays; CT uses Cornerstone3D (axial/coronal/sagittal MPR, crosshairs, window presets, labelmap overlay) and
   react-three-fiber (organ meshes, per-organ visibility/colour/opacity, clipping box, click an organ to jump the MPR
