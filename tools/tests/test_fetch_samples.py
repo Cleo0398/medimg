@@ -500,6 +500,13 @@ class RetryPolicyTest(unittest.TestCase):
         self.assertFalse(fs.is_retryable(fs.ZipFormatError("bad")))
         self.assertFalse(fs.is_retryable(ValueError("bad")))
 
+    def test_a_schedule_replaces_the_exponential_backoff(self):
+        schedule = (5, 15, 30, 60)
+        got = [fs.retry_delay(_http_error(429), n, schedule) for n in (1, 2, 3, 4, 9)]
+        self.assertEqual(got, [5, 15, 30, 60, 60])
+        self.assertEqual(fs.retry_delay(_http_error(429, "7"), 1, schedule), 7)
+        self.assertEqual(fs.retry_delay(_http_error(429, "600"), 1, schedule), fs.MAX_COMMONS_DELAY)
+
     def test_backoff_grows_and_retry_after_is_honoured_up_to_a_cap(self):
         self.assertEqual([fs.retry_delay(OSError(), n) for n in (1, 2, 3)], [2, 4, 8])
         self.assertEqual(fs.retry_delay(_http_error(429, "7"), 1), 7)
@@ -508,13 +515,16 @@ class RetryPolicyTest(unittest.TestCase):
 
 
 class _FlakyHandler(BaseHTTPRequestHandler):
-    script: ClassVar[list[int]] = []  # statuses to answer with, then 200
+    script: ClassVar[list] = []  # statuses to answer with, then 200
     payload = b"the body"
     seen: ClassVar[list[str]] = []
 
     def do_GET(self):
         type(self).seen.append(self.headers.get("User-Agent", ""))
         status = type(self).script.pop(0) if type(self).script else 200
+        retry_after = None
+        if isinstance(status, tuple):
+            status, retry_after = status
         if status == 200:
             self.send_response(200)
             self.send_header("Content-Length", str(len(self.payload)))
@@ -522,6 +532,8 @@ class _FlakyHandler(BaseHTTPRequestHandler):
             self.wfile.write(self.payload)
         else:
             self.send_response(status)
+            if retry_after is not None:
+                self.send_header("Retry-After", str(retry_after))
             self.send_header("Content-Length", "0")
             self.end_headers()
 
@@ -559,6 +571,26 @@ class FetchBytesTest(unittest.TestCase):
         url = self.serve([503] * 10)
         with self.assertRaises(fs.DownloadError) as caught:
             fs.fetch_bytes(url, retries=2, sleep=lambda _: None)
+        self.assertIn(url, str(caught.exception))
+        self.assertEqual(len(self.handler.seen), 3)
+
+    def test_a_schedule_backs_off_long_and_survives_more_attempts(self):
+        sleeps: list[float] = []
+        url = self.serve([429] * 6)
+        data = fs.fetch_bytes(url, delays=fs.COMMONS_DELAYS, sleep=sleeps.append)
+        self.assertEqual(data, b"the body")
+        self.assertEqual(sleeps, [5, 15, 30, 60, 60, 60])
+
+    def test_retry_after_is_honoured_even_with_a_schedule(self):
+        sleeps: list[float] = []
+        url = self.serve([(429, 7), (429, 600)])
+        fs.fetch_bytes(url, delays=fs.COMMONS_DELAYS, sleep=sleeps.append)
+        self.assertEqual(sleeps, [7, fs.MAX_COMMONS_DELAY])
+
+    def test_a_schedule_gives_up_after_its_last_delay_and_names_the_url(self):
+        url = self.serve([429] * 20)
+        with self.assertRaises(fs.DownloadError) as caught:
+            fs.fetch_bytes(url, delays=(1, 2), sleep=lambda _: None)
         self.assertIn(url, str(caught.exception))
         self.assertEqual(len(self.handler.seen), 3)
 
@@ -986,6 +1018,7 @@ class FetchWikimediaTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dest = Path(tmp.name)
         self.agents: list[str] = []
+        self.sleeps: list[float] = []
 
     def fetch(self, url: str, **kwargs) -> bytes:
         self.agents.append(kwargs.get("user_agent", ""))
@@ -998,7 +1031,11 @@ class FetchWikimediaTest(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             code = fs.fetch_wikimedia(
-                self.dest, fetch or self.fetch, images or self.images, pause=0
+                self.dest,
+                fetch or self.fetch,
+                images or self.images,
+                pause=0,
+                sleep=self.sleeps.append,
             )
         return code, err.getvalue()
 
@@ -1118,6 +1155,7 @@ class FetchWebTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dest = Path(tmp.name)
+        self.sleeps: list[float] = []
 
     def fetch(self, url: str, **kwargs) -> bytes:
         self.assertEqual(kwargs.get("user_agent"), fs.WIKIMEDIA_USER_AGENT)
@@ -1129,7 +1167,13 @@ class FetchWebTest(unittest.TestCase):
     def run_fetch(self, images=None, fetch=None) -> tuple[int, str]:
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-            code = fs.fetch_web(self.dest, fetch or self.fetch, images or self.images, pause=0)
+            code = fs.fetch_web(
+                self.dest,
+                fetch or self.fetch,
+                images or self.images,
+                pause=0,
+                sleep=self.sleeps.append,
+            )
         return code, err.getvalue()
 
     def test_files_go_to_a_folder_per_kind_with_sources_json(self):
@@ -1158,6 +1202,50 @@ class FetchWebTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("SHA-256", err)
         self.assertFalse(list((self.dest / "web").rglob("*.part")))
+
+    def test_commons_requests_use_the_long_backoff_schedule_and_a_polite_pause(self):
+        seen = []
+
+        def fetch(url, **kwargs):
+            seen.append(kwargs.get("delays"))
+            return self.data[url.rsplit("/", 1)[1]]
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            fs.fetch_web(self.dest, fetch, self.images, sleep=self.sleeps.append)
+        self.assertEqual(seen, [fs.COMMONS_DELAYS, fs.COMMONS_DELAYS])
+        self.assertGreaterEqual(fs.COMMONS_PAUSE, 1)
+        self.assertEqual(self.sleeps, [fs.COMMONS_PAUSE])  # between the two requests, none first
+
+    def test_a_skipped_file_is_tried_once_more_after_a_long_wait(self):
+        calls: dict[str, int] = {}
+
+        def fetch(url, **kwargs):
+            name = url.rsplit("/", 1)[1]
+            calls[name] = calls.get(name, 0) + 1
+            if name == "a.jpg" and calls[name] == 1:
+                raise fs.DownloadError(f"{url}: HTTP 429")
+            return self.data[name]
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            fs.fetch_web(self.dest, fetch, self.images, pause=0, sleep=self.sleeps.append)
+        self.assertEqual(calls, {"a.jpg": 2, "b.png": 1})
+        self.assertIn(fs.COMMONS_RETRY_WAIT, self.sleeps)
+        sources = json.loads((self.dest / "web" / "sources.json").read_text(encoding="utf-8"))
+        self.assertEqual([e["file"] for e in sources], ["animal/a.jpg", "chest/b.png"])
+        self.assertIn("skipped a.jpg", err.getvalue())  # the first miss is still reported
+
+    def test_a_file_that_keeps_failing_is_skipped_after_the_second_pass(self):
+        calls = []
+
+        def fetch(url, **kwargs):
+            calls.append(url)
+            raise fs.DownloadError(f"{url}: HTTP 429")
+
+        code, _ = self.run_fetch(fetch=fetch)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 4)  # two files, two passes
 
     def test_present_files_are_not_downloaded_again(self):
         self.run_fetch()

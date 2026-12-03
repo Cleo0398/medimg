@@ -78,6 +78,12 @@ USER_AGENT = "medimg-fetch-samples/1.0 (+https://github.com/MinhChien3980/medimg
 WIKIMEDIA_USER_AGENT = "medimg-fetch-samples/1.0"
 CHUNK = 1024 * 1024
 MAX_RETRY_DELAY = 60
+# Wikimedia Commons rate-limits hard (429 with Retry-After up to 600 s): long backoff, more
+# attempts, a fixed pause between requests, and one more pass over the files that failed.
+MAX_COMMONS_DELAY = 120
+COMMONS_DELAYS = (5, 15, 30, 60, 60, 60)
+COMMONS_PAUSE = 2.0
+COMMONS_RETRY_WAIT = 60.0
 
 _EOCD = struct.Struct("<4s4H2IH")
 _EOCD_SIG = b"PK\x05\x06"
@@ -114,13 +120,19 @@ def is_retryable(exc: BaseException) -> bool:
     return isinstance(exc, ConnectionError | TimeoutError)
 
 
-def retry_delay(exc: BaseException, failures: int) -> float:
+def retry_delay(
+    exc: BaseException, failures: int, schedule: Sequence[float] | None = None
+) -> float:
     """Seconds to wait after the `failures`-th failure: the server's Retry-After (capped) when it
-    sends a number, else exponential backoff (2, 4, 8 ...)."""
+    sends a number, else the next step of `schedule` (its last step repeats), else exponential
+    backoff (2, 4, 8 ...)."""
+    cap = MAX_COMMONS_DELAY if schedule else MAX_RETRY_DELAY
     if isinstance(exc, urllib.error.HTTPError):
         value = exc.headers.get("Retry-After") if exc.headers else None
         if value and value.strip().isdigit():
-            return min(int(value), MAX_RETRY_DELAY)
+            return min(int(value), cap)
+    if schedule:
+        return schedule[min(failures, len(schedule)) - 1]
     return min(2**failures, MAX_RETRY_DELAY)
 
 
@@ -137,9 +149,13 @@ def fetch_bytes(
     retries: int = 4,
     timeout: float = 60.0,
     sleep: Callable[[float], None] = time.sleep,
+    delays: Sequence[float] | None = None,
 ) -> bytes:
-    """GET a small file, retrying with backoff on HTTP 429, 5xx and connection resets. A failure
-    raises DownloadError naming the URL; nothing is written anywhere."""
+    """GET a small file, retrying with backoff on HTTP 429, 5xx and connection resets (with
+    `delays`, one retry per step of the schedule). A failure raises DownloadError naming the URL;
+    nothing is written anywhere."""
+    if delays:
+        retries = len(delays)
     failures = 0
     while True:
         try:
@@ -150,7 +166,7 @@ def fetch_bytes(
             failures += 1
             if not is_retryable(exc) or failures > retries:
                 raise DownloadError(f"{url}: {_describe(exc)}") from exc
-            delay = retry_delay(exc, failures)
+            delay = retry_delay(exc, failures, delays)
             print(f"  {_describe(exc)} for {url}, retrying in {delay:g} s", file=sys.stderr)
             sleep(delay)
 
@@ -1475,33 +1491,51 @@ def _fetch_commons(
     sleep: Callable[[float], None],
     by_kind: bool,
 ) -> None:
-    """Download each image to `folder` (or `folder/<kind>`), check its SHA-256, and write
-    `sources.json` with the attribution of every image that is there. A file that cannot be
-    fetched or does not match is skipped with a note naming the URL; nothing is raised."""
+    """Download each image to `folder` (or `folder/<kind>`), one at a time with a fixed pause
+    between requests, check its SHA-256, and write `sources.json` with the attribution of every
+    image that is there. Each request backs off on 429 and 5xx (COMMONS_DELAYS). A file that
+    failed is tried once more after COMMONS_RETRY_WAIT; one that still fails is skipped with a
+    note naming the URL, and nothing is raised."""
     folder.mkdir(parents=True, exist_ok=True)
     available: list[WikiImage] = []
-    first = True
-    for image in images:
+    state = {"first": True}
+
+    def fetch_one(image: WikiImage) -> None:
         path = folder / image.kind / image.file if by_kind else folder / image.file
+        if path.is_file() and sha256_file(path) == image.sha256:
+            return
+        if not state["first"]:
+            sleep(pause)
+        state["first"] = False
+        data = fetch(image.url, user_agent=WIKIMEDIA_USER_AGENT, delays=COMMONS_DELAYS)
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != image.sha256:
+            raise ValueError(f"SHA-256 is {actual}, pinned {image.sha256}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(path.name + ".part")
         try:
-            if not (path.is_file() and sha256_file(path) == image.sha256):
-                if not first:
-                    sleep(pause)
-                first = False
-                data = fetch(image.url, user_agent=WIKIMEDIA_USER_AGENT)
-                actual = hashlib.sha256(data).hexdigest()
-                if actual != image.sha256:
-                    raise ValueError(f"SHA-256 is {actual}, pinned {image.sha256}")
-                path.parent.mkdir(parents=True, exist_ok=True)
-                partial = path.with_name(path.name + ".part")
-                try:
-                    partial.write_bytes(data)
-                    partial.replace(path)
-                finally:
-                    partial.unlink(missing_ok=True)
+            partial.write_bytes(data)
+            partial.replace(path)
+        finally:
+            partial.unlink(missing_ok=True)
+
+    failed: list[WikiImage] = []
+    for image in images:
+        try:
+            fetch_one(image)
             available.append(image)
         except Exception as exc:  # information rows must never fail the job
             print(f"note: skipped {image.file} ({exc}) {image.url}", file=sys.stderr)
+            failed.append(image)
+    if failed:
+        sleep(COMMONS_RETRY_WAIT)
+        for image in failed:
+            try:
+                fetch_one(image)
+                available.append(image)
+            except Exception as exc:
+                print(f"note: skipped {image.file} again ({exc}) {image.url}", file=sys.stderr)
+    available.sort(key=images.index)
     sources = []
     for i in available:
         entry = {
@@ -1527,7 +1561,7 @@ def fetch_wikimedia(
     dest: Path,
     fetch: Callable[..., bytes],
     images: Sequence[WikiImage] = WIKIMEDIA_IMAGES,
-    pause: float = 2.0,
+    pause: float = COMMONS_PAUSE,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """`--only xray-info`: data/samples/info/<file> and sources.json (4 non-NIH chest X-rays).
@@ -1540,7 +1574,7 @@ def fetch_web(
     dest: Path,
     fetch: Callable[..., bytes],
     images: Sequence[WikiImage] | None = None,
-    pause: float = 2.0,
+    pause: float = COMMONS_PAUSE,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """`--only web-calibration`: data/samples/web/<kind>/<file> and sources.json (photos,
