@@ -52,9 +52,17 @@ def rss_megabytes() -> tuple[float, float]:
 
 
 def timed_job(pipeline, data: bytes) -> float:
+    """Seconds for one job. A checked job must carry a real outcome, so the "with" timing never
+    measures a check that fell back to UNAVAILABLE; an unchecked job carries none."""
     start = time.perf_counter()
-    pipeline.run(data, {"threshold": 0.5}, lambda _percent: None)
-    return time.perf_counter() - start
+    output = pipeline.run(data, {"threshold": 0.5}, lambda _percent: None)
+    seconds = time.perf_counter() - start
+    if pipeline._checker is None:
+        assert output.input_check is None
+    else:
+        assert output.input_check is not None
+        assert output.input_check.status in ("OK", "WARNING"), output.input_check.to_payload()
+    return seconds
 
 
 def test_the_check_costs_at_most_one_second_and_300_mb_per_job():
