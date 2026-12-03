@@ -96,8 +96,8 @@ class CxrMultilabelPipeline:
         checker: CxrInputChecker | None = None,
         check_input: bool = True,
     ) -> None:
-        """`checker` replaces the shipped input check; `check_input=False` switches the check and
-        its feature hooks off (the pipeline as it was before the check existed)."""
+        """`checker` replaces the shipped input check; `check_input=False` switches the check off
+        and leaves the feature hooks disabled (registered, but `run()` still takes the lock)."""
         self._device_kind = device_kind
         self._checker = (checker or default_checker(self.weights)) if check_input else None
         self._lock = threading.Lock()
@@ -233,7 +233,10 @@ class CxrMultilabelPipeline:
         # the check never changes a finding or a heatmap, and never raises
         input_check = None
         if checker is not None:
-            features = {"final": pooled.detach().cpu().numpy()[0], **taps}
+            # built inside the guarded path: nothing in the check can fail the job
+            def features() -> dict[str, np.ndarray]:
+                return {"final": pooled.detach().cpu().numpy()[0], **taps}
+
             input_check = checker.run_safely(square, box, width, height, features)
         return PipelineOutput(
             model_version=self.model_version,

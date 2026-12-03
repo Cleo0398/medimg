@@ -205,3 +205,24 @@ def test_the_features_the_check_receives_are_those_of_features(pipeline):
 
 def _stats():
     return ic.load_feature_stats_set(ic.default_stats_path(), "densenet121-res224-all")
+
+
+def test_a_failure_while_building_the_features_gives_unavailable_and_the_job_returns_its_findings(
+    unchecked,
+):
+    from worker.pipelines.cxr_multilabel import CxrMultilabelPipeline
+
+    class FailingBuild(ic.CxrInputChecker):
+        def run_safely(self, square, box, width, height, features):
+            def failing():
+                features()
+                raise RuntimeError("cannot build the features")
+
+            return super().run_safely(square, box, width, height, failing)
+
+    pipe = CxrMultilabelPipeline("cpu", checker=FailingBuild(lambda: _stats()))
+    pipe.warmup()
+    data = si.synthetic_cxr()
+    out = pipe.run(data, PARAMS, noop)
+    assert (out.input_check.status, out.input_check.error) == ("UNAVAILABLE", "RuntimeError")
+    assert_same_output(out, unchecked.run(data, PARAMS, noop))

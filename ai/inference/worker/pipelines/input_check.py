@@ -26,6 +26,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import math
 import os
 import threading
 import zipfile
@@ -373,6 +374,7 @@ def default_stats_path() -> Path:
     return Path(__file__).with_name(STATS_FILE)
 
 
+Features = dict[str, np.ndarray] | Callable[[], dict[str, np.ndarray]]
 StatsSource = FeatureStatsSet | Callable[[], FeatureStatsSet]
 
 
@@ -434,10 +436,11 @@ class CxrInputChecker:
         box: Letterbox,
         width: int,
         height: int,
-        features: dict[str, np.ndarray] | None,
+        features: Features | None,
     ) -> InputCheck:
         """`features` holds the pooled DenseNet features of this image: `final`, `block3` and
-        `block2` (see `CxrMultilabelPipeline.features`)."""
+        `block2` (see `CxrMultilabelPipeline.features`), or a function that builds them (called
+        here, so a failure while building them is the check's failure, not the job's)."""
         x0, y0, x1, y1 = box.content_box
         content = square[y0:y1, x0:x1]
         v = (content.astype(np.float64) + 1024.0) / 2048.0
@@ -445,8 +448,16 @@ class CxrInputChecker:
         feat_stats = self._load_stats()
         if features is None:
             raise ValueError("the check needs the image's DenseNet features")
+        if callable(features):
+            features = features()
         feat_dist = feature_distance_v1(features["final"], feat_stats)
         feat_dist2 = feature_distance_v2(features, feat_stats)
+        # NaN > FEAT_DIST_MAX is False: a non-finite distance must never read as OK, and a NaN
+        # or Infinity in the payload is not valid JSON for core
+        if not (math.isfinite(feat_dist) and math.isfinite(feat_dist2)):
+            raise ValueError("the feature distance is not a finite number")
+        if not all(math.isfinite(v) for v in (stats.p01, stats.p05, stats.p95, stats.p99)):
+            raise ValueError("the exposure statistics are not finite numbers")
         return decide(width, height, stats, feat_dist, feat_dist2)
 
     def run_safely(
@@ -455,7 +466,7 @@ class CxrInputChecker:
         box: Letterbox,
         width: int,
         height: int,
-        features: dict[str, np.ndarray] | None,
+        features: Features | None,
     ) -> InputCheck:
         """Never raises: any failure of the check is the UNAVAILABLE outcome."""
         try:

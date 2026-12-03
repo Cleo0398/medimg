@@ -503,3 +503,58 @@ def test_the_committed_statistics_are_the_ones_of_the_adopted_run():
 
     digest = hashlib.sha256(ic.default_stats_path().read_bytes()).hexdigest()
     assert digest == "5bd5020c6ba314325273f6b6c4da4e95b06b4e0c0a3cf883a5c7be63f60a47d2"
+
+
+# ---------------------------------------------------------- non-finite numbers, guarded features
+def test_nan_features_give_unavailable_not_ok(layered):
+    samplers, stats = layered
+    square, box = good_square_and_box()
+    for name in ("final", "block3", "block2"):
+        taps = taps_for(samplers)
+        taps[name] = taps[name].copy()
+        taps[name][3] = np.nan
+        out = CxrInputChecker(stats).run_safely(square, box, 300, 300, taps)
+        assert (out.status, out.error) == ("UNAVAILABLE", "ValueError"), name
+        assert out.score is None and out.reasons == ()
+
+
+def test_infinite_features_give_unavailable(layered):
+    samplers, stats = layered
+    square, box = good_square_and_box()
+    taps = taps_for(samplers)
+    taps["final"] = taps["final"].copy()
+    taps["final"][0] = np.inf
+    assert CxrInputChecker(stats).run_safely(square, box, 300, 300, taps).status == "UNAVAILABLE"
+
+
+def test_no_outcome_with_a_non_finite_number_reaches_the_payload(layered):
+    import json
+
+    samplers, stats = layered
+    square, box = good_square_and_box()
+    taps = taps_for(samplers)
+    taps["block2"] = taps["block2"] * np.nan
+    payload = CxrInputChecker(stats).run_safely(square, box, 300, 300, taps).to_payload()
+    json.dumps(payload, allow_nan=False)  # raises on NaN or Infinity
+
+
+def test_a_failure_while_building_the_features_is_unavailable(layered):
+    square, box = good_square_and_box()
+
+    def broken():
+        raise RuntimeError("cannot build the features of /home/someone/x")
+
+    out = CxrInputChecker(layered[1]).run_safely(square, box, 300, 300, broken)
+    assert (out.status, out.error) == ("UNAVAILABLE", "RuntimeError")
+    assert "someone" not in str(out.to_payload())
+
+
+def test_features_may_be_given_as_a_function(layered):
+    samplers, stats = layered
+    square, box = good_square_and_box()
+    taps = taps_for(samplers)
+    checker = CxrInputChecker(stats)
+    assert (
+        checker.run_safely(square, box, 300, 300, lambda: taps).to_payload()
+        == checker.run_safely(square, box, 300, 300, taps).to_payload()
+    )

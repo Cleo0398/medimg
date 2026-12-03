@@ -5,7 +5,8 @@ Run in the container the worker runs in, e.g.
 tests/test_input_check_cost.py`.
 
 One process, one loaded model, 3 threads. The same pipeline runs jobs with the check switched off
-(no hooks, no statistics: the pipeline as it was before the check) and on. Limits: at most +1 s per
+(no statistics, no check call; the hooks stay registered but disabled and `run()` still takes
+the pipeline lock) and on. Limits: at most +1 s per
 job (median of 5) and at most +300 MB of resident memory (anonymous and file-backed together).
 """
 
@@ -70,8 +71,9 @@ def test_the_check_costs_at_most_one_second_and_300_mb_per_job():
     from worker.pipelines.input_check import default_checker
 
     torch.set_num_threads(THREADS)
-    # the pipeline as it was before the check: the model only; the memory baseline is taken after
-    # real jobs, before the statistics are loaded and before any checked job has run
+    # the pipeline with the check off (the hooks are registered but disabled, `run()` takes the
+    # lock); the memory baseline is taken after real jobs, before the statistics are loaded
+    # and before any checked job has run
     pipeline = CxrMultilabelPipeline("cpu", check_input=False)
     pipeline.warmup()
     data = si.synthetic_cxr(1024, 1024)
