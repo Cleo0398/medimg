@@ -241,9 +241,9 @@ jobs:
   # (nothing is fitted here). It enforces: it fails when a result differs from the recorded one
   # (scripts/input_check_expected.json) or when a floor is not met. It fetches only what the
   # check needs: the 3 samples, 12 NIH calibration images, the 600 NIH test-split images, 5 CT
-  # slices, and the Wikimedia Commons originals (27 files, pinned by SHA-256). A Commons file that
-  # is missing or whose checksum changed shows as a "skipped" line in the summary and the job
-  # judges with the rest, above a floor per group (see the docstring of
+  # slices, and the Wikimedia Commons originals (27 files, pinned by SHA-256, cached between
+  # runs). A Commons file that is missing or whose checksum changed shows as a "skipped" line in
+  # the summary and the job judges with the rest, above a floor per group (see the docstring of
   # scripts/calibrate_input_check.py); below a floor the job fails and names the files, which is a
   # download problem: re-run it. The slow tests prove the layer hooks change nothing the model
   # returns, the check's outcomes on synthetic images, and its cost (at most +1 s and +300 MB per
@@ -278,12 +278,40 @@ jobs:
           python tools/fetch_samples.py --only xray-reference --reference-splits test --dest "$RUNNER_TEMP/samples"
           python tools/fetch_samples.py --only ct --dest "$RUNNER_TEMP/samples"
           python tools/fetch_samples.py --only ct-extra --dest "$RUNNER_TEMP/samples"
+      # Wikimedia rate-limits hard (HTTP 429), so a cold fetch of the Commons originals takes
+      # about an hour. They are pinned by SHA-256 and never change, so they are cached between
+      # runs: fetch_samples.py re-checks the SHA-256 of every cached file and requests only the
+      # missing ones, and a new cache entry is saved only when this run fetched a file.
+      - name: Restore the Wikimedia Commons originals
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ runner.temp }}/samples/info
+            ${{ runner.temp }}/samples/web
+          key: commons-originals-${{ hashFiles('tools/fetch_samples.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            commons-originals-${{ hashFiles('tools/fetch_samples.py') }}-
+            commons-originals-
       # A Commons file that cannot be fetched is skipped with a note (skipped.json); the
       # calibration lists it and applies the floors.
       - name: Fetch the Wikimedia Commons originals
+        id: commons
         run: |
+          listing() {
+            find "$RUNNER_TEMP/samples/info" "$RUNNER_TEMP/samples/web" -type f ! -name '*.json' 2>/dev/null | sort
+          }
+          before=$(listing)
           python tools/fetch_samples.py --only xray-info --dest "$RUNNER_TEMP/samples"
           python tools/fetch_samples.py --only web-calibration --dest "$RUNNER_TEMP/samples"
+          if [ "$(listing)" != "$before" ]; then echo "fetched=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Save the Wikimedia Commons originals
+        if: steps.commons.outputs.fetched == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ runner.temp }}/samples/info
+            ${{ runner.temp }}/samples/web
+          key: commons-originals-${{ hashFiles('tools/fetch_samples.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Layer hooks leave the model output unchanged, and the check's outcomes
         run: |
           docker run --rm --cpus 3 --memory 6g medimg-ai-worker:test \
@@ -321,7 +349,7 @@ jobs:
         if: always()
         run: |
           if [ -f "$RUNNER_TEMP/calibration/summary.md" ]; then
-            cat "$RUNNER_TEMP/calibration/summary.md" >> "$GITHUB_STEP_SUMMARY"
+            tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/calibration/summary.md"
           fi
       - uses: actions/upload-artifact@v7
         if: always()
@@ -379,7 +407,7 @@ jobs:
         if: always()
         run: |
           if [ -f "$RUNNER_TEMP/calibration/fit.md" ]; then
-            cat "$RUNNER_TEMP/calibration/fit.md" >> "$GITHUB_STEP_SUMMARY"
+            tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/calibration/fit.md"
           fi
       - uses: actions/upload-artifact@v7
         if: always()
@@ -493,7 +521,7 @@ jobs:
             echo '```'
             docker history --no-trunc --human=false --format '{{.Size}} {{.CreatedBy}}' medimg-ai-worker:dev | sort -rn | head -5 | cut -c1-160
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build core-service image
         uses: docker/build-push-action@v7
         with:
