@@ -201,8 +201,8 @@ describe('retryAfterMinutes', () => {
   });
 
   it('prefers the body over the header', () => {
-    expect(
-      retryAfterMinutes(throttled({ retryAfterSeconds: 61 }, { 'retry-after': '900' })),
-    ).toBe(2);
+    expect(retryAfterMinutes(throttled({ retryAfterSeconds: 61 }, { 'retry-after': '900' }))).toBe(
+      2,
+    );
   });
 });

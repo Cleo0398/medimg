@@ -52,6 +52,12 @@ export const vi = {
     demoAccounts: 'Tài khoản demo',
     demoHint: 'Nhấn để điền sẵn. Mật khẩu chung: {{password}}',
     loginFailed: 'Đăng nhập thất bại',
+    wrongCredentials: 'Sai tên đăng nhập hoặc mật khẩu.',
+    tooManyAttemptsTitle: 'Quá nhiều lần đăng nhập',
+    tooManyAttempts:
+      'Để bảo vệ tài khoản, việc đăng nhập đang tạm dừng. Vui lòng thử lại sau {{minutes}} phút.',
+    tooManyAttemptsNoTime:
+      'Để bảo vệ tài khoản, việc đăng nhập đang tạm dừng. Vui lòng đợi vài phút rồi thử lại.',
     sessionExpired: 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.',
     sessionRevoked:
       'Phiên đăng nhập của bạn đã bị kết thúc. Hãy đăng nhập lại; nếu không được, hãy liên hệ quản trị viên.',
