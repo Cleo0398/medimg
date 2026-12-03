@@ -1038,6 +1038,7 @@ export const vi = {
       allActions: 'Mọi hành động',
       actionLabels: {
         WORKER_SETTINGS_CHANGED: 'Thay đổi cài đặt worker',
+        LOGIN_THROTTLED: 'Đăng nhập bị tạm chặn',
       },
       entityType: 'Loại đối tượng',
       entityId: 'Mã đối tượng',
@@ -1065,6 +1066,13 @@ export const vi = {
         userAgent: 'Trình duyệt',
         detail: 'Chi tiết',
         none: 'Không có chi tiết',
+        scope: 'Phạm vi',
+        scopes: {
+          ACCOUNT_ADDRESS: 'Tài khoản từ một địa chỉ',
+          ADDRESS: 'Một địa chỉ, nhiều tài khoản',
+          ACCOUNT: 'Tài khoản từ nhiều địa chỉ',
+          PASSWORD_CHANGE: 'Đổi mật khẩu',
+        },
         changes: 'Thay đổi',
         fields: {
           paused: 'Tạm dừng',

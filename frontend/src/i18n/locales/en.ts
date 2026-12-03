@@ -1041,6 +1041,7 @@ export const en: Messages = {
       allActions: 'All actions',
       actionLabels: {
         WORKER_SETTINGS_CHANGED: 'Worker settings changed',
+        LOGIN_THROTTLED: 'Sign-in throttled',
       },
       entityType: 'Entity type',
       entityId: 'Entity id',
@@ -1068,6 +1069,13 @@ export const en: Messages = {
         userAgent: 'User agent',
         detail: 'Detail',
         none: 'No detail',
+        scope: 'Scope',
+        scopes: {
+          ACCOUNT_ADDRESS: 'Account from one address',
+          ADDRESS: 'One address, many accounts',
+          ACCOUNT: 'Account from many addresses',
+          PASSWORD_CHANGE: 'Password change',
+        },
         changes: 'Changes',
         fields: {
           paused: 'Paused',

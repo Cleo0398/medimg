@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
+import i18n from '@/i18n';
 import { useAuthStore } from '@/features/auth/authStore';
 import { lastDays } from '@/shared/lib/dateRange';
 import { admin, auditEntry, page, tokens } from '@/test/fixtures';
@@ -364,6 +365,83 @@ describe('AuditPage period and the server time zone', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('a throttled sign-in', () => {
+    function throttledBackend(detail: unknown) {
+      server.use(
+        mock.get(`${API}/admin/audit`, () =>
+          HttpResponse.json(
+            page(
+              [
+                auditEntry({
+                  id: 9,
+                  action: 'LOGIN_THROTTLED',
+                  entityType: 'USER',
+                  outcome: 'FAILURE',
+                  detail,
+                }),
+              ],
+              { totalElements: 1, size: 50 },
+            ),
+          ),
+        ),
+        mock.get(`${API}/admin/audit/actions`, () => HttpResponse.json(['LOGIN_THROTTLED'])),
+      );
+    }
+
+    async function expandRow(label: string) {
+      const user = userEvent.setup();
+      renderAudit();
+      const row = await rowOf(label);
+      expect(within(row).queryByText('LOGIN_THROTTLED')).not.toBeInTheDocument();
+      // The expand button's name follows the UI language, so find it by its class.
+      await user.click(row.querySelector('.ant-table-row-expand-icon') as HTMLElement);
+    }
+
+    it.each([
+      ['ACCOUNT_ADDRESS', 'Account from one address'],
+      ['ADDRESS', 'One address, many accounts'],
+      ['ACCOUNT', 'Account from many addresses'],
+      ['PASSWORD_CHANGE', 'Password change'],
+    ])('labels the action and the scope %s', async (scope, text) => {
+      throttledBackend({ scope, failures: 5, blockSeconds: 900 });
+      await expandRow('Sign-in throttled');
+
+      const scopeRow = await screen.findByTestId('audit-scope');
+      expect(scopeRow).toHaveTextContent(text);
+      expect(scopeRow.closest('tr')).toHaveTextContent('Scope');
+      expect(screen.getByTestId('audit-detail')).toBeInTheDocument();
+    });
+
+    it('shows the code of a scope it does not know', async () => {
+      throttledBackend({ scope: 'SOMETHING_ELSE', failures: 5, blockSeconds: 900 });
+      await expandRow('Sign-in throttled');
+
+      expect(await screen.findByTestId('audit-scope')).toHaveTextContent('SOMETHING_ELSE');
+    });
+
+    it('reads a detail that arrives as a JSON string', async () => {
+      throttledBackend(JSON.stringify({ scope: 'ADDRESS', failures: 20, blockSeconds: 900 }));
+      await expandRow('Sign-in throttled');
+
+      expect(await screen.findByTestId('audit-scope')).toHaveTextContent(
+        'One address, many accounts',
+      );
+    });
+
+    it('writes the labels in Vietnamese', async () => {
+      throttledBackend({ scope: 'ACCOUNT_ADDRESS', failures: 5, blockSeconds: 900 });
+      await i18n.changeLanguage('vi');
+      try {
+        await expandRow('Đăng nhập bị tạm chặn');
+        const scopeRow = await screen.findByTestId('audit-scope');
+        expect(scopeRow).toHaveTextContent('Tài khoản từ một địa chỉ');
+        expect(scopeRow.closest('tr')).toHaveTextContent('Phạm vi');
+      } finally {
+        await i18n.changeLanguage('en');
+      }
+    });
   });
 
   it('shows a readable label for a worker settings change, and the code of an unknown action', async () => {
