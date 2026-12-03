@@ -1,3 +1,4 @@
+#!lua
 -- Confirms a failed password check on every counter; a counter that reaches its limit starts a block (once).
 -- KEYS: log1, block1, log2, block2, ...
 -- ARGV: now (ms), attempt id, then per counter: limit, window (ms), block (ms)
