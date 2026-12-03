@@ -3,9 +3,36 @@
 # core-service trusts (server.tomcat.remoteip.internal-proxies). If they drifted apart, Nginx and core
 # would disagree about who the client is, and a forged header could pick the throttle bucket.
 # Usage: check-trusted-proxies.sh [nginx.conf] [application.yml]   (defaults: this repository's files)
+#        check-trusted-proxies.sh --self-test   (runs the check on temp copies: equal passes, drift fails)
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+
+if [ "${1:-}" = --self-test ]; then
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  this=${BASH_SOURCE[0]}
+  real_nginx=$root/frontend/nginx.conf
+  real_yml=$root/backend/core-service/src/main/resources/application.yml
+  fails=0
+  expect() { # expect pass|fail <name> <nginx.conf> <application.yml>
+    local rc=0; bash "$this" "$3" "$4" >/dev/null 2>&1 || rc=$?
+    if { [ "$1" = pass ] && [ "$rc" = 0 ]; } || { [ "$1" = fail ] && [ "$rc" = 1 ]; }; then
+      echo "ok   $2"
+    else
+      echo "FAIL $2 (wanted $1, exit $rc)"; fails=$((fails + 1))
+    fi
+  }
+  expect pass "identical sets pass" "$real_nginx" "$real_yml"
+  grep -v 'set_real_ip_from 192.168.0.0/16' "$real_nginx" > "$tmp/removed.conf"
+  expect fail "a range removed from Nginx fails" "$tmp/removed.conf" "$real_yml"
+  awk '{print} /set_real_ip_from 127.0.0.0\/8;/ {print "    set_real_ip_from 100.64.0.0/10;"}' "$real_nginx" > "$tmp/added.conf"
+  expect fail "a range added to Nginx fails" "$tmp/added.conf" "$real_yml"
+  sed 's|internal-proxies: |&100.64.0.0/10, |' "$real_yml" > "$tmp/yml-added.yml"
+  expect fail "a range added to core fails" "$real_nginx" "$tmp/yml-added.yml"
+  [ "$fails" = 0 ] && echo "self-test passed" || { echo "self-test: $fails failed"; exit 1; }
+  exit 0
+fi
+
 nginx_conf=${1:-$root/frontend/nginx.conf}
 app_yml=${2:-$root/backend/core-service/src/main/resources/application.yml}
 

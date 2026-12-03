@@ -543,6 +543,7 @@ jobs:
         run: |
           docker run --rm medimg-web:dev nginx -t
           bash deploy/ci/check-trusted-proxies.sh
+          bash deploy/ci/check-trusted-proxies.sh --self-test
       - name: Start the stack
         run: docker compose -f deploy/docker-compose.yml --profile full up -d --no-build --wait --wait-timeout 420
       - uses: actions/setup-node@v7
