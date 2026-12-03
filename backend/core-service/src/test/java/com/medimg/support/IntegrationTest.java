@@ -32,6 +32,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -111,13 +112,19 @@ public abstract class IntegrationTest {
     @MockitoSpyBean
     protected StreamPublisher streams;
 
+    /** One JDK client for every test: each instance has its own selector thread. */
+    private static final HttpClient API_CLIENT = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+
     protected RestClient http;
 
     protected final HttpClient raw = HttpClient.newHttpClient();
 
     @BeforeEach
     void setUpClient() {
+        // The JDK client never retries on its own. The Apache client Spring would pick otherwise re-sends a request
+        // answered 429 or 503 after its Retry-After, which hides a throttle answer and makes a test wait minutes.
         http = RestClient.builder()
+                .requestFactory(new JdkClientHttpRequestFactory(API_CLIENT))
                 .baseUrl("http://localhost:" + port + "/api/v1")
                 .defaultStatusHandler(HttpStatusCode::isError, (req, res) -> { }) // tests assert on status
                 .build();
