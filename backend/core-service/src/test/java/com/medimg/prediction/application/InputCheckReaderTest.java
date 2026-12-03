@@ -71,10 +71,23 @@ class InputCheckReaderTest {
     }
 
     @Test
-    void unknownCodeGivesNothingAndDoesNotThrow() {
-        assertThat(read("""
-                {"inputCheck": {"status": "WARNING", "reasons": [{"code": "SOMETHING_NEW"}], "version": "1"}}"""))
-                .isEmpty();
+    void unknownCodeIsSkippedAndStatusAndOtherReasonsAreKept() {
+        InputCheckDto dto = read("""
+                {"inputCheck": {"status": "WARNING", "version": "1", "reasons":
+                 [{"code": "SOMETHING_NEW"}, {"code": "TOO_DARK"}]}}""").orElseThrow();
+
+        assertThat(dto.status()).isEqualTo(InputCheckStatus.WARNING);
+        assertThat(dto.reasons()).containsExactly(new InputCheckReasonDto(InputCheckCode.TOO_DARK, null, null));
+    }
+
+    @Test
+    void warningWithOnlyUnknownCodesStaysAWarningWithNoReasons() {
+        InputCheckDto dto = read("""
+                {"inputCheck": {"status": "WARNING", "version": "1", "reasons": [{"code": "SOMETHING_NEW"}]}}""")
+                .orElseThrow();
+
+        assertThat(dto.status()).isEqualTo(InputCheckStatus.WARNING);
+        assertThat(dto.reasons()).isEmpty();
     }
 
     @Test
