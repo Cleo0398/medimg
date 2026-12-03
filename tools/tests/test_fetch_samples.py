@@ -235,6 +235,26 @@ class XrayTableTest(unittest.TestCase):
         self.assertTrue(fs.XRAY_ARCHIVE_URL.endswith("/data/images/images_001.zip"))
 
 
+class XrayCalibrationTableTest(unittest.TestCase):
+    def test_table_rules(self):
+        table = fs.XRAY_CALIBRATION
+        self.assertEqual(len(table), 12)
+        ids = [s.image_id for s in table]
+        self.assertEqual(len(set(ids)), len(ids))
+        self.assertFalse(set(ids) & {s.image_id for s in fs.XRAY_SAMPLES})
+        for s in table:
+            self.assertRegex(s.image_id, r"^\d{8}_000$")
+            self.assertRegex(s.sha256, r"^[0-9a-f]{64}$")
+            self.assertIn(s.view, ("PA", "AP"))
+            self.assertGreaterEqual(s.age, 18)
+            self.assertGreater(s.size, 0)
+        self.assertGreaterEqual(sum(s.view == "PA" for s in table), 4)
+        self.assertGreaterEqual(sum(s.view == "AP" for s in table), 4)
+        large = {"Effusion", "Cardiomegaly", "Mass", "Pneumothorax", "Consolidation"}
+        self.assertGreaterEqual(sum(s.label in large for s in table), 4)
+        self.assertLess(sum(s.size for s in table), 10_000_000)
+
+
 class _NoReadSource:
     """A source that must not be touched."""
 
@@ -408,6 +428,52 @@ class FetchMainTest(unittest.TestCase):
         self.run_main("--only", "xray")
         self.opened.clear()
         code, out, _ = self.run_main("--only", "xray")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [])
+        self.assertIn("already present", out)
+
+    def test_only_xray_calibration_uses_the_same_reader_and_checksums(self):
+        images = {"00000011_000": b"PNG cal one" * 30, "00000012_000": b"PNG cal two" * 33}
+        cal = (
+            make_sample("00000011_000", images["00000011_000"], "No Finding"),
+            make_sample("00000012_000", images["00000012_000"], "Mass"),
+        )
+        self.sources[fs.XRAY_ARCHIVE_URL] = fs.BytesSource(make_xray_zip(images))
+        with mock.patch.object(fs, "XRAY_CALIBRATION", cal):
+            code, _, _ = self.run_main(
+                "--only", "xray-calibration", xray_bytes=len(make_xray_zip(images))
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [fs.XRAY_ARCHIVE_URL])
+        folder = self.dest / "calibration"
+        for s in cal:
+            self.assertEqual((folder / f"nih-{s.image_id}.png").read_bytes(), images[s.image_id])
+        meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(meta), ["00000011_000", "00000012_000"])
+        self.assertEqual(meta["00000012_000"], fs.xray_meta(cal[1]))
+        self.assertFalse(list(self.dest.glob("cxr-*")))
+        self.assertFalse((self.dest / "ATTRIBUTION.md").exists())
+
+    def test_calibration_checksum_failure_exits_1_and_deletes(self):
+        data = b"PNG cal" * 30
+        wrong = fs.XraySample(**{**make_sample("00000011_000", data).__dict__, "sha256": "e" * 64})
+        zipped = make_xray_zip({"00000011_000": data})
+        self.sources[fs.XRAY_ARCHIVE_URL] = fs.BytesSource(zipped)
+        with mock.patch.object(fs, "XRAY_CALIBRATION", (wrong,)):
+            code, _, err = self.run_main("--only", "xray-calibration", xray_bytes=len(zipped))
+        self.assertEqual(code, 1)
+        self.assertIn("00000011_000", err)
+        self.assertFalse((self.dest / "calibration" / "nih-00000011_000.png").exists())
+
+    def test_calibration_second_run_reads_nothing(self):
+        data = b"PNG cal" * 30
+        zipped = make_xray_zip({"00000011_000": data})
+        self.sources[fs.XRAY_ARCHIVE_URL] = fs.BytesSource(zipped)
+        cal = (make_sample("00000011_000", data),)
+        with mock.patch.object(fs, "XRAY_CALIBRATION", cal):
+            self.run_main("--only", "xray-calibration", xray_bytes=len(zipped))
+            self.opened.clear()
+            code, out, _ = self.run_main("--only", "xray-calibration", xray_bytes=len(zipped))
         self.assertEqual(code, 0)
         self.assertEqual(self.opened, [])
         self.assertIn("already present", out)

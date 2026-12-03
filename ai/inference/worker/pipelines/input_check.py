@@ -19,8 +19,11 @@ This module imports no torch at module level.
 from __future__ import annotations
 
 import logging
+import os
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
@@ -145,6 +148,80 @@ class Scorer(Protocol):
     def score(self, square: np.ndarray, box: Letterbox) -> float:
         """Reconstruction error over the content box, in [0, 1] (1 = the full 2048 range)."""
         ...
+
+
+AE_WEIGHTS = "101-elastic"
+
+
+def default_weights_path() -> Path:
+    """Where TorchXRayVision caches the autoencoder weights (baked into the image at build)."""
+    import torchxrayvision as xrv
+
+    url = xrv.autoencoders.model_urls[AE_WEIGHTS]["weights_url"]
+    return Path(xrv.utils.get_cache_dir()) / os.path.basename(url)
+
+
+class AeScorer:
+    """Reconstruction error of the TorchXRayVision chest X-ray autoencoder (`101-elastic`).
+
+    The weights file is memory-mapped, so its pages are file-backed (page cache): they cost no
+    anonymous memory until the first X-ray job touches them and the kernel can drop them under
+    pressure. The file must already be in the cache: this class never downloads anything, a
+    missing file raises FileNotFoundError (the job then reports UNAVAILABLE).
+    """
+
+    def __init__(
+        self,
+        device_kind: str = "cpu",
+        weights_path: Callable[[], Path] = default_weights_path,
+    ) -> None:
+        self._device_kind = device_kind
+        self._weights_path = weights_path
+        self._lock = threading.Lock()
+        self._loaded: tuple[Any, Any] | None = None  # (model, device)
+
+    @property
+    def loaded(self) -> bool:
+        return self._loaded is not None
+
+    def warmup(self) -> None:
+        self._load()
+
+    def _load(self) -> tuple[Any, Any]:
+        if self._loaded is not None:
+            return self._loaded
+        with self._lock:
+            if self._loaded is None:
+                path = self._weights_path()
+                if not os.path.isfile(path):  # before any torch import: never a download
+                    raise FileNotFoundError(f"autoencoder weights not cached: {path.name}")
+                import torch
+                import torchxrayvision as xrv
+
+                state = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+                with torch.device("meta"):
+                    model = xrv.autoencoders.ResNetAE101()
+                model.load_state_dict(state, assign=True)
+                use_cuda = self._device_kind == "gpu" and torch.cuda.is_available()
+                device = torch.device("cuda" if use_cuda else "cpu")
+                model = model.to(device).eval()
+                model.requires_grad_(False)
+                self._loaded = (model, device)
+                log.info("loaded autoencoder %s on %s", AE_WEIGHTS, device)
+        return self._loaded
+
+    def score(self, square: np.ndarray, box: Letterbox) -> float:
+        model, device = self._load()  # raises before torch is imported when the file is missing
+        import torch
+
+        # its own tensor: nothing is shared with the DenseNet's input
+        x = torch.from_numpy(np.ascontiguousarray(square, dtype=np.float32)).clone()
+        x = x[None, None].to(device)
+        with torch.no_grad():
+            recon = model(x)["out"]
+        x0, y0, x1, y1 = box.content_box
+        diff = (x - recon).abs()[0, 0, y0:y1, x0:x1]
+        return float(diff.mean().item()) / 2048.0
 
 
 class CxrInputChecker:

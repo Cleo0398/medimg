@@ -13,6 +13,8 @@ files are read (under 10 MB in all), and each one is checked against a SHA-256 p
 
     python tools/fetch_samples.py                  # CTs and X-rays -> data/samples/
     python tools/fetch_samples.py --only xray      # just the X-rays: data/samples/cxr-<id>/xray.png
+    python tools/fetch_samples.py --only xray-calibration
+                                                   # 12 more NIH X-rays: data/samples/calibration/
     python tools/fetch_samples.py --only ct        # just the CTs: data/samples/<id>/ct.nii.gz
     python tools/fetch_samples.py --list           # every CT subject with its study type and size
     python tools/fetch_samples.py --subjects s0058 s0513 --dest /tmp/samples
@@ -452,6 +454,134 @@ XRAY_SAMPLES = (
 )
 
 
+# Twelve more frontal NIH images (first visit of each patient, adults), for the input check's
+# calibration: 5 PA and 7 AP, 6 with a large finding. Chosen with the mirror's
+# data/Data_Entry_2017_v2020.csv; none of them is one of the samples above. Same mirror, same
+# archive and the same range reader and checksum path as the samples.
+XRAY_CALIBRATION = (
+    XraySample(
+        "00000002_000",
+        "No Finding",
+        "no finding",
+        80,
+        "M",
+        "PA",
+        402_332,
+        "84cb473f69dbf9dca2fb946de92545031f03d6501be510555067aee46c17033e",
+    ),
+    XraySample(
+        "00000005_000",
+        "No Finding",
+        "no finding",
+        69,
+        "F",
+        "PA",
+        369_053,
+        "95f0b0e7666d5763484851d099af2bff0632dddf5d87ce5adcbe2a448e762060",
+    ),
+    XraySample(
+        "00000001_000",
+        "Cardiomegaly",
+        "cardiomegaly",
+        57,
+        "M",
+        "PA",
+        457_171,
+        "54637429eef039060cf9feb4a07042d4986a71042b41cd1c833befd26cabe9bd",
+    ),
+    XraySample(
+        "00000008_000",
+        "Cardiomegaly",
+        "cardiomegaly",
+        68,
+        "F",
+        "PA",
+        410_034,
+        "c61f7d421528466a26d05780feea470273c699d947f5c977ff0e5e84e449e64c",
+    ),
+    XraySample(
+        "00000930_000",
+        "Consolidation",
+        "consolidation",
+        47,
+        "F",
+        "PA",
+        400_986,
+        "1bc4ccc21db2e87f31eef0034a8358bf3b24edc40a055f062f0dd37a399938e8",
+    ),
+    XraySample(
+        "00000493_000",
+        "Pneumothorax",
+        "pneumothorax",
+        35,
+        "F",
+        "AP",
+        331_047,
+        "580d177a4ff868e69a96d3cf272a7ea20440866556fced7801417edc09c0a45b",
+    ),
+    XraySample(
+        "00000856_000",
+        "Effusion",
+        "effusion",
+        66,
+        "M",
+        "AP",
+        616_036,
+        "23f038bc0d25e9b94ca8819f49d389472d1321792d9e037fc18f85989509e924",
+    ),
+    XraySample(
+        "00001194_000",
+        "Pneumothorax",
+        "pneumothorax",
+        38,
+        "M",
+        "AP",
+        320_983,
+        "9de1fc47b7c91d4c02f67468366c5cc7f57ee190eb8a1d44cd982b2288e7279a",
+    ),
+    XraySample(
+        "00000015_000",
+        "No Finding",
+        "no finding",
+        70,
+        "M",
+        "AP",
+        371_889,
+        "9d4352abe7bde6ec7e339ceb3ffc2fd7f405b62007b974b56e7b5ea9114a1650",
+    ),
+    XraySample(
+        "00000042_000",
+        "No Finding",
+        "no finding",
+        71,
+        "M",
+        "AP",
+        424_838,
+        "17b160dd6c39d40948fb704183926fdaee68c746014551300f3e61de489e24f4",
+    ),
+    XraySample(
+        "00000109_000",
+        "Atelectasis",
+        "atelectasis",
+        54,
+        "M",
+        "AP",
+        420_206,
+        "e5c0b055b45208e2fe08f6eb5e992ec7df8cd0819dd8f7c74c12d1b2aef81b54",
+    ),
+    XraySample(
+        "00000134_000",
+        "Infiltration",
+        "infiltration",
+        76,
+        "F",
+        "AP",
+        345_112,
+        "3f530d785ffa2c48abd3445cd98da08790de3bb07a1e2ade04a8d926b1c75f49",
+    ),
+)
+
+
 class XrayFetchError(Exception):
     """An X-ray sample could not be fetched (missing member, bad checksum, revision gone)."""
 
@@ -494,27 +624,34 @@ def xray_meta(sample: XraySample) -> dict[str, str | int]:
     }
 
 
-def xray_path(dest: Path, sample: XraySample) -> Path:
+def xray_path(dest: Path, sample: XraySample, calibration: bool = False) -> Path:
+    if calibration:
+        return dest / "calibration" / f"nih-{sample.image_id}.png"
     return dest / f"cxr-{sample.image_id}" / "xray.png"
 
 
-def xray_present(dest: Path, sample: XraySample) -> bool:
-    path = xray_path(dest, sample)
+def xray_present(dest: Path, sample: XraySample, calibration: bool = False) -> bool:
+    path = xray_path(dest, sample, calibration)
     return path.is_file() and sha256_file(path) == sample.sha256
 
 
 def fetch_xray(
-    source: RangeSource | None, members: dict[str, ZipEntry], sample: XraySample, dest: Path
+    source: RangeSource | None,
+    members: dict[str, ZipEntry],
+    sample: XraySample,
+    dest: Path,
+    calibration: bool = False,
 ) -> bool:
-    """Make `dest/cxr-<id>/xray.png` match the pinned SHA-256. Returns False when it already did
-    (nothing is read from `source`). A download that does not match is deleted and raises
-    ChecksumError."""
-    path = xray_path(dest, sample)
+    """Make `dest/cxr-<id>/xray.png` (or `dest/calibration/nih-<id>.png`) match the pinned
+    SHA-256. Returns False when it already did (nothing is read from `source`). A download that
+    does not match is deleted and raises ChecksumError."""
+    path = xray_path(dest, sample, calibration)
     path.parent.mkdir(parents=True, exist_ok=True)
-    (path.parent / "meta.json").write_text(
-        json.dumps(xray_meta(sample), indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    if xray_present(dest, sample):
+    if not calibration:
+        (path.parent / "meta.json").write_text(
+            json.dumps(xray_meta(sample), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    if xray_present(dest, sample, calibration):
         print(f"{sample.image_id}: already present ({path})")
         return False
     entry = members.get(sample.image_id)
@@ -591,14 +728,19 @@ def fetch_cts(args: argparse.Namespace, open_source: OpenSource, parser: argpars
     print(f"wrote {args.dest / 'ATTRIBUTION.md'}")
 
 
-def fetch_xrays(args: argparse.Namespace, open_source: OpenSource, xray_bytes: int) -> int:
-    """The X-ray part. Returns 1 (after printing why) when the mirror, the pinned revision or a
-    checksum fails, so the CTs fetched before it are kept."""
-    samples = XRAY_SAMPLES
+def fetch_xrays(
+    args: argparse.Namespace,
+    open_source: OpenSource,
+    xray_bytes: int,
+    samples: Sequence[XraySample],
+    calibration: bool = False,
+) -> int:
+    """The X-ray part (the samples, or the calibration set). Returns 1 (after printing why) when
+    the mirror, the pinned revision or a checksum fails, so the CTs fetched before it are kept."""
     try:
         source: RangeSource | None = None
         members: dict[str, ZipEntry] = {}
-        pending = [s for s in samples if not xray_present(args.dest, s)]
+        pending = [s for s in samples if not xray_present(args.dest, s, calibration)]
         if pending:  # a second run reads nothing from the network
             source = open_source(args.xray_url)
             if args.xray_url == XRAY_ARCHIVE_URL and source.size != xray_bytes:
@@ -609,9 +751,16 @@ def fetch_xrays(args: argparse.Namespace, open_source: OpenSource, xray_bytes: i
             print(f"reading the central directory of {args.xray_url}")
             members = find_xray_members(read_entries(source), pending)
         for sample in samples:
-            fetch_xray(source, members, sample, args.dest)
-        (args.dest / "ATTRIBUTION-xray.md").write_text(xray_attribution(samples), encoding="utf-8")
-        print(f"wrote {args.dest / 'ATTRIBUTION-xray.md'}")
+            fetch_xray(source, members, sample, args.dest, calibration)
+        folder = args.dest / "calibration" if calibration else args.dest
+        folder.mkdir(parents=True, exist_ok=True)
+        if calibration:
+            table = {s.image_id: xray_meta(s) for s in samples}
+            (folder / "meta.json").write_text(
+                json.dumps(table, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+        (folder / "ATTRIBUTION-xray.md").write_text(xray_attribution(samples), encoding="utf-8")
+        print(f"wrote {folder / 'ATTRIBUTION-xray.md'}")
     except (OSError, ZipFormatError, XrayFetchError) as exc:  # OSError includes URLError
         print(f"error: X-ray samples: {exc} ({args.xray_url})", file=sys.stderr)
         return 1
@@ -628,16 +777,22 @@ def main(
     parser.add_argument("--dest", type=Path, default=DEFAULT_DEST)
     parser.add_argument("--url", default=ARCHIVE_URL, help="CT archive")
     parser.add_argument("--xray-url", default=XRAY_ARCHIVE_URL, help="X-ray archive")
-    parser.add_argument("--only", choices=("ct", "xray"), help="fetch just one kind (default both)")
+    parser.add_argument(
+        "--only",
+        choices=("ct", "xray", "xray-calibration"),
+        help="fetch just one kind (default: the CTs and the samples' X-rays)",
+    )
     parser.add_argument("--list", action="store_true", help="list CT subjects and exit")
     args = parser.parse_args(argv)
 
-    if args.only != "xray" or args.list:
+    if args.only in (None, "ct") or args.list:
         fetch_cts(args, open_source, parser)
         if args.list:
             return 0
+    if args.only == "xray-calibration":
+        return fetch_xrays(args, open_source, xray_bytes, XRAY_CALIBRATION, calibration=True)
     if args.only != "ct":
-        return fetch_xrays(args, open_source, xray_bytes)
+        return fetch_xrays(args, open_source, xray_bytes, XRAY_SAMPLES)
     return 0
 
 

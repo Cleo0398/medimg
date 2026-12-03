@@ -28,6 +28,7 @@ jobs:
       tools: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.tools == 'true' }}
       stack: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.stack == 'true' }}
       samples: ${{ steps.filter.outputs.samples == 'true' }}
+      input-check: ${{ steps.filter.outputs.input-check == 'true' }}
     steps:
       - id: scope
         run: echo "full=${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}" >> "$GITHUB_OUTPUT"
@@ -60,6 +61,17 @@ jobs:
               - ai/inference/scripts/**
               - ai/inference/pyproject.toml
               - ai/inference/Dockerfile
+              - .github/workflows/ci.yml
+            input-check:
+              - ai/inference/worker/pipelines/input_check.py
+              - ai/inference/worker/pipelines/cxr_multilabel.py
+              - ai/inference/scripts/calibrate_input_check.py
+              - ai/inference/scripts/synthetic_inputs.py
+              - ai/inference/tests/test_input_check_real.py
+              - ai/inference/tests/test_input_check_cost.py
+              - ai/inference/Dockerfile
+              - ai/inference/pyproject.toml
+              - tools/fetch_samples.py
               - .github/workflows/ci.yml
             stack:
               - backend/core-service/**
@@ -216,6 +228,55 @@ jobs:
         with:
           name: sample-heatmaps
           path: ${{ runner.temp }}/heatmaps
+          if-no-files-found: warn
+
+  # The chest X-ray input check on real images: the three samples, 12 more NIH chest X-rays, real
+  # photos, one slice of each sample CT, synthetic images and held-out photos. Prints one table
+  # (score and signals per image) to the job summary and an artifact. Needs the weights, torch and
+  # scikit-image, so it runs in the ai-worker test image. Report-only for now: it never fails.
+  input-check:
+    needs: changes
+    if: needs.changes.outputs.input-check == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: docker/setup-buildx-action@v4
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: ai/inference
+          target: test
+          tags: medimg-ai-worker:test
+          load: true
+          cache-from: type=gha,scope=ai-worker
+      - name: Fetch the samples, the calibration X-rays and the CTs
+        run: |
+          python tools/fetch_samples.py --only xray --dest "$RUNNER_TEMP/samples"
+          python tools/fetch_samples.py --only xray-calibration --dest "$RUNNER_TEMP/samples"
+          python tools/fetch_samples.py --only ct --dest "$RUNNER_TEMP/samples"
+      - name: Calibration report
+        run: |
+          mkdir -p "$RUNNER_TEMP/calibration"
+          chmod 777 "$RUNNER_TEMP/calibration"
+          docker run --rm --cpus 3 --memory 6g             -v "$RUNNER_TEMP/samples:/samples:ro"             -v "$RUNNER_TEMP/calibration:/out"             medimg-ai-worker:test             python -m scripts.calibrate_input_check --samples /samples               --calibration /samples/calibration --ct /samples --out /out --report-only
+      - name: Calibration table
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/calibration/summary.md" ]; then
+            cat "$RUNNER_TEMP/calibration/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: input-check-calibration
+          path: ${{ runner.temp }}/calibration/summary.md
           if-no-files-found: warn
 
   tools:
