@@ -99,7 +99,7 @@ public class InMemoryAttemptStore implements AttemptStore {
         }
     }
 
-    /** Longest time left on any of the counters' blocks; zero when none is blocked. Writes nothing. */
+    /** Longest time left on any of the counters' blocks; zero when none is blocked. Adds nothing; expired blocks are swept. */
     public synchronized Duration longestBlock(List<Counter> counters, Instant now) {
         long longest = 0;
         for (Counter c : counters) {

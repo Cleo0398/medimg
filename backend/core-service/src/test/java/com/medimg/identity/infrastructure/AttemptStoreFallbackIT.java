@@ -86,10 +86,11 @@ class AttemptStoreFallbackIT {
         inspectFactory.destroy();
     }
 
-    private void failOnce() {
+    private String failOnce() {
         String id = UUID.randomUUID().toString();
         store.admit(List.of(counter), id, now);
         store.fail(List.of(counter), id, now);
+        return id;
     }
 
     private long count(Level level) {
@@ -126,10 +127,10 @@ class AttemptStoreFallbackIT {
         REDIS.getDockerClient().unpauseContainerCmd(REDIS.getContainerId()).exec();
 
         now = now.plus(PROBE);
-        failOnce();
+        String id = failOnce();
 
         assertThat(count(Level.INFO)).isEqualTo(1);
-        assertThat(inspect.hasKey(counter.key())).isTrue();
+        assertThat(inspect.opsForZSet().score(counter.key(), id)).isNotNull();
     }
 
     @Test
