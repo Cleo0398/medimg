@@ -377,6 +377,24 @@ export interface PredictionWaitDto {
   queuedTimeoutMinutes: number;
 }
 
+export type InputCheckStatus = 'OK' | 'WARNING' | 'UNAVAILABLE';
+
+export type InputCheckCode = 'NOT_CHEST_XRAY' | 'LOW_RESOLUTION' | 'TOO_DARK' | 'TOO_BRIGHT';
+
+export interface InputCheckReason {
+  code: InputCheckCode;
+  /** Set for `LOW_RESOLUTION` only. */
+  width: number | null;
+  height: number | null;
+}
+
+/** Whether the AI model fits the image of a run; the UI turns codes into text. */
+export interface InputCheckDto {
+  status: InputCheckStatus;
+  reasons: InputCheckReason[];
+  version: string;
+}
+
 export interface PredictionDto {
   jobId: Uuid;
   studyId: Uuid;
@@ -396,6 +414,8 @@ export interface PredictionDto {
   params: PredictionParams;
   findings: FindingDto[];
   artifacts: PredictionArtifacts | null;
+  /** Null when not DONE, not an X-ray model, or the run predates the check. */
+  inputCheck: InputCheckDto | null;
 }
 
 /** Payload of the SSE `progress` event. `done` / `failed` events carry a full PredictionDto. */

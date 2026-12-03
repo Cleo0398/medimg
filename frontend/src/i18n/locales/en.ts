@@ -402,6 +402,23 @@ export const en: Messages = {
     started: 'AI job submitted',
     selectRun: 'Select a run to see its findings',
     disclaimer: 'AI output is for research reference only.',
+    inputCheck: {
+      titleNotChest: 'This image may not be a chest X-ray',
+      descNotChest:
+        'The model was trained on frontal chest X-rays. On other images (photos, CT slices, other body parts) its findings and heatmaps are not meaningful. Check the image before you rely on them.',
+      titleQuality: 'Image quality may affect these results',
+      descQuality: 'Check the points below before you rely on the findings.',
+      reason: {
+        NOT_CHEST_XRAY: 'It does not look like a chest X-ray.',
+        LOW_RESOLUTION:
+          'It is small ({{width}} × {{height}} px); chest X-rays are usually at least 256 px on each side.',
+        TOO_DARK: 'It is very dark, so details may be lost.',
+        TOO_BRIGHT: 'It is very bright, so details may be lost.',
+      },
+      unavailable:
+        'The image check could not run for this result, so it is not known whether this is a chest X-ray.',
+      tag: 'Image warning',
+    },
   },
   review: {
     column: 'Review',
