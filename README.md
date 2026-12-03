@@ -247,7 +247,11 @@ part of the demo until it has been trained.
 
 All credentials in `deploy/` and `application.yml` are local-development defaults, not meant for a deployed
 environment. The services read them from environment variables (`DB_APP_PASSWORD`, `S3_SECRET_KEY`, `DEMO_PASSWORD`,
-`JWT_PRIVATE_KEY`, …). The SeaweedFS identity itself lives in `deploy/seaweedfs/s3.json`.
+`JWT_PRIVATE_KEY`, `THROTTLE_KEY_SECRET`, …). The SeaweedFS identity itself lives in `deploy/seaweedfs/s3.json`.
+
+A deployed environment must set `THROTTLE_KEY_SECRET` to at least 32 random bytes, and keep it out of git. Core
+refuses to start with a shorter value. Unset, the throttle keys use an unkeyed hash and core logs one warning at
+startup.
 
 ## Tests
 
@@ -308,6 +312,11 @@ and its total, or every query of the dashboard).
   must differ from the current one.
 - Users are never deleted, only locked. A locked account gets the same answer as wrong credentials, and its open
   sessions end at their next request.
+- Password guessing is throttled. A wrong password counts against one username from one address (5 failures), one
+  address with any username (20) and one username from any address (20), each within 15 minutes; a block then lasts
+  15 minutes. A password change allows 5 wrong current passwords per user. A blocked request gets HTTP 429 with
+  `Retry-After`, even with the right password. Counters live in Redis and fall back to memory when Redis is down.
+  Nginx adds a flood guard of 30 sign-in requests per minute per real client address, answered with the same 429.
 - An admin cannot lock, demote or reset their own account, and the last active admin can be neither locked nor
   demoted.
 - A disabled AI model takes no new jobs and no manual retries; jobs already queued or running finish.
