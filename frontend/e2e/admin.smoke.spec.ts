@@ -407,7 +407,7 @@ test('admin creates a user who must change the temporary password, then locks th
 
   await signIn(page, 'nurse.lan', 'Sunrise-2026');
   await expect(page.getByText('Sign-in failed')).toBeVisible();
-  await expect(page.getByText('Invalid username or password')).toBeVisible();
+  await expect(page.getByText('Wrong username or password.')).toBeVisible();
   await expect(page).toHaveURL(/\/login$/);
   await page.screenshot({ path: path.join(SCREENSHOTS, 'locked-user-sign-in.png') });
   expect(backend.logins.at(-1)).toEqual({ username: 'nurse.lan', status: 401 });
