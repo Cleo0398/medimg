@@ -75,11 +75,13 @@ public class PredictionService {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final PredictionProperties props;
+    private final InputCheckReader inputChecks;
 
     PredictionService(PredictionJobRepository jobs, PredictionResultRepository results, FindingRepository findings,
                       FindingMapper findingMapper, AiModelRepository models, StudyService studies, JobOutbox outbox,
                       JobQueuePort queue, ObjectStoragePort storage, ObjectMapper json, ApplicationEventPublisher events,
-                      TransactionTemplate tx, Clock clock, PredictionProperties props) {
+                      TransactionTemplate tx, Clock clock, PredictionProperties props,
+                      InputCheckReader inputChecks) {
         this.jobs = jobs;
         this.results = results;
         this.findings = findings;
@@ -94,6 +96,7 @@ public class PredictionService {
         this.tx = tx;
         this.clock = clock;
         this.props = props;
+        this.inputChecks = inputChecks;
     }
 
     @Transactional(readOnly = true)
@@ -313,7 +316,8 @@ public class PredictionService {
                     job.getParams() == null ? Map.of() : json.readValue(job.getParams(), OBJECT_MAP),
                     result == null ? null : result.getInferenceMs(), job.getErrorMessage(),
                     JobFailureReason.parse(job.getErrorMessage()).orElse(null), job.getQueuedAt(), finished,
-                    fs, artifacts(result));
+                    fs, artifacts(result),
+                    result == null ? null : inputChecks.read(job.getId(), result.getSummary()).orElse(null));
         }).toList();
     }
 

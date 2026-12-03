@@ -70,7 +70,8 @@ class PredictionServiceTest {
             mock(ObjectStoragePort.class), JsonMapper.builder().build(), mock(ApplicationEventPublisher.class),
             new TransactionTemplate(mock(PlatformTransactionManager.class)), Clock.fixed(NOW, ZoneOffset.UTC),
             new PredictionProperties(3, List.of(Duration.ofSeconds(30)), Duration.ofMinutes(2), Duration.ofMinutes(20),
-                    Duration.ofMinutes(30), Duration.ofSeconds(15), Duration.ofMinutes(30)));
+                    Duration.ofMinutes(30), Duration.ofSeconds(15), Duration.ofMinutes(30)),
+            new InputCheckReader(JsonMapper.builder().build()));
 
     private final UUID studyId = UUID.randomUUID();
     private final UUID seriesId = UUID.randomUUID();

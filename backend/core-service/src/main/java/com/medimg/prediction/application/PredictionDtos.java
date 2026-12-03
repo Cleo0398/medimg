@@ -53,14 +53,29 @@ public final class PredictionDtos {
     public record ErrorReason(String code, int minutes) {
     }
 
+    public enum InputCheckStatus { OK, WARNING, UNAVAILABLE }
+
+    public enum InputCheckCode { NOT_CHEST_XRAY, LOW_RESOLUTION, TOO_DARK, TOO_BRIGHT }
+
+    /** {@code width} and {@code height} are set for LOW_RESOLUTION only. */
+    public record InputCheckReasonDto(InputCheckCode code, Integer width, Integer height) {
+    }
+
+    /** What the AI's input check found; reasons are in the worker's fixed order, empty unless WARNING. */
+    public record InputCheckDto(InputCheckStatus status, List<InputCheckReasonDto> reasons, String version) {
+    }
+
     /**
      * {@code params} holds the job parameters as given at creation (e.g. {@code threshold}); empty when none.
      * {@code errorReason} is set only for failures with a localised text (else the client shows {@code error}).
+     * {@code inputCheck} is null when the run is not DONE, is not an X-ray model, predates the check, or its stored
+     * value is unreadable.
      */
     public record PredictionDto(UUID jobId, UUID studyId, UUID seriesId, String status, int progress, int attempt,
                                 ModelRef model, Map<String, Object> params, Integer inferenceMs, String error,
                                 ErrorReason errorReason,
-                                Instant queuedAt, Instant finishedAt, List<FindingDto> findings, ArtifactsDto artifacts) {
+                                Instant queuedAt, Instant finishedAt, List<FindingDto> findings, ArtifactsDto artifacts,
+                                InputCheckDto inputCheck) {
     }
 
     /** Why a queued job has not started: {@code waitingForMemory} while a worker holds it for free memory. */
