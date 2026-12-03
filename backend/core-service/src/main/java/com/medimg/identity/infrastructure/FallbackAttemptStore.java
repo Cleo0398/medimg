@@ -78,8 +78,11 @@ public class FallbackAttemptStore implements AttemptStore, DisposableBean {
      */
     private <T> T call(Instant now, Function<AttemptStore, T> operation) {
         Instant at = now != null ? now : lastNow.get();
+        // Only a scheduled probe may switch back to Redis: a call that started before the switch to memory and
+        // succeeds late just returns its answer.
+        boolean probing = inMemory.get();
         boolean tryPrimary;
-        if (!inMemory.get()) {
+        if (!probing) {
             tryPrimary = true;
         } else {
             Instant due = nextProbe.get();
@@ -88,16 +91,17 @@ public class FallbackAttemptStore implements AttemptStore, DisposableBean {
         if (tryPrimary) {
             try {
                 T result = operation.apply(primary);
-                if (inMemory.compareAndSet(true, false)) {
+                if (probing && inMemory.compareAndSet(true, false)) {
                     memory.dropFailureLogs();
                     log.info("Sign-in throttle store reachable again");
                 }
                 return result;
             } catch (RuntimeException e) {
+                // Move the next probe before switching, so no caller in memory mode sees the old due time.
+                nextProbe.set(at.plus(probeInterval));
                 if (inMemory.compareAndSet(false, true)) {
                     log.warn("Sign-in throttle store unreachable, counting in memory ({})", e.getClass().getSimpleName());
                 }
-                nextProbe.set(at.plus(probeInterval));
             }
         }
         return operation.apply(memory);

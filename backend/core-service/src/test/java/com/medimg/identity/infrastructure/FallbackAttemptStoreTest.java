@@ -36,6 +36,8 @@ class FallbackAttemptStoreTest {
         /** When set, an admit of the attempt {@code holdAttempt} waits for this latch (a slow Redis). */
         volatile String holdAttempt;
         final java.util.concurrent.CountDownLatch hold = new java.util.concurrent.CountDownLatch(1);
+        /** Counted down when the held admit has reached Redis and starts to wait. */
+        final java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
 
         private void check() {
             if (failure != null) {
@@ -47,6 +49,7 @@ class FallbackAttemptStoreTest {
         public Admission admit(List<Counter> counters, String attemptId, Instant now) {
             check();
             if (attemptId.equals(holdAttempt)) {
+                entered.countDown();
                 try {
                     hold.await();
                 } catch (InterruptedException e) {
@@ -180,7 +183,7 @@ class FallbackAttemptStoreTest {
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
             java.util.concurrent.Future<?> slow = pool.submit(() -> store.admit(List.of(counter), "slow", now));
-            Thread.sleep(100); // let the first call reach Redis and wait there
+            assertThat(primary.entered.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue(); // it waits in Redis
 
             java.util.concurrent.Future<AttemptStore.Admission> fast = pool.submit(
                     () -> store.admit(List.of(other), "fast", now));
@@ -203,5 +206,31 @@ class FallbackAttemptStoreTest {
         // the next admit comes right after: it must not probe at once
         assertThat(store.admit(List.of(counter), "next", now)).isInstanceOf(Admitted.class);
         assertThat(logs.list.stream().filter(e -> e.getLevel() == Level.INFO)).isEmpty(); // no probe happened
+    }
+
+    @Test
+    void aLateRedisSuccessThatWasNotAProbeDoesNotSwitchBackToRedis() throws Exception {
+        primary.holdAttempt = "slow";
+        Counter other = new Counter("ADDRESS", "throttle:test:" + UUID.randomUUID(), 5, FIFTEEN, FIFTEEN);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(1);
+        try {
+            // started while Redis was believed up, and still waiting there
+            java.util.concurrent.Future<?> slow = pool.submit(() -> store.admit(List.of(counter), "slow", now));
+            assertThat(primary.entered.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            primary.failure = new RedisConnectionFailureException("down");
+            store.admit(List.of(other), "fails", now); // switches to memory
+            primary.failure = null;
+
+            primary.hold.countDown();
+            slow.get(2, java.util.concurrent.TimeUnit.SECONDS); // succeeds late, but was no probe
+
+            assertThat(logs.list.stream().filter(e -> e.getLevel() == Level.INFO)).isEmpty();
+            store.admit(List.of(other), "next", now); // before the next probe: answered from memory
+            assertThat(logs.list.stream().filter(e -> e.getLevel() == Level.INFO)).isEmpty();
+        } finally {
+            primary.hold.countDown();
+            pool.shutdown();
+        }
     }
 }
