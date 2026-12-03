@@ -17,7 +17,9 @@ import com.medimg.annotation.application.AnnotationDtos.MeasurementDto;
 import com.medimg.identity.application.UserRef;
 import com.medimg.imaging.application.ImagingDtos.SeriesRef;
 import com.medimg.imaging.application.ImagingDtos.StudyRef;
+import com.medimg.prediction.application.PredictionDtos.DoneRuns;
 import com.medimg.prediction.application.PredictionDtos.FindingDto;
+import com.medimg.prediction.application.PredictionDtos.InputWarning;
 import com.medimg.prediction.application.PredictionDtos.ModelRef;
 import com.medimg.prediction.application.PredictionDtos.ReviewDto;
 import com.medimg.report.domain.ReportLanguage;
@@ -36,7 +38,7 @@ class ReportComposerTest {
     @Test
     void cxrTechniqueInVietnamese() {
         String technique = composer.technique(ReportTemplate.CXR, ReportLanguage.VI, xray,
-                List.of(new ModelRef("cxr-multilabel", "0.1.0-xrv")));
+                runs(InputWarning.NONE, new ModelRef("cxr-multilabel", "0.1.0-xrv")));
 
         assertThat(technique).isEqualTo("""
                 X-quang ngực, phương thức DX; ảnh 2000 × 2500 px, khoảng cách điểm ảnh 0,14 × 0,14 mm.
@@ -44,8 +46,32 @@ class ReportComposerTest {
     }
 
     @Test
+    void notChestXrayWarningIsNotedRightAfterTheModelLine() {
+        DoneRuns warned = runs(InputWarning.NOT_CHEST_XRAY, new ModelRef("cxr-multilabel", "0.1.0-xrv"));
+
+        assertThat(composer.technique(ReportTemplate.CXR, ReportLanguage.VI, xray, warned)).isEqualTo("""
+                X-quang ngực, phương thức DX; ảnh 2000 × 2500 px, khoảng cách điểm ảnh 0,14 × 0,14 mm.
+                Phân tích hỗ trợ bởi AI: cxr-multilabel 0.1.0-xrv.
+                Kiểm tra ảnh đầu vào của AI: ảnh có thể không phải X-quang ngực. Cần thận trọng khi đọc các phát hiện của AI.""");
+        assertThat(composer.technique(ReportTemplate.CXR, ReportLanguage.EN, xray, warned)).isEqualTo("""
+                Chest radiograph, modality DX; image 2000 × 2500 px, pixel spacing 0.14 × 0.14 mm.
+                AI-assisted analysis: cxr-multilabel 0.1.0-xrv.
+                AI input check: the image may not be a chest X-ray. Read the AI findings with care.""");
+    }
+
+    @Test
+    void qualityWarningIsNotedInBothLanguages() {
+        DoneRuns warned = runs(InputWarning.QUALITY, new ModelRef("cxr-multilabel", "0.1.0-xrv"));
+
+        assertThat(composer.technique(ReportTemplate.CXR, ReportLanguage.EN, xray, warned))
+                .endsWith("\nAI input check: image quality may affect the AI findings.");
+        assertThat(composer.technique(ReportTemplate.CXR, ReportLanguage.VI, xray, warned)).endsWith(
+                "\nKiểm tra ảnh đầu vào của AI: chất lượng ảnh có thể ảnh hưởng đến các phát hiện của AI.");
+    }
+
+    @Test
     void ctTechniqueInEnglishWithoutAi() {
-        String technique = composer.technique(ReportTemplate.CT, ReportLanguage.EN, ct, List.of());
+        String technique = composer.technique(ReportTemplate.CT, ReportLanguage.EN, ct, runs(InputWarning.NONE));
 
         assertThat(technique).isEqualTo("""
                 Computed tomography, modality CT; volume 512 × 512 × 301 voxels, voxel spacing 0.78 × 0.78 × 1.5 mm.
@@ -56,7 +82,7 @@ class ReportComposerTest {
     void uncalibratedImageIsMeasuredInPixels() {
         StudyRef png = study("IMAGE_2D", null, List.of(300, 300, 1), null);
 
-        assertThat(composer.technique(ReportTemplate.CXR, ReportLanguage.EN, png, List.of()))
+        assertThat(composer.technique(ReportTemplate.CXR, ReportLanguage.EN, png, runs(InputWarning.NONE)))
                 .startsWith("Chest radiograph, modality unknown; image 300 × 300 px, no pixel spacing, measurements in px.");
     }
 
@@ -204,5 +230,9 @@ class ReportComposerTest {
     private static AnnotationDto annotation(String kind, String label, String note, MeasurementDto measurement) {
         return new AnnotationDto(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), kind, null, label, note,
                 measurement, DOCTOR, SIGNED, SIGNED, 0);
+    }
+
+    private static DoneRuns runs(InputWarning warning, ModelRef... models) {
+        return new DoneRuns(List.of(models), warning);
     }
 }

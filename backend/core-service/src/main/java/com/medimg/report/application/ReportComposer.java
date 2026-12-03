@@ -13,7 +13,9 @@ import com.medimg.annotation.application.AnnotationDtos.AnnotationDto;
 import com.medimg.annotation.application.AnnotationDtos.MeasurementDto;
 import com.medimg.imaging.application.ImagingDtos.SeriesRef;
 import com.medimg.imaging.application.ImagingDtos.StudyRef;
+import com.medimg.prediction.application.PredictionDtos.DoneRuns;
 import com.medimg.prediction.application.PredictionDtos.FindingDto;
+import com.medimg.prediction.application.PredictionDtos.InputWarning;
 import com.medimg.prediction.application.PredictionDtos.ModelRef;
 import com.medimg.report.domain.ReportLanguage;
 import com.medimg.report.domain.ReportTemplate;
@@ -35,15 +37,21 @@ class ReportComposer {
         this.messages = messages;
     }
 
-    /** The template's technique line from the study's metadata, then the AI models (code and version) that ran. */
-    String technique(ReportTemplate template, ReportLanguage language, StudyRef study, List<ModelRef> models) {
+    /**
+     * The template's technique line from the study's metadata, then the AI models (code and version) that ran and, when
+     * the AI's input check warned about a run, one note line.
+     */
+    String technique(ReportTemplate template, ReportLanguage language, StudyRef study, DoneRuns runs) {
+        List<ModelRef> models = runs.models();
         Locale locale = language.locale();
         SeriesRef series = study.series().getFirst();
         String modality = study.modality() == null ? msg(locale, "modality.unknown") : study.modality();
         String ai = models.isEmpty() ? msg(locale, "technique.noAi") : msg(locale, "technique.ai",
                 models.stream().map(m -> m.code() + " " + m.version()).collect(Collectors.joining(", ")));
-        return msg(locale, "technique." + template.name(), modality, size(locale, series), spacing(locale, series))
+        String text = msg(locale, "technique." + template.name(), modality, size(locale, series), spacing(locale, series))
                 + "\n" + ai;
+        return runs.inputWarning() == InputWarning.NONE ? text
+                : text + "\n" + msg(locale, "technique.inputCheck." + runs.inputWarning().name());
     }
 
     /**

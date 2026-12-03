@@ -20,6 +20,13 @@ public final class PredictionDtos {
     public record ModelRef(String code, String version) {
     }
 
+    /** What the AI's input check says about the runs of a study, for the report: the worst warning wins. */
+    public enum InputWarning { NONE, QUALITY, NOT_CHEST_XRAY }
+
+    /** The models of a study's DONE runs and the input warning over those runs. */
+    public record DoneRuns(List<ModelRef> models, InputWarning inputWarning) {
+    }
+
     /**
      * A finding of the AI ({@code source} AI) or added by a doctor (MANUAL). {@code confidence} is null for
      * segmentation and manual findings, {@code volumeMl} (segmented volume) for 2D and manual ones. {@code review} is

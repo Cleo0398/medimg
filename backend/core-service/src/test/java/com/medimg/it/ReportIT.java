@@ -297,6 +297,33 @@ class ReportIT extends IntegrationTest {
                 """, Long.class, draft.get("id").asString()) == 1);
     }
 
+    @Test
+    void aWarnedRunIsNotedInTheDraftTechniqueButNeverInASignedReport() throws Exception {
+        String doctor = login("doctor");
+        JsonNode patient = post("/patients", doctor, Map.of("birthYear", 1970, "sex", "M")).body();
+        String[] study = uploadStudy(doctor, patient.get("id").asString());
+        warnedPrediction(doctor, study, "{\"code\":\"NOT_CHEST_XRAY\"},{\"code\":\"TOO_DARK\"}");
+
+        JsonNode draft = post("/studies/" + study[0] + "/reports", doctor, Map.of("language", "en")).body();
+        assertThat(draft.get("technique").asString()).endsWith(
+                "AI input check: the image may not be a chest X-ray. Read the AI findings with care.");
+        String path = "/reports/" + draft.get("id").asString();
+
+        Response signed = post(path + "/finalize", doctor, Map.of("rowVersion", draft.get("rowVersion").asLong()));
+        assertThat(signed.status()).isEqualTo(200);
+        warnedPrediction(doctor, study, "{\"code\":\"TOO_BRIGHT\"}");
+        assertThat(get(path, doctor).body().get("technique").asString()).isEqualTo(draft.get("technique").asString());
+    }
+
+    private void warnedPrediction(String token, String[] study, String reasonsJson) {
+        String jobId = post("/predictions", token, Map.of("studyId", study[0], "seriesId", study[1],
+                "modelCode", "cxr-multilabel")).body().get("jobId").asString();
+        workerResult(jobId, 1, "DONE", Map.of("payload", "{\"inferenceMs\":100,\"findings\":[],"
+                + "\"inputCheck\":{\"status\":\"WARNING\",\"reasons\":[" + reasonsJson + "],\"score\":0.1,\"version\":\"1\"}}"));
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> "DONE".equals(get("/predictions/" + jobId, token).body().get("status").asString()));
+    }
+
     private void review(String token, JsonNode finding, Map<String, Object> body) {
         assertThat(call("PATCH", "/findings/" + finding.get("id").asString() + "/review", token, body, Map.of())
                 .status()).isEqualTo(200);
