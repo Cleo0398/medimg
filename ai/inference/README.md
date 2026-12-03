@@ -357,17 +357,18 @@ decimals. A change to a threshold, a signal or the statistics bumps `INPUT_CHECK
 - The three samples: sample 25 scores 1.878 (98.3rd percentile on the threshold split), sample 45 scores 1.093,
   sample 190 scores 0.827. All OK.
 - Calibration NIH images: 12 of 12 OK.
-- Non-NIH chest X-rays from Wikimedia Commons: 0 of 10 warned, scores 1.240 to 2.167.
+- Non-NIH chest X-rays from Wikimedia Commons: 0 of 10 warned, scores 1.203 to 2.080.
 - Non-chest images: every one was warned. These are photos, CT slices, screenshots, scikit-image images and synthetic
   images. The lowest fresh non-chest score is 3.060, a margin of 1.22 over the threshold (3.060 / 2.5).
-- The two Wikimedia screenshots scored 8.886 and 5.669 in calibration run 1.
+- On the original files, the two Wikimedia screenshots score 9.111 (TECOC) and 5.669 (Emacs).
 
 ### Known limits
 
-- Inverted X-rays are warned.
+- Inverted X-rays are warned (score 3.320).
 - A tight crop can be warned. Sample 25 cropped to 3:4 scores 2.633 and is warned. Samples 45 and 190 cropped pass.
-- Radiographs of other body parts may pass or be warned. A knee (3.125) and a hand (3.500) were warned, but a skull
-  radiograph scored 2.453 and passed.
+- Rotated 90 degrees (2.169) and downscaled (1.847) X-rays pass.
+- Radiographs of other body parts may pass or be warned. A knee (3.122) and a hand (3.501) were warned, but a skull
+  radiograph scored 2.454 and passed.
 - A photo within about 10% of the threshold may pass.
 - Colour is not a signal, because uploads are converted to greyscale.
 - The DICOM `BodyPartExamined` tag is not used.
@@ -378,7 +379,13 @@ decimals. A change to a threshold, a signal or the statistics bumps `INPUT_CHECK
 The check adds no model and no new weights. It adds one committed statistics file, `worker/pipelines/cxr_feature_stats.npz`
 (0.67 MB), which holds numbers only.
 
-<!-- cost: filled from CI -->
+Measured on the X-ray job, from the final CI run on the Commons originals (run 47053955113):
+
+- Time: +0.00 s per X-ray job. The job takes 0.30 s with and without the check (median of 5 runs, 3 CPUs).
+- Memory: +0 MB anonymous and +1 MB file-backed.
+- Image: the ai-worker image is 939.2 MB on `dev` and 939.8 MB with the check (+0.6 MB).
+- No download at run time.
+- No extra model and no new weights.
 
 ### Attribution
 
