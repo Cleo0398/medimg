@@ -19,6 +19,9 @@ class ThrottleStoreConfig {
         if (!(bootConnection instanceof LettuceConnectionFactory lettuce)) {
             throw new IllegalStateException("The sign-in throttle needs the Lettuce Redis client");
         }
+        if (lettuce.getSentinelConfiguration() != null || lettuce.getClusterConfiguration() != null) {
+            throw new IllegalStateException("The sign-in throttle supports a standalone Redis only");
+        }
         RedisAttemptStore redis = new RedisAttemptStore(lettuce.getStandaloneConfiguration(), lettuce.isUseSsl(),
                 properties.redisTimeout());
         return new FallbackAttemptStore(redis, new InMemoryAttemptStore(properties.memoryMaxKeys()),

@@ -33,6 +33,9 @@ class FallbackAttemptStoreTest {
     private static final class FakePrimary implements AttemptStore {
         final InMemoryAttemptStore real = new InMemoryAttemptStore(1000);
         RuntimeException failure;
+        /** When set, an admit of the attempt {@code holdAttempt} waits for this latch (a slow Redis). */
+        volatile String holdAttempt;
+        final java.util.concurrent.CountDownLatch hold = new java.util.concurrent.CountDownLatch(1);
 
         private void check() {
             if (failure != null) {
@@ -43,6 +46,13 @@ class FallbackAttemptStoreTest {
         @Override
         public Admission admit(List<Counter> counters, String attemptId, Instant now) {
             check();
+            if (attemptId.equals(holdAttempt)) {
+                try {
+                    hold.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             return real.admit(counters, attemptId, now);
         }
 
@@ -161,5 +171,37 @@ class FallbackAttemptStoreTest {
             failOnce();
         }
         assertThat(store.admit(List.of(counter), "z", now)).isInstanceOf(Admitted.class);
+    }
+
+    @Test
+    void aSlowRedisCallDoesNotHoldUpOtherCallers() throws Exception {
+        primary.holdAttempt = "slow";
+        Counter other = new Counter("ADDRESS", "throttle:test:" + UUID.randomUUID(), 5, FIFTEEN, FIFTEEN);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<?> slow = pool.submit(() -> store.admit(List.of(counter), "slow", now));
+            Thread.sleep(100); // let the first call reach Redis and wait there
+
+            java.util.concurrent.Future<AttemptStore.Admission> fast = pool.submit(
+                    () -> store.admit(List.of(other), "fast", now));
+
+            assertThat(fast.get(500, java.util.concurrent.TimeUnit.MILLISECONDS)).isInstanceOf(Admitted.class);
+            assertThat(slow.isDone()).isFalse();
+        } finally {
+            primary.hold.countDown();
+            pool.shutdown();
+        }
+    }
+
+    @Test
+    void aFailedReleaseMovesTheNextProbeSoTheNextAdmitDoesNotPayAnotherTimeout() {
+        failOnce();
+        primary.failure = new RedisConnectionFailureException("down");
+        store.release(List.of(counter), "x", Set.of()); // Redis was still believed up: this call fails and switches
+        primary.failure = null;
+
+        // the next admit comes right after: it must not probe at once
+        assertThat(store.admit(List.of(counter), "next", now)).isInstanceOf(Admitted.class);
+        assertThat(logs.list.stream().filter(e -> e.getLevel() == Level.INFO)).isEmpty(); // no probe happened
     }
 }
