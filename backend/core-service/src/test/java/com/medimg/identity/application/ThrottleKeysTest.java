@@ -84,10 +84,15 @@ class ThrottleKeysTest {
         ThrottleKeys keys = new ThrottleKeys(props(randomSecret(40)));
         UUID id = UUID.randomUUID();
 
-        assertThat(keys.account("doctor")).matches("throttle:login:acct:[0-9a-f]{32}");
-        assertThat(keys.address("203.0.113.7")).matches("throttle:login:addr:[0-9a-f]{32}");
-        assertThat(keys.accountAddress("doctor", "203.0.113.7")).matches("throttle:login:acct-addr:[0-9a-f]{32}");
-        assertThat(keys.passwordChange(id)).matches("throttle:pwd:[0-9a-f]{32}");
+        assertThat(keys.account("doctor")).matches(hashedKey("login:acct"));
+        assertThat(keys.address("203.0.113.7")).matches(hashedKey("login:addr"));
+        assertThat(keys.accountAddress("doctor", "203.0.113.7")).matches(hashedKey("login:acct-addr"));
+        assertThat(keys.passwordChange(id)).matches(hashedKey("pwd"));
+    }
+
+    /** The pattern of a key: the scope prefix, then 32 hex characters of the hash. */
+    private static String hashedKey(String scope) {
+        return "throttle:" + scope + ":[0-9a-f]{32}";
     }
 
     @Test
