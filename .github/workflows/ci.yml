@@ -29,6 +29,7 @@ jobs:
       ai-worker: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.ai-worker == 'true' }}
       frontend: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.frontend == 'true' }}
       tools: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.tools == 'true' }}
+      repo-config: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.repo-config == 'true' }}
       stack: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.stack == 'true' }}
       samples: ${{ steps.filter.outputs.samples == 'true' }}
       input-check: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.input-check == 'true' }}
@@ -58,6 +59,8 @@ jobs:
             tools:
               - tools/**
               - .github/workflows/ci.yml
+            repo-config:
+              - .github/**
             samples:
               - tools/fetch_samples.py
               - ai/inference/worker/pipelines/**
@@ -434,6 +437,19 @@ jobs:
       - run: pipx run ruff==0.17.6 check . && pipx run ruff==0.17.6 format --check .
       - name: Unit tests (standard library only)
         run: python -m unittest discover -s tests -v
+
+  # Schema check of the GitHub config files: a typo in dependabot.yml or a workflow would otherwise
+  # only show up when GitHub fails to read it.
+  repo-config:
+    needs: changes
+    if: needs.changes.outputs.repo-config == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Dependabot config
+        run: pipx run check-jsonschema==0.40.0 --builtin-schema vendor.dependabot .github/dependabot.yml
+      - name: Workflows
+        run: pipx run check-jsonschema==0.40.0 --builtin-schema vendor.github-workflows .github/workflows/*.yml
 
   frontend:
     needs: changes
