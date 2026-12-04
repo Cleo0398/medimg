@@ -41,23 +41,25 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   const jobId = new URL(page.url()).searchParams.get('job') ?? '';
   expect(jobId).toMatch(/^[0-9a-f-]{36}$/);
   const studyId = /\/studies\/([0-9a-f-]{36})/.exec(page.url())?.[1] ?? '';
-  const [runResponse, runsResponse] = await Promise.all([
-    page.waitForResponse((r) => r.url().endsWith(`/api/v1/predictions/${jobId}`) && r.ok()),
-    page.waitForResponse(
-      (r) => r.url().endsWith(`/api/v1/studies/${studyId}/predictions`) && r.ok(),
-    ),
+  type Check = { status: string; reasons: Array<{ code: string }>; version: string };
+  // Read each body the moment its response arrives: after the next await Chromium may have
+  // dropped it ("No resource with given identifier found"), e.g. when the page refetches the URL.
+  const [run, runs] = await Promise.all([
+    page
+      .waitForResponse((r) => r.url().endsWith(`/api/v1/predictions/${jobId}`) && r.ok())
+      .then((r) => r.json() as Promise<{ status: string; inputCheck: Check | null }>),
+    page
+      .waitForResponse((r) => r.url().endsWith(`/api/v1/studies/${studyId}/predictions`) && r.ok())
+      .then((r) => r.json() as Promise<Array<{ jobId: string; inputCheck: Check | null }>>),
     page.reload(),
   ]);
-  type Check = { status: string; reasons: Array<{ code: string }>; version: string };
   const expectWarned = (check: Check | null | undefined) => {
     expect(check?.status).toBe('WARNING');
     expect(check?.reasons.map((r) => r.code)).toEqual(['NOT_CHEST_XRAY']);
     expect(check?.version).toBe('1');
   };
-  const run = (await runResponse.json()) as { status: string; inputCheck: Check | null };
   expect(run.status).toBe('DONE');
   expectWarned(run.inputCheck);
-  const runs = (await runsResponse.json()) as Array<{ jobId: string; inputCheck: Check | null }>;
   expectWarned(runs.find((r) => r.jobId === jobId)?.inputCheck);
 
   // The panel says so above the findings, which are still there; the history carries the tag.
