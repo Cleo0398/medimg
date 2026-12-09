@@ -62,19 +62,33 @@ CT_FRONT = (
 )
 CXR_SECTIONS = [*SECTIONS[:5], "Input check", *SECTIONS[5:]]
 JSON = {
-    "cxr-multilabel": {
-        "version": "0.1.0-xrv",
-        "pins": ["torchxrayvision==1.5.7"],
-        "inputCheckVersion": "1",
-        "featDistMax": 2.5,
-        "labelCount": 3,
-    },
-    "ct-totalseg": {
-        "version": "2.18.0-fast",
-        "pins": ["TotalSegmentator==2.18.0", "nnunetv2==2.8.1"],
-        "labelCount": 2,
-    },
+    "githubBase": "https://example.test/",
+    "cards": [
+        {
+            "code": "cxr-multilabel",
+            "version": "0.1.0-xrv",
+            "pins": ["torchxrayvision==1.5.7"],
+            "card": "ai/model-cards/cxr-multilabel.md",
+            "inputCheck": {"version": "1", "featDistMax": 2.5},
+            "labelCount": 3,
+        },
+        {
+            "code": "ct-totalseg",
+            "version": "2.18.0-fast",
+            "pins": ["TotalSegmentator==2.18.0", "nnunetv2==2.8.1"],
+            "card": "ai/model-cards/ct-totalseg.md",
+            "labelCount": 2,
+        },
+    ],
 }
+
+
+def facts_with(code: str, **changes: object) -> dict:
+    facts = json.loads(json.dumps(JSON))
+    for entry in facts["cards"]:
+        if entry["code"] == code:
+            entry.update(changes)
+    return facts
 
 
 class CheckModelCards(unittest.TestCase):
@@ -159,26 +173,25 @@ class CheckModelCards(unittest.TestCase):
         self.assert_red("feat_dist_max vs FEAT_DIST_MAX")
 
     def test_json_drift(self) -> None:
-        for field, value, needle in (
-            ("version", "9.9.9", "cxr-multilabel version"),
-            ("pins", ["torchxrayvision==1.0.0"], "cxr-multilabel pins"),
-            ("inputCheckVersion", "7", "inputCheckVersion"),
-            ("featDistMax", 9.0, "featDistMax"),
+        for change, needle in (
+            ({"version": "9.9.9"}, "cxr-multilabel version"),
+            ({"pins": ["torchxrayvision==1.0.0"]}, "cxr-multilabel pins"),
+            ({"inputCheck": {"version": "7", "featDistMax": 2.5}}, "inputCheck.version"),
+            ({"inputCheck": {"version": "1", "featDistMax": 9.0}}, "inputCheck.featDistMax"),
+            ({"card": "ai/model-cards/other.md"}, "cxr-multilabel card path"),
         ):
-            with self.subTest(field=field):
-                facts = json.loads(json.dumps(JSON))
-                facts["cxr-multilabel"][field] = value
+            with self.subTest(change=change):
+                facts = facts_with("cxr-multilabel", **change)
                 self.write("frontend/src/features/about/modelCards.json", json.dumps(facts))
                 self.assert_red(needle)
 
     def test_json_missing_or_extra_code(self) -> None:
-        facts = {"cxr-multilabel": JSON["cxr-multilabel"], "other": {"version": "1"}}
+        facts = {"cards": [JSON["cards"][0], {"code": "other", "version": "1"}]}
         self.write("frontend/src/features/about/modelCards.json", json.dumps(facts))
         self.assert_red("ct-totalseg: missing", "other: has no card")
 
     def test_count_must_match_the_seed_labels(self) -> None:
-        facts = json.loads(json.dumps(JSON))
-        facts["ct-totalseg"]["labelCount"] = 21
+        facts = facts_with("ct-totalseg", labelCount=21)
         self.write("frontend/src/features/about/modelCards.json", json.dumps(facts))
         self.assert_red("ct-totalseg labelCount vs Flyway seed labels")
 

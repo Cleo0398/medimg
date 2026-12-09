@@ -120,8 +120,8 @@ def about_facts(root: Path) -> dict[str, dict] | None:
     path = root / "frontend/src/features/about/modelCards.json"
     if not path.exists():
         return None
-    data = json.loads(path.read_text("utf-8"))
-    return {e["code"]: e for e in data} if isinstance(data, list) else data
+    cards = json.loads(path.read_text("utf-8"))["cards"]
+    return {entry["code"]: entry for entry in cards}
 
 
 def check(root: Path = ROOT) -> list[str]:
@@ -182,18 +182,25 @@ def check(root: Path = ROOT) -> list[str]:
                 sorted(pins),
                 sorted(p.strip() for p in (entry.get("pins") or [])),
             )
+            expect(
+                "modelCards.json",
+                f"{code} card path",
+                f"ai/model-cards/{card.name}",
+                entry.get("card"),
+            )
             if has_check:
+                shown = entry.get("inputCheck") or {}
                 expect(
                     "modelCards.json",
-                    f"{code} inputCheckVersion",
+                    f"{code} inputCheck.version",
                     meta["input_check_version"],
-                    entry.get("inputCheckVersion"),
+                    shown.get("version"),
                 )
                 expect(
                     "modelCards.json",
-                    f"{code} featDistMax",
+                    f"{code} inputCheck.featDistMax",
                     meta.get("feat_dist_max"),
-                    entry.get("featDistMax"),
+                    shown.get("featDistMax"),
                 )
             if "labelCount" in entry:  # counts shown on the page must match the seed's labels
                 expect(
