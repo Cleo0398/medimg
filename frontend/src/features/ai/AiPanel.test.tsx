@@ -581,6 +581,94 @@ describe('AiPanel', () => {
     });
   });
 
+  describe('model card link', () => {
+    const OTHER_JOB_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+
+    function serve(runs: PredictionDto[]) {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json(runs)),
+        ...runs.map((r) => mock.get(`${API}/predictions/${r.jobId}`, () => HttpResponse.json(r))),
+      );
+    }
+
+    const linkName = 'Model card (opens in a new tab)';
+
+    afterEach(async () => {
+      await i18n.changeLanguage('en');
+    });
+
+    it('sits in the run details next to code@version and opens the card in a new tab', async () => {
+      serve([donePrediction]);
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const details = await screen.findByTestId('run-details');
+      const link = await within(details).findByRole('link', { name: linkName });
+      expect(link).toHaveAttribute('href', '/about#cxr-multilabel');
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      expect(link.parentElement).toHaveTextContent('cxr-multilabel@0.1.0-xrv');
+    });
+
+    it('sits beside the history row button, never inside it, one per run', async () => {
+      const second = {
+        ...donePrediction,
+        jobId: OTHER_JOB_ID,
+        queuedAt: '2026-11-20T09:10:00Z',
+      };
+      serve([donePrediction, second]);
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      await screen.findByTestId('run-details');
+      const rows = Array.from(document.querySelectorAll('.run-history__item'));
+      expect(rows).toHaveLength(2);
+      for (const row of rows) {
+        const button = row.querySelector('button.run-history__select') as HTMLElement;
+        const link = within(row as HTMLElement).getByRole('link', { name: linkName });
+        expect(button.contains(link)).toBe(false);
+        expect(link.parentElement).toBe(button.parentElement);
+        expect(button.nextElementSibling).toBe(link);
+      }
+    });
+
+    it('does not select the row when the link is used', async () => {
+      const user = userEvent.setup();
+      const second = { ...donePrediction, jobId: OTHER_JOB_ID, queuedAt: '2026-11-20T09:10:00Z' };
+      serve([donePrediction, second]);
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+      await screen.findByTestId('run-details');
+
+      const row = document.querySelectorAll('.run-history__item')[1] as HTMLElement;
+      const link = within(row).getByRole('link', { name: linkName });
+      link.addEventListener('click', (e) => e.preventDefault());
+      await user.click(link);
+
+      expect(row.querySelector('button')).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('shows nothing for a model without a card', async () => {
+      const unknown = { ...donePrediction, model: { code: 'unknown-model', version: '1.0' } };
+      serve([unknown]);
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const details = await screen.findByTestId('run-details');
+      expect(within(details).getByText(/unknown-model@1.0/)).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Model card/ })).not.toBeInTheDocument();
+    });
+
+    it('keeps the English visible text and the Vietnamese new-tab note in Vietnamese', async () => {
+      await i18n.changeLanguage('vi');
+      serve([donePrediction]);
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const details = await screen.findByTestId('run-details');
+      expect(
+        await within(details).findByRole('link', { name: 'Model card (mở trong thẻ mới)' }),
+      ).toBeInTheDocument();
+    });
+  });
+
   describe('image input check', () => {
     const OTHER_JOB_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
     const notChest = [{ code: 'NOT_CHEST_XRAY' as const, width: null, height: null }];

@@ -23,6 +23,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorMessage } from '@/api/problem';
 import type { CreatePredictionResponse, InputType, PredictionDto, Uuid } from '@/api/types';
+import { ModelCardLink } from '@/features/about/ModelCardLink';
 import { useCan } from '@/features/auth/permissions';
 import { ManualFindings, type SelectedAnnotation } from '@/features/review/ManualFindings';
 import { PausedNote } from '@/features/workers/PausedNote';
@@ -281,10 +282,13 @@ function RunDetails({
     <div className="run-details" data-testid="run-details">
       <div className="run-details__head">
         <PredictionStatusTag status={p.status} />
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {p.model.code}@{p.model.version}
-          {p.attempt > 1 ? ` · ${t('ai.attempt', { n: p.attempt })}` : ''}
-        </Typography.Text>
+        <span className="run-details__model">
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {p.model.code}@{p.model.version}
+            {p.attempt > 1 ? ` · ${t('ai.attempt', { n: p.attempt })}` : ''}
+          </Typography.Text>
+          <ModelCardLink code={p.model.code} />
+        </span>
       </div>
 
       {active && (
@@ -459,6 +463,7 @@ function RunHistory({ runs, loading, selectedJobId, onSelect }: RunHistoryProps)
                 {summary ? ` · ${summary}` : ''}
               </span>
             </button>
+            <ModelCardLink code={r.model.code} />
           </List.Item>
         );
       }}

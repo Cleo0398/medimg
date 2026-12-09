@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { useAuthStore } from '@/features/auth/authStore';
@@ -66,5 +66,20 @@ describe('AppLayout', () => {
     await user.click(screen.getByRole('button', { name: 'Account menu' }));
     await user.click(await screen.findByText('Change password'));
     expect(await screen.findByTestId('location')).toHaveTextContent('/account/password');
+  });
+
+  it('lists About between Change password and Log out, and opens it in the same tab', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    renderWithProviders(<AppLayout />, { route: '/cases' });
+
+    await user.click(screen.getByRole('button', { name: 'Account menu' }));
+    await screen.findByText('Log out', { selector: '.ant-dropdown *' });
+    const menu = within(document.querySelector('.ant-dropdown') as HTMLElement);
+    const items = menu.getAllByRole('menuitem').map((i) => i.textContent);
+    expect(items).toEqual(['Change password', 'About', 'Log out']);
+
+    await user.click(menu.getByText('About'));
+    expect(await screen.findByTestId('location')).toHaveTextContent('/about');
   });
 });

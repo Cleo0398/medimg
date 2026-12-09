@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { http as mock, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '@/features/auth/authStore';
 import {
   admin,
@@ -72,5 +72,16 @@ describe('app routes', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
     renderApp('/account/password');
     expect(await screen.findByRole('heading', { name: /Change password/ })).toBeInTheDocument();
+  });
+});
+
+describe('the About route', () => {
+  it('opens signed out, without sending the user to sign in', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const router = renderApp('/about#data');
+
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('About MedImg');
+    expect(router.state.location.pathname).toBe('/about');
+    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();
   });
 });

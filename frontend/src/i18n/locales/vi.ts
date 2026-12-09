@@ -12,8 +12,124 @@ export const vi = {
     next: 'Tiếp tục',
     none: '—',
     unexpectedError: 'Có lỗi xảy ra. Vui lòng thử lại.',
+    opensInNewTab: '(mở trong thẻ mới)',
     goHome: 'Về trang chính',
     reload: 'Tải lại trang',
+  },
+  about: {
+    title: 'Giới thiệu MedImg',
+    skip: 'Chuyển đến nội dung chính',
+    navLabel: 'Trong trang này',
+    nav: {
+      what: 'MedImg là gì',
+      models: 'Các mô hình AI',
+      data: 'Dữ liệu và giấy phép',
+    },
+    backToApp: 'Quay lại MedImg',
+    modelCard: 'Model card',
+    cardLink: 'Model card đầy đủ (GitHub)',
+    what: {
+      lead: 'Chỉ là bản demo nghiên cứu.',
+      body: 'MedImg là bản demo phục vụ nghiên cứu và học tập. Kết quả AI không phải là chẩn đoán, và MedImg không phải là thiết bị y tế. Mọi kết quả cần được bác sĩ có chuyên môn kiểm tra.',
+    },
+    models: {
+      intro:
+        'Đây là các mô hình AI mà MedImg đang chạy. Mỗi phần tóm tắt theo model card đầy đủ của mô hình đó.',
+    },
+    label: {
+      use: 'Mục đích sử dụng',
+      inputs: 'Đầu vào',
+      outputs: 'Đầu ra',
+      inputCheck: 'Kiểm tra ảnh đầu vào',
+      training: 'Dữ liệu huấn luyện',
+      licence: 'Giấy phép',
+      limits: 'Giới hạn đã biết',
+      source: 'Nguồn',
+      terms: 'Điều khoản',
+      citation: 'Trích dẫn',
+      labels: 'Nhãn',
+      ack: 'Ghi nhận',
+      mirror: 'Bản sao dùng để tải',
+      note: 'Ghi chú',
+      usedFor: 'Dùng cho',
+    },
+    cxr: {
+      name: 'Mô hình phân loại X-quang ngực',
+      use: 'Bản demo phục vụ nghiên cứu và học tập, đọc một phim X-quang ngực và chấm điểm {{labelCount}} phát hiện. Đây là ý kiến tham khảo thứ hai cho bác sĩ xem ảnh trong demo, không phải chẩn đoán.',
+      inputs:
+        'Một phim X-quang ngực thẳng (PNG, JPEG hoặc DICOM), tối đa 50 MB, mỗi cạnh ít nhất 256 px. Ảnh được thu nhỏ cho vừa khung 224 x 224 px.',
+      outputs:
+        'Điểm từ 0 đến 1 cho từng phát hiện trong {{labelCount}} phát hiện, cao nhất trước (ứng dụng hiển thị dưới dạng phần trăm). {{threshold}} xấp xỉ ngưỡng vận hành của mô hình với phát hiện đó; điểm số không phải là khả năng phát hiện đó có thật. Với tối đa {{maxHeatmaps}} phát hiện đạt từ {{threshold}}, bản đồ nhiệt Grad-CAM cho thấy vùng mô hình đã chú ý.',
+      inputCheck:
+        'Ứng dụng cũng kiểm tra xem ảnh có giống một phim X-quang ngực dùng được không và cảnh báo nếu không; kết quả vẫn được hiển thị.',
+      training:
+        'Do TorchXRayVision huấn luyện trên nhiều bộ dữ liệu X-quang ngực (NIH ChestX-ray14, PadChest, CheXpert, MIMIC-CXR, Google, OpenI, RSNA). Một số bộ dữ liệu huấn luyện chỉ được dùng cho nghiên cứu.',
+      licence: 'Mã thư viện theo Apache-2.0. Giấy phép của bộ trọng số: nguồn không nêu rõ.',
+      limit1: 'Chỉ dành cho X-quang ngực thẳng của người lớn.',
+      limit2: 'Nhãn huấn luyện được trích từ văn bản báo cáo nên không phải chẩn đoán đã xác nhận.',
+      limit3: 'Bản đồ nhiệt cho thấy nơi mô hình chú ý, không phải đường viền tổn thương.',
+      limit4: 'Điểm số chưa được hiệu chỉnh theo bất kỳ quần thể địa phương nào.',
+      limit5: 'MedImg chưa đánh giá độ chính xác chẩn đoán của mô hình này.',
+    },
+    ct: {
+      name: 'Phân đoạn cơ quan trên CT',
+      use: 'Bản demo phục vụ nghiên cứu và học tập về tự động phân đoạn cơ quan trên phim CT: xem cơ quan ở dạng 3D và thể tích. Đây là ý kiến tham khảo thứ hai cho bác sĩ xem ảnh trong demo, không phải chẩn đoán.',
+      inputs:
+        'Một khối CT: tệp NIfTI, hoặc tệp ZIP chứa chuỗi DICOM hoặc các lát ảnh, tối đa 500 MB và ít nhất {{minSlices}} lát.',
+      outputs:
+        'Một bản đồ nhãn 3D và một mô hình 3D cho mỗi cấu trúc trong {{structureCount}} cấu trúc, cùng thể tích (ml) của từng cấu trúc. Cấu trúc dưới {{minVolumeMl}} ml bị loại bỏ. Mô hình chạy ở chế độ nhanh 3 mm.',
+      training:
+        'Theo nguồn gốc, TotalSegmentator được huấn luyện trên nhiều loại ảnh CT và MR. Bộ CT huấn luyện công khai theo CC BY 4.0.',
+      licence:
+        'Mã thư viện theo Apache-2.0. Với nhiệm vụ “total”, mà MedImg chạy ở chế độ nhanh 3 mm, nguồn gốc nêu:',
+      licenceGloss: 'Được cung cấp công khai cho mọi mục đích sử dụng (giấy phép Apache-2.0).',
+      limit1: 'Chế độ nhanh 3 mm: kém chính xác hơn mô hình đầy đủ.',
+      limit2:
+        '{{upstreamClassCount}} lớp được gộp thành {{structureCount}} và cấu trúc dưới {{minVolumeMl}} ml bị loại bỏ.',
+      limit3: 'Chỉ phân đoạn cơ quan, không phát hiện bệnh hay tổn thương.',
+      limit4: 'Trên CPU laptop, một ca mất vài phút.',
+      limit5: 'Thể tích phụ thuộc vào trường nhìn của phim.',
+    },
+    data: {
+      intro:
+        'Đây là nguồn của các ảnh mẫu và của số liệu thống kê mà bước kiểm tra ảnh đầu vào dùng. Điều khoản được trích nguyên văn từ nguồn.',
+      nih: {
+        name: 'NIH ChestX-ray14 (ảnh X-quang mẫu)',
+        usedFor: 'Các ảnh X-quang ngực mẫu và số liệu thống kê của bước kiểm tra ảnh đầu vào.',
+        termsGloss:
+          'Không có hạn chế nào về việc sử dụng ảnh X-quang ngực của NIH. Tuy nhiên, bộ dữ liệu có các yêu cầu ghi nguồn sau:',
+        ackGloss:
+          'Nêu liên kết tới trang tải của NIH, trích dẫn bài báo CVPR 2017 và ghi nhận NIH Clinical Center là nơi cung cấp dữ liệu.',
+        note: 'Các điều khoản trên được trích từ trang mô tả bộ dữ liệu của bản sao nơi lấy các ảnh mẫu. Trường siêu dữ liệu của chính bản sao này ghi “license: unknown”.',
+        labelsGloss:
+          'Nhãn bệnh được một chương trình trích từ văn bản báo cáo và dự kiến đạt độ chính xác trên 90%.',
+      },
+      ts: {
+        name: 'Tập con của bộ dữ liệu TotalSegmentator (ảnh CT mẫu)',
+        usedFor: 'Các ảnh CT mẫu.',
+        termsGloss: 'Giấy phép ghi trên trang dữ liệu: Creative Commons Ghi công 4.0 Quốc tế.',
+        ack: 'Tác giả ghi trên trang dữ liệu: Jakob Wasserthal. CC BY 4.0 yêu cầu ghi nguồn.',
+      },
+      stats: {
+        name: 'Số liệu thống kê của bước kiểm tra ảnh đầu vào',
+        usedFor: 'Các con số mà bước kiểm tra ảnh đầu vào dùng để so sánh với ảnh mới.',
+        terms:
+          'Chỉ gồm các con số, không có ảnh: được tính từ ảnh NIH ChestX-ray14. Xem điều khoản của NIH ở trên.',
+        ack: 'Dữ liệu do NIH Clinical Center cung cấp.',
+      },
+      font: {
+        name: 'Phông chữ của báo cáo',
+        usedFor: 'Phông Noto Sans trong báo cáo PDF.',
+        sourceLink: 'OFL.txt trong kho mã nguồn',
+        termsGloss: 'Phông chữ này được cấp phép theo SIL Open Font License, phiên bản 1.1.',
+      },
+    },
+    quote: {
+      label: 'Nguyên văn của nguồn (tiếng Anh)',
+      gloss: 'Diễn giải: {{gloss}}',
+    },
+    footer:
+      'Bản demo phục vụ nghiên cứu – không dùng cho chẩn đoán. Kết quả cần được bác sĩ có chuyên môn kiểm tra.',
   },
   banner: {
     demo: 'Bản demo phục vụ nghiên cứu – không dùng cho chẩn đoán',
@@ -34,6 +150,7 @@ export const vi = {
     logout: 'Đăng xuất',
     account: 'Menu tài khoản',
     changePassword: 'Đổi mật khẩu',
+    about: 'Giới thiệu',
   },
   roles: {
     ADMIN: 'Quản trị',
@@ -51,6 +168,7 @@ export const vi = {
     passwordRequired: 'Nhập mật khẩu',
     demoAccounts: 'Tài khoản demo',
     demoHint: 'Nhấn để điền sẵn. Mật khẩu chung: {{password}}',
+    aboutLink: 'Giới thiệu MedImg: mô hình và dữ liệu',
     loginFailed: 'Đăng nhập thất bại',
     wrongCredentials: 'Sai tên đăng nhập hoặc mật khẩu.',
     tooManyAttemptsTitle: 'Quá nhiều lần đăng nhập',
@@ -130,6 +248,7 @@ export const vi = {
     },
   },
   samples: {
+    sourcesLink: 'Nguồn và giấy phép',
     title: 'Ca mẫu',
     intro:
       'Các ca có sẵn từ bộ dữ liệu công khai, đã ẩn danh: mở thẳng trong viewer mà không cần tải ảnh lên.',

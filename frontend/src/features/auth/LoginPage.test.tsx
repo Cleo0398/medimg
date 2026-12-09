@@ -226,6 +226,25 @@ describe('LoginPage', () => {
     });
   });
 
+  it('links to the About page below the sign-in card, in the chosen language', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LoginPage />, { route: '/login' });
+
+    const link = screen.getByRole('link', { name: 'About MedImg: models and data' });
+    expect(link).toHaveAttribute('href', '/about');
+    expect(link).not.toHaveAttribute('target');
+    expect(link.closest('.login-card')).toBeNull();
+
+    try {
+      await user.click(screen.getByText('VI'));
+      expect(
+        screen.getByRole('link', { name: 'Giới thiệu MedImg: mô hình và dữ liệu' }),
+      ).toHaveAttribute('href', '/about');
+    } finally {
+      await i18n.changeLanguage('en');
+    }
+  });
+
   it('says the password was changed when the session ended with the change', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
     useAuthStore.getState().expire();

@@ -9,6 +9,7 @@ import {
   FolderOpenOutlined,
   KeyOutlined,
   LogoutOutlined,
+  InfoCircleOutlined,
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
@@ -96,11 +97,13 @@ export default function AppLayout() {
 
   const accountItems: MenuProps['items'] = [
     { key: 'password', icon: <KeyOutlined />, label: t('header.changePassword') },
+    { key: 'about', icon: <InfoCircleOutlined />, label: t('header.about') },
     { type: 'divider' },
     { key: 'logout', icon: <LogoutOutlined />, label: t('header.logout') },
   ];
   const onAccountClick: MenuProps['onClick'] = ({ key }) => {
     if (key === 'password') void navigate(CHANGE_PASSWORD_PATH);
+    if (key === 'about') void navigate('/about');
     if (key === 'logout') void logout();
   };
 
