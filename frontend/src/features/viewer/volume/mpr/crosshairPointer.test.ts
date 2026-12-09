@@ -199,6 +199,7 @@ describe('crosshairPointer', () => {
     const s = start();
     fireEvent.pointerDown(s.elements.axial, { ...primary, clientX: 150, clientY: 70 });
     s.state.busy = true;
+    fireEvent.pointerMove(window, { ...primary, clientX: 160, clientY: 70 });
     fireEvent.pointerUp(window, primary);
     s.state.busy = false;
     s.flush();
