@@ -64,6 +64,7 @@ jobs:
               - backend/core-service/src/main/resources/db/migration/**
               - ai/inference/pyproject.toml
               - ai/inference/worker/pipelines/**
+              - ai/inference/worker/ingest/**
               - .github/workflows/ci.yml
             repo-config:
               - .github/**
