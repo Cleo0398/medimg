@@ -208,7 +208,7 @@ Measured with the fast-test image, one job per container capped at 2 GB like the
 
 | modelCode | Model | Output |
 | --- | --- | --- |
-| `cxr-multilabel` (`0.1.0-xrv`) | TorchXRayVision `densenet121-res224-all` | 18 labels with calibrated probabilities, highest first, `bbox: null`; Grad-CAM heatmaps (RGBA PNG, original size) for at most 5 labels with confidence >= `params.threshold` (default 0.5) |
+| `cxr-multilabel` (`0.1.0-xrv`) | TorchXRayVision `densenet121-res224-all` | 18 labels with a score from 0 to 1, highest first (the library's operating-point normalisation: 0.5 is about the model's operating threshold; it is not the chance that the finding is present), `bbox: null`; Grad-CAM heatmaps (RGBA PNG, original size) for at most 5 labels with confidence >= `params.threshold` (default 0.5) |
 | `ct-totalseg` (`2.18.0-fast`) | TotalSegmentator 2.18.0, task `total`, `--fast` (3 mm) | `segmentation.nii.gz` + one GLB mesh and one finding per organ of at least 1 ml |
 
 Progress: 10 (input downloaded) -> pipeline steps (`cxr`: 40/80; `ct-totalseg`: 20 preprocessed,
