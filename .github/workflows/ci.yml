@@ -124,6 +124,15 @@ jobs:
       # If verification were ever off, both would pass and this step would turn red. Offline: the cache is full.
       - name: Dependency verification fails when it should
         run: python3 ../../deploy/ci/verification-red-test.py --work-dir "$RUNNER_TEMP/verification-red"
+      - name: Regenerate the verification file on Linux and compare
+        run: |
+          java scripts/RegenerateVerificationMetadata.java
+          changes=$(git status --porcelain -- gradle)
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            git diff -- gradle | head -80
+            exit 1
+          fi
       - name: Dependency verification hint
         if: failure()
         shell: bash
