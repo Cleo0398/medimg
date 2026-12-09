@@ -50,7 +50,7 @@ export function rasToLps([x, y, z]: Vec3): Vec3 {
   return [-x, -y, z];
 }
 
-const voxelToLps = (ijk: Vec3) => rasToLps(voxelToRas(ijk));
+export const voxelToLps = (ijk: Vec3) => rasToLps(voxelToRas(ijk));
 
 /** Liver: a box of voxels on the patient's right (high i in RAS). */
 const LIVER = { from: [58, 40, 34] as Vec3, to: [82, 64, 52] as Vec3 };
