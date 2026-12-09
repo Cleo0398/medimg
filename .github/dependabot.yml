@@ -1,0 +1,124 @@
+# Dependabot version updates: weekly, grouped, into dev.
+#
+# Rules shared by every entry:
+# - Minor and patch updates of an ecosystem arrive as ONE pull request; a major update is its own
+#   pull request, so a breaking change never hides inside a group.
+# - Security updates get their own group, and GitHub counts them apart from the cap below.
+# - The caps add up to 8 open version-update pull requests at a time.
+#
+# The ignore rules below also hold back SECURITY pull requests for the packages and versions they
+# name, because Dependabot applies `ignore` to security updates too. The rules are kept narrow
+# (a version range, or all majors) so a security patch inside the allowed range still arrives.
+# For what is ignored the Dependabot alert is still raised, and the upgrade is done by hand.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /backend/core-service
+    target-branch: dev
+    schedule: { interval: weekly, day: monday, time: "08:00", timezone: Asia/Ho_Chi_Minh }
+    open-pull-requests-limit: 2
+    commit-message: { prefix: build, prefix-development: build, include: scope }
+    groups:
+      gradle-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      gradle-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    target-branch: dev
+    schedule: { interval: weekly, day: monday, time: "08:00", timezone: Asia/Ho_Chi_Minh }
+    open-pull-requests-limit: 2
+    commit-message: { prefix: build, prefix-development: build, include: scope }
+    groups:
+      npm-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /ai/inference
+    target-branch: dev
+    schedule: { interval: weekly, day: monday, time: "08:00", timezone: Asia/Ho_Chi_Minh }
+    open-pull-requests-limit: 1
+    commit-message: { prefix: build, prefix-development: build, include: scope }
+    groups:
+      pip-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      pip-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # torch and torchvision must move together with the CPU wheel index in the Dockerfile,
+      # which Dependabot cannot change.
+      - dependency-name: torch
+      - dependency-name: torchvision
+      # These three decide the AI results. A new version means redoing the input-check
+      # calibration and the sample proofs, so each upgrade is a manual ticket.
+      - dependency-name: torchxrayvision
+      - dependency-name: TotalSegmentator
+      - dependency-name: nnunetv2
+
+  - package-ecosystem: docker
+    directories: [/ai/inference, /backend/core-service, /frontend]
+    target-branch: dev
+    schedule: { interval: weekly, day: monday, time: "08:00", timezone: Asia/Ho_Chi_Minh }
+    open-pull-requests-limit: 1
+    commit-message: { prefix: build, include: scope }
+    groups:
+      docker-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      docker-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # The AI worker requires Python below 3.13 (requires-python in pyproject.toml).
+      - dependency-name: python
+        versions: [">=3.13"]
+      # Java 21 is the chosen long-term-support release.
+      - dependency-name: eclipse-temurin
+        versions: [">=22"]
+      # A new Node major is a deliberate move, not a weekly pull request.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    target-branch: dev
+    schedule: { interval: weekly, day: monday, time: "08:00", timezone: Asia/Ho_Chi_Minh }
+    open-pull-requests-limit: 1
+    commit-message: { prefix: build, include: scope }
+    groups:
+      docker-compose-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      docker-compose-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # A new PostgreSQL major cannot open the old data directory: it needs a dump and restore.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      # Redis 8 changed its licence. Moving to it, or to a fork, is the owner's decision.
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule: { interval: weekly, day: monday, time: "08:00", timezone: Asia/Ho_Chi_Minh }
+    open-pull-requests-limit: 1
+    commit-message: { prefix: ci, include: scope }
+    groups:
+      github-actions-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      github-actions-security:
+        applies-to: security-updates
+        patterns: ["*"]

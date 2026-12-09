@@ -1,0 +1,53 @@
+# CodeQL code scanning, "advanced setup": this file is the setup. Keep the repository's
+# "default setup" for code scanning switched off, because the two cannot upload at the same time.
+# It is a separate workflow so it runs on its own runners and never slows ci.yml down.
+name: CodeQL
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+  # Weekly, Monday 03:17 UTC (10:17 in Ho Chi Minh City), after Dependabot's morning run. It also
+  # picks up new CodeQL queries on code that has not changed.
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same ref makes the older scan pointless.
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Uploads the results to code scanning. (A public repository needs no `actions: read`.)
+      security-events: write
+    strategy:
+      # One language failing must not hide the results of the others.
+      fail-fast: false
+      matrix:
+        language: [java-kotlin, javascript-typescript, python, actions]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          # `none` reads the source without compiling or installing anything: no JDK or npm setup,
+          # so the scan stays fast. Java switches to a manual build only if the first run shows
+          # that it misses code.
+          build-mode: none
+          # `security-extended` adds more security queries to the default suite. The quality
+          # suites add style findings that a solo project cannot triage.
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
