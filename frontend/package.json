@@ -28,7 +28,7 @@
     "@microsoft/fetch-event-source": "^2.0.1",
     "@react-three/drei": "10.7.9",
     "@react-three/fiber": "9.8.2",
-    "@tanstack/react-query": "^5.108.5",
+    "@tanstack/react-query": "^5.108.6",
     "antd": "^6.7.2",
     "axios": "^1.22.0",
     "dayjs": "^1.11.23",
