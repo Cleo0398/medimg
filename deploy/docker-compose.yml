@@ -37,7 +37,7 @@ services:
 
   # S3-compatible object storage (replaces MinIO, whose community edition is no longer published).
   seaweedfs:
-    image: chrislusf/seaweedfs:4.54
+    image: chrislusf/seaweedfs:4.56
     command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-volume.max=0"]
     ports: ["${S3_PORT:-8333}:8333"]
     volumes:
