@@ -5,8 +5,11 @@
 #   1. Nginx cuts a sign-in flood from one address with its own 429 (header and body checked; the
 #      number of requests let through is bounded by burst + refill over the measured time);
 #   1b. the two 429 bodies carry the same fields, so they cannot drift apart unnoticed;
+#   0b. the client address comes from X-Forwarded-For through Nginx: the same user from another
+#       address is not blocked;
 #   2. other paths are not limited;  3. another address has its own bucket;
 #   4. a client outside the trusted ranges cannot get new buckets with a forged X-Forwarded-For.
+#   5. the same-origin check still sees the browser's host and scheme through Nginx.
 # Usage: nginx-signin-limit.sh [base-url]      (default http://localhost:8088)
 #        nginx-signin-limit.sh --self-test     (pure checks on canned responses, no stack needed)
 # Needs bash, curl, jq, openssl; step 4 also needs docker.
@@ -69,6 +72,11 @@ compare_bodies() {
   fi
 }
 
+# Prints a failure line and returns 1 when a status is not the expected one.
+expect_code() { # expect_code <label> <got> <want>
+  [ "$2" = "$3" ] || { echo "$1: expected $3, got $2"; return 1; }
+}
+
 # Counts the lines of a list of status codes: count_of 429 <<<"$codes"
 count_of() { grep -c -x "$1" || true; }
 
@@ -109,6 +117,8 @@ self_test() {
   expect fail "different keys fail" compare_bodies "$extra_key" "$(resp_body <<<"$nginx_ok")"
   extra_instance=$(jq -c '. + {instance: "/api/v1/auth/login"}' <<<"$rest")
   expect fail "an extra key (instance) on one side fails" compare_bodies "$extra_instance" "$(resp_body <<<"$nginx_ok")"
+  expect pass "expected status accepted" expect_code origin 401 401
+  expect fail "other status rejected" expect_code origin 403 401
   expect pass "count_of counts whole lines" test "$(printf '400\n429\n429\n4290\n' | count_of 429)" = 2
   [ "$fails" = 0 ] && echo "self-test passed" || { echo "self-test: $fails failed"; return 1; }
 }
@@ -147,6 +157,11 @@ echo "  statuses: $core_codes"
 check_core_429 "$core_resp" || exit 1
 resp_body <<<"$core_resp" > "$tmp/core.json"
 row "0. core 429 after 5 wrong passwords" "$core_codes" "Retry-After $(resp_header Retry-After <<<"$core_resp")"
+
+echo "Step 0b: the same user from another address (203.0.113.21) is not blocked"
+c=$(post_login 203.0.113.21 "$payload" | code_of)
+expect_code "same user, other address" "$c" 401 || exit 1
+row "0b. same user, other address" "$c" "address comes from X-Forwarded-For"
 
 echo "Step 1: 60 quick sign-in requests from 203.0.113.10"
 codes=
@@ -202,6 +217,26 @@ f429=$(count_of 429 <<<"$forged"); f400=$(count_of 400 <<<"$forged")
 echo "  400: $f400, 429: $f429"
 [ "$f429" -ge 1 ] || { echo "forged headers gave the client new buckets (no 429)"; exit 1; }
 row "4. untrusted client, 60 forged headers" "400 x$f400, 429 x$f429" "forged header ignored"
+
+echo "Step 5: the same-origin check through Nginx"
+# Wrong credentials, so a request that passes the origin check answers 401. Each request has its own
+# user and spare address, so none of them counts toward the others' limits.
+origin_login() { # origin_login <xff> <extra curl -H args...>: status code
+  local xff=$1; shift
+  local body
+  body=$(jq -n -c --arg u "mi7-ci-$(openssl rand -hex 4)" --arg p "$(openssl rand -base64 18)" \
+    '{username: $u, password: $p}')
+  curl -sS -i --max-time 20 -X POST -H 'Content-Type: application/json' \
+    -H "X-Forwarded-For: $xff" "$@" --data "$body" "$base$LOGIN_PATH" | code_of
+}
+c1=$(origin_login 203.0.113.22 -H 'Host: demo.example' -H 'Origin: https://demo.example' \
+  -H 'X-Forwarded-Proto: https')
+expect_code "origin https://demo.example behind a TLS proxy" "$c1" 401 || exit 1
+c2=$(origin_login 203.0.113.23 -H 'Origin: http://localhost:8088')
+expect_code "origin http://localhost:8088" "$c2" 401 || exit 1
+c3=$(origin_login 203.0.113.24 -H 'Origin: https://evil.example')
+expect_code "foreign origin" "$c3" 403 || exit 1
+row "5. same-origin check through Nginx" "$c1 / $c2 / $c3" "own host 401, foreign origin 403"
 
 {
   echo "### Nginx sign-in limit"
