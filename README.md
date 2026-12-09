@@ -1,6 +1,6 @@
 # MedImg – AI Medical Imaging & 3D Visualization Platform
 
-[![CI](https://github.com/MinhChien3980/medimg/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/MinhChien3980/medimg/actions/workflows/ci.yml?query=branch%3Adev) [![CodeQL](https://github.com/MinhChien3980/medimg/actions/workflows/codeql.yml/badge.svg?branch=dev)](https://github.com/MinhChien3980/medimg/actions/workflows/codeql.yml)
+[![CI](https://github.com/MinhChien3980/medimg/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/MinhChien3980/medimg/actions/workflows/ci.yml?query=branch%3Adev) [![CodeQL](https://github.com/MinhChien3980/medimg/actions/workflows/codeql.yml/badge.svg?branch=dev)](https://github.com/MinhChien3980/medimg/actions/workflows/codeql.yml?query=branch%3Adev)
 
 Web platform where clinicians upload chest X-rays (PNG, JPEG or DICOM) and CT scans (NIfTI or a DICOM series), run AI
 analysis and review the results: Grad-CAM heatmaps for X-rays, and for CT a three-plane MPR viewer with organ
@@ -266,7 +266,7 @@ All commands run from the repository root.
 | end to end | start the stack (Option A), then `(cd frontend && npm run e2e:install && npm run e2e:stack)` | Playwright through Nginx against the real services and workers: a chest X-ray from upload to a signed PDF, a CT through MPR and TotalSegmentator, user and model administration with the audit CSV, and what a researcher may not do |
 | tools | `(cd tools && python -m unittest discover -s tests)` | the HTTP-range ZIP reader that fetches the samples |
 
-The core-service build fails when line coverage drops below 90% or branch coverage below 80% (measured on `dev`: 96.5% lines, 86.9% branches), and the CI job summary prints both figures next to the gate.
+The core-service build fails when line coverage drops below 90% or branch coverage below 80% (the project's floor is 70%). The CI job summary prints both figures next to the gate, and the full JaCoCo report is in the `backend-test-reports` artifact.
 
 On pull requests CI runs only the jobs whose directory changed, and the ai-worker job skips the real-model tests.
 Pushes to `dev` and `main` run every job, including the real-model tests. The end-to-end job builds the images, starts
