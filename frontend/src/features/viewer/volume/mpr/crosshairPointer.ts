@@ -77,7 +77,7 @@ export function attachCrosshairPointer(deps: CrosshairPointerDeps): () => void {
     frame = null;
     const target = pending;
     pending = null;
-    if (detached || !target || deps.busy()) return;
+    if (detached || !target || !deps.enabled() || deps.busy()) return;
     const bounds = deps.bounds();
     if (!bounds) return;
     const world = deps.toWorld(target.orientation, target.x, target.y);

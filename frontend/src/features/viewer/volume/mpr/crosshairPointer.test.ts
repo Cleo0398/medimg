@@ -74,6 +74,33 @@ describe('crosshairPointer', () => {
     expect(s.moves).toEqual([[50, 20, 0]]);
   });
 
+  it('does nothing while the view is loading, after an error or after destroy', () => {
+    // enabled() is false until the volume is displayed, and again after a failure or a destroy.
+    const loading = start();
+    loading.state.enabled = false;
+    fireEvent.pointerDown(loading.elements.axial, { ...primary, clientX: 150, clientY: 70 });
+    fireEvent.pointerMove(window, { ...primary, clientX: 160, clientY: 70 });
+    fireEvent.pointerUp(window, primary);
+    loading.flush();
+    expect(loading.moves).toEqual([]);
+    expect(loading.frames).toEqual([]);
+
+    // The view turns unusable between the press and the frame: nothing moves.
+    const failing = start();
+    fireEvent.pointerDown(failing.elements.axial, { ...primary, clientX: 150, clientY: 70 });
+    failing.state.enabled = false;
+    failing.flush();
+    expect(failing.moves).toEqual([]);
+
+    const destroyed = start();
+    fireEvent.pointerDown(destroyed.elements.axial, { ...primary, clientX: 150, clientY: 70 });
+    destroyed.detach();
+    destroyed.flush();
+    fireEvent.pointerDown(destroyed.elements.axial, { ...primary, clientX: 150, clientY: 70 });
+    destroyed.flush();
+    expect(destroyed.moves).toEqual([]);
+  });
+
   it('does nothing when another tool is selected', () => {
     const s = start();
     s.state.enabled = false;

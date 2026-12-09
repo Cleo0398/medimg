@@ -48,7 +48,7 @@ import {
   type CsAnnotation,
   type MprAnnotationInput,
 } from './annotationConverters';
-import { attachCrosshairPointer, type WorldBounds } from './crosshairPointer';
+import { attachCrosshairPointer, createCenterReporter, type WorldBounds } from './crosshairPointer';
 import {
   MPR_ORIENTATIONS,
   type MprElements,
@@ -175,6 +175,11 @@ class CornerstoneMprEngine implements MprEngine {
   private queue: Promise<unknown> = Promise.resolve();
   private destroyed = false;
   private volumeId: string | null = null;
+  /** The volume is displayed (set at the end of `loadVolume`; false while loading or after an error). */
+  private loaded = false;
+  private readonly reporter = createCenterReporter((point) =>
+    this.events.onCrosshairChange?.(point),
+  );
   private labelmapVolume: CachedVolume | null = null;
   private colorLutIndex: number | null = null;
   private window: CtWindow | null = null;
@@ -230,6 +235,8 @@ class CornerstoneMprEngine implements MprEngine {
 
   loadVolume(url: string): Promise<VolumeStats> {
     return this.enqueue(async () => {
+      this.loaded = false;
+      this.reporter.reset();
       const volume = await this.createVolume(url, 'volume');
       this.volumeId = volume.volumeId;
       await setVolumesForViewports(
@@ -244,6 +251,10 @@ class CornerstoneMprEngine implements MprEngine {
       this.applyTool();
       this.applyAnnotations();
       this.renderingEngine.render();
+      this.loaded = true;
+      // Whether the tool reports its first centre by itself is not certain: read it here.
+      const center = this.crosshairs()?.toolCenter;
+      if (center?.every(Number.isFinite)) this.reporter.report([center[0], center[1], center[2]]);
       return { range: scalarRange(cache.getVolume(volume.volumeId)) };
     }, NO_STATS);
   }
@@ -711,7 +722,7 @@ class CornerstoneMprEngine implements MprEngine {
       const detail = (evt as CustomEvent<{ toolGroupId: string; toolCenter: Types.Point3 }>).detail;
       if (detail.toolGroupId !== this.toolGroupId) return;
       const [x, y, z] = detail.toolCenter;
-      this.events.onCrosshairChange?.([x, y, z]);
+      this.reporter.report([x, y, z]);
     };
     eventTarget.addEventListener(ToolEnums.Events.CROSSHAIR_TOOL_CENTER_CHANGED, onCenter);
     this.listeners.push(() =>
@@ -769,7 +780,7 @@ class CornerstoneMprEngine implements MprEngine {
 
     const detachPointer = attachCrosshairPointer({
       elements: this.elements,
-      enabled: () => this.tool === 'crosshairs' && !!this.volumeId && !this.destroyed,
+      enabled: () => this.tool === 'crosshairs' && this.loaded && !this.destroyed,
       toWorld: (orientation, clientX, clientY) => {
         const viewport = this.renderingEngine.getViewport(this.viewportIds[orientation]);
         const rect = viewport.canvas.getBoundingClientRect();

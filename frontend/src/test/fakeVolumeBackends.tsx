@@ -33,6 +33,11 @@ export class FakeMprEngine implements MprEngine {
   resets = 0;
   destroyed = 0;
   failLoad = false;
+  /** Holds every load until `releaseLoad()` (the centre is still reported at once). */
+  holdLoad = false;
+  /** The crosshair centre the engine reports for every volume it loads (LPS mm). */
+  center: Vec3 = [1.5, -2, -320.25];
+  private held: Array<() => void> = [];
   /** Voxel range reported for every loaded volume (CT-like by default). */
   range: [number, number] = [-1024, 3071];
   readonly events: MprEngineEvents;
@@ -43,9 +48,21 @@ export class FakeMprEngine implements MprEngine {
 
   loadVolume(url: string): Promise<VolumeStats> {
     this.loads.push(url);
-    if (!this.failLoad) return Promise.resolve({ range: this.range });
-    this.failLoad = false;
-    return Promise.reject(new Error('load failed'));
+    if (this.failLoad) {
+      this.failLoad = false;
+      return Promise.reject(new Error('load failed'));
+    }
+    // The real engine reports the initial centre before the load resolves.
+    this.events.onCrosshairChange?.(this.center);
+    if (!this.holdLoad) return Promise.resolve({ range: this.range });
+    return new Promise((resolve) => {
+      this.held.push(() => resolve({ range: this.range }));
+    });
+  }
+  /** Lets the held loads resolve. */
+  releaseLoad(): void {
+    this.holdLoad = false;
+    this.held.splice(0).forEach((resolve) => resolve());
   }
   setLabelmap(labelmap: MprLabelmap | null): Promise<void> {
     this.labelmaps.push(labelmap);
@@ -91,6 +108,10 @@ export class FakeMprEngine implements MprEngine {
   emitAnnotationChange(change: MprAnnotationChange): void {
     this.events.onAnnotationChange?.(change);
   }
+  /** Simulates a click or a drag in a view moving the crosshair. */
+  emitCrosshair(point: Vec3): void {
+    this.events.onCrosshairChange?.(point);
+  }
   /** Simulates the user clicking a measurement in a view. */
   emitAnnotationSelect(uid: string | null): void {
     this.events.onAnnotationSelect?.(uid);
@@ -128,14 +149,16 @@ function FakeMeshScene({ structures, clipPlanes, onBoundsChange, onPick }: MeshS
 
 export function createFakeBackends({
   failFirstLoad = false,
+  holdLoad = false,
   range,
-}: { failFirstLoad?: boolean; range?: [number, number] } = {}) {
+}: { failFirstLoad?: boolean; holdLoad?: boolean; range?: [number, number] } = {}) {
   const engines: FakeMprEngine[] = [];
   const backends: VolumeBackends = {
     loadMprEngine: () =>
       Promise.resolve((_elements, events) => {
         const engine = new FakeMprEngine(events);
         engine.failLoad = failFirstLoad;
+        engine.holdLoad = holdLoad;
         if (range) engine.range = range;
         engines.push(engine);
         return engine;

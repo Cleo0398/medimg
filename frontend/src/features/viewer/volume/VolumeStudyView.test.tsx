@@ -1,12 +1,13 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ModelDto, PredictionDto } from '@/api/types';
 import { queryKeys } from '@/api/queryKeys';
 import { useAuthStore } from '@/features/auth/authStore';
 import { createFakeBackends, type FakeMprEngine } from '@/test/fakeVolumeBackends';
 import { ctStudy, SEG_JOB_ID, SEG_LABELS, segModel, segPrediction, tokens } from '@/test/fixtures';
+import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import ViewerPage from '../ViewerPage';
@@ -47,9 +48,22 @@ const RIGHT_KEY = { key: 'ArrowRight', keyCode: 39, which: 39 };
 
 const lastStyle = (engine: FakeMprEngine) => engine.styles[engine.styles.length - 1];
 
+function renderWith(fake: ReturnType<typeof createFakeBackends>) {
+  return renderWithProviders(
+    <VolumeBackendsContext.Provider value={fake.backends}>
+      <ViewerPage />
+    </VolumeBackendsContext.Provider>,
+    { route: `/studies/${ctStudy.id}`, path: '/studies/:studyId' },
+  );
+}
+
 describe('VolumeStudyView', () => {
   beforeEach(() => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
+  });
+
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
   });
 
   it('loads the volume, then overlays the labelmap with colours in model label order', async () => {
@@ -298,5 +312,69 @@ describe('VolumeStudyView', () => {
       await screen.findByText('Run organ segmentation to see the 3D structures'),
     ).toBeInTheDocument();
     await waitFor(() => expect(fake.engines[0]?.labelmaps).toEqual([null]));
+  });
+  describe('crosshair readout', () => {
+    it('shows the crosshair centre once the volume has loaded', async () => {
+      serve();
+      await renderVolumeViewer();
+      await waitFor(() =>
+        expect(screen.getByTestId('mpr-crosshair')).toHaveTextContent(
+          'Crosshair (LPS, mm): 1.5, -2.0, -320.3',
+        ),
+      );
+    });
+
+    it('keeps the crosshair readout empty while the volume loads and after it fails', async () => {
+      serve();
+      const held = createFakeBackends({ holdLoad: true });
+      renderWith(held);
+      await waitFor(() => expect(held.engines).toHaveLength(1));
+      const first = held.engines[0] as FakeMprEngine;
+      await waitFor(() => expect(first.loads).toHaveLength(1));
+      // The engine has reported its centre, but the volume is not shown yet.
+      expect(screen.getByTestId('mpr-crosshair')).toBeEmptyDOMElement();
+      act(() => first.releaseLoad());
+      await waitFor(() =>
+        expect(screen.getByTestId('mpr-crosshair')).toHaveTextContent('Crosshair (LPS, mm)'),
+      );
+
+      // A failed load shows no position, even when a stale one was reported.
+      cleanup();
+      const failing = createFakeBackends({ failFirstLoad: true });
+      renderWith(failing);
+      expect(await screen.findByText('Could not load the CT volume')).toBeInTheDocument();
+      act(() => (failing.engines[0] as FakeMprEngine).emitCrosshair([9, 9, 9]));
+      expect(screen.getByTestId('mpr-crosshair')).toBeEmptyDOMElement();
+    });
+
+    it('clears the crosshair readout on retry and shows the new centre', async () => {
+      const user = userEvent.setup();
+      serve();
+      const fake = createFakeBackends({ failFirstLoad: true });
+      renderWith(fake);
+      expect(await screen.findByText('Could not load the CT volume')).toBeInTheDocument();
+      const engine = fake.engines[0] as FakeMprEngine;
+      act(() => engine.emitCrosshair([9, 9, 9]));
+      engine.center = [5, 6, 7];
+      await user.click(screen.getByRole('button', { name: /Retry/ }));
+      await waitFor(() =>
+        expect(screen.getByTestId('mpr-crosshair')).toHaveTextContent(
+          'Crosshair (LPS, mm): 5.0, 6.0, 7.0',
+        ),
+      );
+      expect(screen.getByTestId('mpr-crosshair')).not.toHaveTextContent('9.0');
+    });
+
+    it('updates the readout when the engine reports a move', async () => {
+      serve();
+      const { engine } = await renderVolumeViewer();
+      await waitFor(() => expect(screen.getByTestId('mpr-crosshair')).toHaveTextContent('1.5'));
+      act(() => engine.emitCrosshair([10.25, -3, 40]));
+      expect(screen.getByTestId('mpr-crosshair')).toHaveTextContent(
+        'Crosshair (LPS, mm): 10.3, -3.0, 40.0',
+      );
+      await act(() => i18n.changeLanguage('vi'));
+      expect(screen.getByTestId('mpr-crosshair')).toHaveTextContent('10,3; -3,0; 40,0');
+    });
   });
 });
