@@ -116,7 +116,29 @@ jobs:
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
       - name: Build and test (unit, ArchUnit, Testcontainers integration)
-        run: ./gradlew build --no-daemon
+        shell: bash # -eo pipefail: a failing build is not hidden by tee
+        run: ./gradlew build --no-daemon 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+      # Two copies of the build files, each with one defect in the verification list, must fail the build.
+      # If verification were ever off, both would pass and this step would turn red. Offline: the cache is full.
+      - name: Dependency verification fails when it should
+        run: python3 ../../deploy/ci/verification-red-test.py --work-dir "$RUNNER_TEMP/verification-red"
+      - name: Dependency verification hint
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/gradle-build.log"
+          [ -f "$log" ] || exit 0
+          line=$(grep -n -m1 -E 'Dependency verification failed|Verification of Gradle distribution failed' "$log" | cut -d: -f1 || true)
+          [ -n "$line" ] || exit 0
+          hint="Dependency verification failed. If this is a Gradle or wrapper bump, regenerate gradle/verification-metadata.xml with the command in the README."
+          echo "::error::$hint"
+          {
+            echo "### Dependency verification"
+            echo "$hint"
+            echo '```'
+            sed -n "${line},$((line + 11))p" "$log"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       # The coverage next to the gate, read from the build's own files. Runs even when the build failed.
       - name: Coverage summary
         if: always()
