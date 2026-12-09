@@ -530,6 +530,35 @@ jobs:
           load: true
           cache-from: type=gha,scope=core-service
           cache-to: type=gha,scope=core-service,mode=max
+      # Temporary: the build stage of this branch's image, to build dev's sources offline with its jar cache.
+      - name: Core build stage (temporary)
+        if: github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main'
+        uses: docker/build-push-action@v7
+        with:
+          context: backend/core-service
+          target: build
+          tags: medimg-core-build:branch
+          load: true
+          cache-from: type=gha,scope=core-service
+      - name: Core image jars, dev and this branch (temporary)
+        if: github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main'
+        run: |
+          # dev's sources, built offline by dev's own commands; build output goes to stderr so only the list reaches the file.
+          docker run --rm -v "$PWD/dev-src/backend/core-service:/dev-src:ro" medimg-core-build:branch sh -c '
+            {
+              cp -r /dev-src /tmp/dev && cd /tmp/dev && chmod +x gradlew &&
+              ./gradlew --no-daemon --offline -q bootJar -x test &&
+              java -Djarmode=tools -jar build/libs/*.jar extract --layers --launcher --destination /tmp/out
+            } >&2 &&
+            cd /tmp/out && find dependencies snapshot-dependencies -name "*.jar" | sort' | grep '\.jar$' > dev-jars.txt || true
+          # This branch's layers, extracted by the build stage itself (the runtime image merges them into /app).
+          docker run --rm medimg-core-build:branch sh -c \
+            'cd /app && find dependencies snapshot-dependencies -name "*.jar" | sort' | grep '\.jar$' > branch-jars.txt || true
+          docker image rm medimg-core-build:branch > /dev/null
+          test -s dev-jars.txt && test -s branch-jars.txt || { echo "a jar list is empty"; exit 1; }
+          { echo "### Core image jars: $(wc -l < branch-jars.txt) on this branch, $(wc -l < dev-jars.txt) from dev"
+            echo '```'; diff dev-jars.txt branch-jars.txt && echo "no difference"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          diff -q dev-jars.txt branch-jars.txt
       - name: Build web image
         uses: docker/build-push-action@v7
         with:
