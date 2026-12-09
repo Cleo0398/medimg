@@ -54,7 +54,16 @@ test('a technician uploads a CT, views it in MPR and runs the organ segmentation
   );
 
   // TotalSegmentator (--fast, CPU) in the AI worker; the viewer shows MPR meanwhile.
+  // The job runs for tens of seconds, so the page always opens the live progress stream here (it
+  // skips the stream only for a job that is already finished). This shows that the page reads the
+  // stream through Nginx; the X-ray test reads a finished stream directly.
+  const progressStream = page.waitForResponse((r) =>
+    /\/api\/v1\/predictions\/[^/]+\/events$/.test(r.url()),
+  );
   await page.getByRole('button', { name: 'Run AI' }).click();
+  const stream = await progressStream;
+  expect(stream.status()).toBe(200);
+  expect(stream.headers()['content-type']).toContain('text/event-stream');
   await expect(page).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
   await expect(page.getByText('Loading CT volume…')).toBeHidden({ timeout: 60_000 });
   for (const view of ['axial', 'coronal', 'sagittal']) {
