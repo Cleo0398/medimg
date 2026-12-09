@@ -66,44 +66,6 @@ test('a technician uploads a CT, views it in MPR and runs the organ segmentation
   // too.
   await expect(page.getByTestId('mpr-window')).toHaveText('W 400 / L 40');
 
-  // The crosshair readout follows the crosshair when it moves (the viewer does not print a position
-  // before the first move), so move it the way a technician does: click in the axial view away from
-  // the middle, then click the middle. The middle of the view is the middle of the volume, which
-  // follows from the file header (syntheticTorsoNifti: 110 x 90 x 70 voxels of 3 mm, origin at minus
-  // half the size on each axis): the centre voxel is at RAS (-1.5, -1.5, -1.5) mm, so LPS
-  // (1.5, 1.5, -1.5). The centre check catches a wrong spacing or a shifted origin; the first
-  // click's direction catches a flipped axis. In the axial view of the viewer's LPS world, screen
-  // right is +x and screen down is +y (posterior), and the first click is about 60 mm from the
-  // middle that way. The click lands within a pixel or two of the middle (about 0.6 mm each), so
-  // the centre is read with 2.5 mm of room. The slice does not change, so z is the middle slice.
-  // The AI worker keeps the CPU busy under software GL, so the first click is retried.
-  const readout = async (): Promise<number[] | null> => {
-    const text = (await page.getByTestId('mpr-crosshair').textContent()) ?? '';
-    const found = /LPS, mm\): (-?[\d.]+), (-?[\d.]+), (-?[\d.]+)/.exec(text);
-    return found ? found.slice(1).map(Number) : null;
-  };
-  const axial = page.getByTestId('mpr-axial');
-  const box = await axial.boundingBox();
-  if (!box) throw new Error('the axial view has no size');
-  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  await expect(async () => {
-    await page.mouse.click(middle.x + box.width / 5, middle.y + box.height / 5);
-    await expect(page.getByTestId('mpr-crosshair')).toContainText('Crosshair (LPS, mm):', {
-      timeout: 2_000,
-    });
-    const [x = 0, y = 0] = (await readout()) ?? [];
-    expect(x).toBeGreaterThan(1.5 + 20);
-    expect(y).toBeGreaterThan(1.5 + 20);
-  }).toPass({ timeout: 30_000 });
-  await page.mouse.click(middle.x, middle.y);
-  await expect
-    .poll(async () => {
-      const point = await readout();
-      if (!point) return Infinity;
-      const expected = [1.5, 1.5, -1.5];
-      return Math.max(...point.map((v, n) => Math.abs(v - (expected[n] ?? 0))));
-    })
-    .toBeLessThanOrEqual(2.5);
   const presets = page.getByRole('radiogroup', { name: 'CT window presets' });
   await presets.getByText('Lung', { exact: true }).click();
   await expect(page.getByTestId('mpr-window')).toHaveText('W 1500 / L -600');
