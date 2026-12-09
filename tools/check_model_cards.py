@@ -1,0 +1,231 @@
+"""Fails when a model card, the About page facts and the code disagree.
+
+Run from anywhere: python tools/check_model_cards.py (standard library only). Each card in
+ai/model-cards/*.md (except README.md) starts with flat `key: value` front matter. Its code and
+version must match the Flyway seed and the worker, its pins the pyproject dependencies, its input
+check values input_check.py, and all of it the About page's modelCards.json. Locale files must not
+repeat any version (prose takes them from the JSON), and the card sections must keep their order.
+Prints one line per mismatch and exits 1, or prints "model cards consistent" and exits 0.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SECTIONS = [
+    "Model",
+    "Intended use",
+    "Out of scope uses",
+    "Inputs",
+    "Outputs",
+    "Training data",
+    "Licences",
+    "Performance",
+    "Known limits",
+    "Versioning",
+    "References",
+]
+SEED = re.compile(
+    r"INSERT INTO ai_model .*?VALUES \('[^']*', '([^']+)', '([^']+)',"
+    r".*?'(\[[^\]]*\])',\s*'?\w+'?\);",
+    re.S,
+)
+
+
+def front_matter(text: str) -> dict[str, str]:
+    block = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    lines = block.group(1).splitlines() if block else []
+    pairs = (line.split(":", 1) for line in lines if ":" in line)
+    return {k.strip(): v.strip().strip('"') for k, v in pairs}
+
+
+def seed_models(root: Path) -> dict[str, tuple[str, int]]:
+    """code -> (version, number of labels) from the Flyway seed."""
+    found = {}
+    migrations = root / "backend/core-service/src/main/resources/db/migration"
+    for sql in sorted(migrations.glob("V*.sql")):
+        for code, version, labels in SEED.findall(sql.read_text(encoding="utf-8")):
+            found[code] = (version, len(json.loads(labels)))
+    return found
+
+
+def module_constants(tree: ast.Module) -> dict[str, str]:
+    return {
+        t.id: n.value.value
+        for n in tree.body
+        if isinstance(n, ast.Assign)
+        and isinstance(n.value, ast.Constant)
+        and isinstance(n.value.value, str)
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    }
+
+
+def worker_models(root: Path) -> dict[str, str]:
+    """code -> model_version, f-strings resolved through module-level string constants."""
+    trees = [
+        ast.parse(p.read_text(encoding="utf-8"))
+        for p in sorted((root / "ai/inference/worker/pipelines").glob("*.py"))
+    ]
+    consts: dict[str, str] = {}
+    for tree in trees:
+        consts.update(module_constants(tree))
+
+    def text(node: ast.expr) -> str | None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.JoinedStr):
+            parts = [
+                consts.get(v.value.id)
+                if isinstance(v, ast.FormattedValue) and isinstance(v.value, ast.Name)
+                else text(v)
+                for v in node.values
+            ]
+            return None if None in parts else "".join(parts)
+        return None
+
+    found = {}
+    for tree in trees:
+        for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
+            attrs = {
+                t.id: text(n.value)
+                for n in cls.body
+                if isinstance(n, ast.Assign)
+                for t in n.targets
+                if isinstance(t, ast.Name)
+            }
+            if attrs.get("model_code") and attrs.get("model_version"):
+                found[attrs["model_code"]] = attrs["model_version"]
+    return found
+
+
+def input_check_constants(root: Path) -> dict[str, str]:
+    tree = ast.parse((root / "ai/inference/worker/pipelines/input_check.py").read_text("utf-8"))
+    return {
+        t.id: str(ast.literal_eval(n.value))
+        for n in tree.body
+        if isinstance(n, ast.Assign)
+        for t in n.targets
+        if isinstance(t, ast.Name) and t.id in ("INPUT_CHECK_VERSION", "FEAT_DIST_MAX")
+    }
+
+
+def about_facts(root: Path) -> dict[str, dict] | None:
+    path = root / "frontend/src/features/about/modelCards.json"
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text("utf-8"))
+    return {e["code"]: e for e in data} if isinstance(data, list) else data
+
+
+def check(root: Path = ROOT) -> list[str]:
+    errors: list[str] = []
+    seed, worker = seed_models(root), worker_models(root)
+    consts = input_check_constants(root)
+    deps = set(
+        tomllib.loads((root / "ai/inference/pyproject.toml").read_text("utf-8"))["project"][
+            "dependencies"
+        ]
+    )
+    facts = about_facts(root)
+    if facts is None:
+        errors.append("frontend/src/features/about/modelCards.json: file is missing")
+        facts = {}
+    cards = sorted(p for p in (root / "ai/model-cards").glob("*.md") if p.name != "README.md")
+    banned: list[str] = []
+
+    def expect(where: str, field: str, expected: object, found: object) -> None:
+        if str(expected) != str(found):
+            errors.append(f"{where}: {field}: expected {expected!r}, found {found!r}")
+
+    for card in cards:
+        where, text = f"ai/model-cards/{card.name}", card.read_text(encoding="utf-8")
+        meta = front_matter(text)
+        code, version = meta.get("code", ""), meta.get("version", "")
+        pins = [p.strip() for p in meta.get("pins", "").split(",") if p.strip()]
+        for key in ("code", "version", "pins"):
+            if not meta.get(key):
+                errors.append(f"{where}: front matter: {key} is missing")
+        expect(where, "version vs Flyway seed", seed.get(code, ("not seeded",))[0], version)
+        expect(where, "version vs worker model_version", worker.get(code, "no worker"), version)
+        errors += [
+            f"{where}: pins: {p!r} is not in ai/inference/pyproject.toml"
+            for p in pins
+            if p not in deps
+        ]
+        has_check = "input_check_version" in meta
+        if has_check:
+            for key, const in (
+                ("input_check_version", "INPUT_CHECK_VERSION"),
+                ("feat_dist_max", "FEAT_DIST_MAX"),
+            ):
+                expect(where, f"{key} vs {const}", consts.get(const), meta.get(key))
+        sections = re.findall(r"^## (.+?)\s*$", text, re.M)
+        wanted = [*SECTIONS[:5], *(["Input check"] if has_check else []), *SECTIONS[5:]]
+        if sections != wanted:
+            errors.append(f"{where}: sections: expected {wanted}, found {sections}")
+        entry = facts.get(code)
+        if entry is None:
+            if facts:
+                errors.append(f"modelCards.json: {code}: missing")
+        else:
+            expect("modelCards.json", f"{code} version", version, entry.get("version"))
+            expect(
+                "modelCards.json",
+                f"{code} pins",
+                sorted(pins),
+                sorted(p.strip() for p in (entry.get("pins") or [])),
+            )
+            if has_check:
+                expect(
+                    "modelCards.json",
+                    f"{code} inputCheckVersion",
+                    meta["input_check_version"],
+                    entry.get("inputCheckVersion"),
+                )
+                expect(
+                    "modelCards.json",
+                    f"{code} featDistMax",
+                    meta.get("feat_dist_max"),
+                    entry.get("featDistMax"),
+                )
+            if "labelCount" in entry:  # counts shown on the page must match the seed's labels
+                expect(
+                    "modelCards.json",
+                    f"{code} labelCount vs Flyway seed labels",
+                    seed.get(code, (0, "no seed"))[1],
+                    entry["labelCount"],
+                )
+        banned += [version] + pins + [p.split("==")[-1] for p in pins]
+    errors += [
+        f"modelCards.json: {code}: has no card"
+        for code in facts
+        if code not in {front_matter(c.read_text("utf-8")).get("code") for c in cards}
+    ]
+    if not cards:
+        errors.append("ai/model-cards: no card found")
+    for locale in sorted((root / "frontend/src/i18n/locales").glob("*.ts")):
+        text = locale.read_text(encoding="utf-8")
+        for value in sorted({b for b in banned if b}):
+            if re.search(rf"(?<![\d.]){re.escape(value)}(?!\d|\.\d)", text):
+                errors.append(
+                    f"{locale.relative_to(root)}: version {value!r} must come from "
+                    "modelCards.json, not from prose"
+                )
+    return errors
+
+
+def main() -> int:
+    errors = check()
+    print("\n".join(errors) if errors else "model cards consistent")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
