@@ -5,6 +5,7 @@ import { syntheticChestXray } from '../e2e/fixtures/png';
 import {
   createCase,
   DEMO_PASSWORD,
+  settled,
   signInToDashboard,
   uniqueCode,
   upload,
@@ -122,10 +123,10 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   await page.getByLabel('Impression').fill('End-to-end test impression.');
   await expect(page.getByTestId('save-state')).toHaveText('All changes saved', { timeout: 15_000 });
   await page.getByRole('button', { name: /Sign and finalize/ }).click();
-  await page
-    .getByRole('dialog', { name: 'Sign and finalize this report?' })
-    .getByRole('button', { name: 'Sign' })
-    .click();
+  const confirm = await settled(
+    page.getByRole('dialog', { name: 'Sign and finalize this report?' }),
+  );
+  await confirm.getByRole('button', { name: 'Sign' }).click();
   await expect(page.getByText('Signed report, version 1')).toBeVisible({ timeout: 60_000 });
 
   const [download] = await Promise.all([
