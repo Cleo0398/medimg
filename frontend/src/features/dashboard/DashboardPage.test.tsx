@@ -56,7 +56,8 @@ class FixedResizeObserver {
 
 /**
  * jsdom lays nothing out, so Recharts' responsive containers measure 0 × 0 and draw no chart. Gives
- * them a size, so the axes are drawn (`restoreMocks` undoes it after each test).
+ * them a size, so the axes are drawn. `restoreMocks` undoes the spies after each test and
+ * `unstubAllGlobals` in `afterEach` restores the ResizeObserver.
  */
 function chartsHaveRoom() {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
