@@ -43,6 +43,7 @@ dependencies {
     // Report PDFs: HTML template (Thymeleaf, version from the Spring Boot BOM) rendered by openhtmltopdf (Apache PDFBox 3)
     implementation("org.thymeleaf:thymeleaf")
     implementation("io.github.openhtmltopdf:openhtmltopdf-pdfbox:$openHtmlToPdfVersion")
+    implementation("org.apache.commons:commons-collections4:4.5.0")
 
     compileOnly("org.projectlombok:lombok")
     runtimeOnly("org.postgresql:postgresql")
