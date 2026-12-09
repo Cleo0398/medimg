@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { freshPassword, signIn, signInToDashboard, signOut, watchForErrors } from './support';
+import {
+  freshPassword,
+  settled,
+  signIn,
+  signInToDashboard,
+  signOut,
+  watchForErrors,
+} from './support';
 
 test('an admin creates a user, the user changes the temporary password, the admin locks them', async ({
   page,
@@ -12,12 +19,12 @@ test('an admin creates a user, the user changes the temporary password, the admi
   await signInToDashboard(page, 'admin');
   await page.goto('/admin/users');
   await page.getByRole('button', { name: 'New user' }).click();
-  const form = page.getByRole('dialog', { name: 'New user' });
+  const form = await settled(page.getByRole('dialog', { name: 'New user' }));
   await form.getByLabel('Username').fill(username);
   await form.getByLabel('Full name').fill('End To End');
   await form.getByRole('checkbox', { name: 'Technician' }).check();
   await form.getByRole('button', { name: 'Create user' }).click();
-  const shown = page.getByRole('dialog', { name: 'Temporary password' });
+  const shown = await settled(page.getByRole('dialog', { name: 'Temporary password' }));
   const temporary = await shown.getByLabel('Temporary password').inputValue();
   expect(temporary.length).toBeGreaterThanOrEqual(12);
   await shown.getByRole('button', { name: 'I have noted it' }).click();
@@ -41,10 +48,8 @@ test('an admin creates a user, the user changes the temporary password, the admi
   await page.goto('/admin/users');
   const row = page.getByRole('row', { name: new RegExp(username) });
   await row.getByRole('button', { name: 'Lock' }).click();
-  await page
-    .getByRole('dialog', { name: `Lock ${username}?` })
-    .getByRole('button', { name: 'Lock' })
-    .click();
+  const lock = await settled(page.getByRole('dialog', { name: `Lock ${username}?` }));
+  await lock.getByRole('button', { name: 'Lock' }).click();
   await expect(row.getByText('Locked')).toBeVisible();
   await signOut(page);
 
@@ -63,15 +68,15 @@ test('an admin disables and enables a model, and finds both in the exported audi
   await page.goto('/admin/models');
   const row = page.getByRole('row', { name: /cxr-multilabel/ });
   await row.getByRole('button', { name: 'Disable' }).click();
-  await page
-    .getByRole('dialog')
+  const disable = await settled(page.getByRole('dialog'));
+  await disable
     .getByRole('button', { name: /Disable/ })
     .last()
     .click();
   await expect(row.getByRole('button', { name: 'Enable' })).toBeVisible();
   await row.getByRole('button', { name: 'Enable' }).click();
-  await page
-    .getByRole('dialog')
+  const enable = await settled(page.getByRole('dialog'));
+  await enable
     .getByRole('button', { name: /Enable/ })
     .last()
     .click();
