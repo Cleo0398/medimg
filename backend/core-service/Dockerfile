@@ -6,7 +6,10 @@ COPY gradle gradle
 # The jars are downloaded here, in a layer keyed only on the build files above, so a source change reuses them.
 # bootJar then runs --offline: a jar missing from this layer fails the build instead of being downloaded.
 # A new file that decides the dependencies (a lockfile, a catalog outside gradle/) must be added to the COPYs above.
-RUN chmod +x gradlew && ./gradlew --no-daemon warmDependencies
+# The -D flags ride out a short Maven Central 429: 5 tries 3+6+12+24 s apart, about 60 s of waiting at most.
+# They are internal Gradle settings, checked on Gradle 9.9.2: re-check them when the wrapper is updated.
+RUN chmod +x gradlew && ./gradlew --no-daemon warmDependencies \
+    -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=3000
 COPY src src
 RUN ./gradlew --no-daemon --offline bootJar -x test && java -Djarmode=tools -jar build/libs/*.jar extract --layers --launcher --destination /app
 
