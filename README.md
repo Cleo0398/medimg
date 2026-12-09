@@ -354,7 +354,12 @@ Only public or anonymised data.
   says so.
 - Text burned into the pixels is **not** removed.
 
-- Model weights: TorchXRayVision (Apache-2.0), TotalSegmentator (Apache-2.0).
+- Model weights: TotalSegmentator, Apache-2.0 as its README states for the `total` task (MedImg runs that task in its
+  3 mm fast mode). TorchXRayVision: the library code is Apache-2.0; the chest X-ray weights were trained on several
+  datasets, some of them for research use only, and the library states no separate licence for the weights. Details
+  and sources: [`ai/model-cards/`](ai/model-cards/).
+- Model cards: [`ai/model-cards/`](ai/model-cards/) give the inputs, outputs, training data and licence sources of each model.
+- The About page in the app (`/about`) shows the same model information, with links to the model cards.
 - Report font: Noto Sans, SIL Open Font License 1.1
   ([`OFL.txt`](backend/core-service/src/main/resources/report/fonts/OFL.txt)).
 - Sample CT scans: TotalSegmentator dataset, small subset ([Zenodo 10047263](https://zenodo.org/records/10047263)),
