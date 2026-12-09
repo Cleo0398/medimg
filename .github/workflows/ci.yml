@@ -49,6 +49,7 @@ jobs:
           filters: |
             backend:
               - backend/core-service/**
+              - deploy/ci/verification-red-test.py
               - .github/workflows/ci.yml
             ai-worker:
               - ai/inference/**
@@ -70,6 +71,7 @@ jobs:
               - .github/**
               - backend/core-service/**
               - deploy/**
+              - tools/**
               - "**/gradle.properties"
               - "**/Dockerfile"
             samples:

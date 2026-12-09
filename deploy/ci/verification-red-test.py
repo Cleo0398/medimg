@@ -5,8 +5,9 @@ Usage (from backend/core-service): verification-red-test.py [--source-dir .] --w
 Standard library only. Run it after a green build, so the Gradle cache holds every file and the cases run
 --offline. For each case it copies the build files to <work-dir>/<case>/, damages the copy only, runs
 `gradlew warmDependencies --offline`, and requires a failure that names `Dependency verification failed` and
-spring-core. A case that builds green means verification is off, and the script exits 1. The committed
-verification file is never written.
+spring-core. The build usually stops before that task, while it resolves the plugin classpath, because the
+Spring Boot plugin pulls in spring-core too. A case that builds green means verification is off, and the
+script exits 1. The committed verification file is never written.
 """
 
 import argparse
