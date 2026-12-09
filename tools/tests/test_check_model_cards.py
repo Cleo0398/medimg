@@ -209,6 +209,10 @@ class CheckModelCards(unittest.TestCase):
         self.write("frontend/src/features/about/modelCards.json", json.dumps(facts))
         self.assert_red("ct-totalseg: missing", "other: has no card")
 
+    def test_empty_cards_list_is_red(self) -> None:
+        self.write("frontend/src/features/about/modelCards.json", json.dumps({"cards": []}))
+        self.assert_red("cxr-multilabel: missing", "ct-totalseg: missing")
+
     def test_count_must_match_the_seed_labels(self) -> None:
         facts = facts_with("cxr-multilabel", labelCount=18)
         self.write("frontend/src/features/about/modelCards.json", json.dumps(facts))

@@ -188,6 +188,7 @@ def check(root: Path = ROOT) -> list[str]:
         ]
     )
     facts = about_facts(root)
+    facts_missing = facts is None
     if facts is None:
         errors.append("frontend/src/features/about/modelCards.json: file is missing")
         facts = {}
@@ -226,7 +227,7 @@ def check(root: Path = ROOT) -> list[str]:
             errors.append(f"{where}: sections: expected {wanted}, found {sections}")
         entry = facts.get(code)
         if entry is None:
-            if facts:
+            if not facts_missing:
                 errors.append(f"modelCards.json: {code}: missing")
         else:
             expect("modelCards.json", f"{code} version", version, entry.get("version"))
