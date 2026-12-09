@@ -423,6 +423,13 @@ describe('AboutPage', () => {
     expect(scrollIntoView).toHaveBeenCalled();
   });
 
+  it('ignores a malformed link target instead of failing', () => {
+    renderAbout('/about#%E0');
+
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
   it('does not fail on an address naming nothing', () => {
     renderAbout('/about#nothing-here');
 

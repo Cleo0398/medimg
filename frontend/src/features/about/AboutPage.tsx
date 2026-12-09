@@ -11,7 +11,12 @@ import cards from './modelCards.json';
 /** Scrolls to the element the address hash names and moves focus to it (router does neither). */
 function useHashFocus(hash: string) {
   useEffect(() => {
-    const id = decodeURIComponent(hash.slice(1));
+    let id: string;
+    try {
+      id = decodeURIComponent(hash.slice(1));
+    } catch {
+      return; // a malformed escape such as "%E0": there is no target to go to
+    }
     const target = id ? document.getElementById(id) : null;
     if (!target) return;
     target.scrollIntoView({ block: 'start' });
