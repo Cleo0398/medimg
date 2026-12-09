@@ -153,17 +153,28 @@ export function createFakeBackends({
   range,
 }: { failFirstLoad?: boolean; holdLoad?: boolean; range?: [number, number] } = {}) {
   const engines: FakeMprEngine[] = [];
+  let next: { center?: Vec3 } | null = null;
   const backends: VolumeBackends = {
     loadMprEngine: () =>
       Promise.resolve((_elements, events) => {
         const engine = new FakeMprEngine(events);
         engine.failLoad = failFirstLoad;
         engine.holdLoad = holdLoad;
+        if (next) {
+          // The next engine only: a second study that loads slowly, with its own centre.
+          engine.holdLoad = true;
+          if (next.center) engine.center = next.center;
+          next = null;
+        }
         if (range) engine.range = range;
         engines.push(engine);
         return engine;
       }),
     MeshScene: FakeMeshScene,
   };
-  return { backends, engines };
+  /** The next engine created holds its load until `releaseLoad()`, and reports `center`. */
+  const holdNext = (center?: Vec3) => {
+    next = { center };
+  };
+  return { backends, engines, holdNext };
 }

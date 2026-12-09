@@ -322,6 +322,42 @@ describe('VolumeStudyView', () => {
           'Crosshair (LPS, mm): 1.5, -2.0, -320.3',
         ),
       );
+      // A polite live region: a screen reader announces the first value and later changes.
+      expect(screen.getByTestId('mpr-crosshair')).toHaveAttribute('aria-live', 'polite');
+    });
+
+    it('shows no position of the previous study while the next one loads', async () => {
+      const second = { ...ctStudy, id: '66666666-6666-4666-8666-666666666666' };
+      const secondSeries = ctStudy.series[0];
+      if (!secondSeries) throw new Error('fixture without a series');
+      second.series = [{ ...secondSeries, id: '55555555-5555-4555-8555-555555555555' }];
+      serve();
+      server.use(
+        mock.get(`${API}/studies/${second.id}`, () => HttpResponse.json(second)),
+        mock.get(`${API}/studies/${second.id}/predictions`, () => HttpResponse.json([])),
+      );
+      const { engine, fake, router } = await renderVolumeViewer();
+      await waitFor(() => expect(screen.getByTestId('mpr-crosshair')).toHaveTextContent('1.5'));
+      act(() => engine.emitCrosshair([10.25, -3, 40]));
+      expect(screen.getByTestId('mpr-crosshair')).toHaveTextContent('10.3, -3.0, 40.0');
+
+      fake.holdNext([7, 8, 9]);
+      await act(() => router.navigate(`/studies/${second.id}`));
+      await waitFor(() => expect(fake.engines).toHaveLength(2));
+      const next = fake.engines[1] as FakeMprEngine;
+      await waitFor(() => expect(next.loads).toHaveLength(1));
+      // The new engine has reported its centre, but its volume is not shown yet.
+      expect(screen.getByTestId('mpr-crosshair')).toBeEmptyDOMElement();
+
+      act(() => next.releaseLoad());
+      await waitFor(() =>
+        expect(screen.getByTestId('mpr-crosshair')).toHaveTextContent(
+          'Crosshair (LPS, mm): 7.0, 8.0, 9.0',
+        ),
+      );
+      expect(engine.destroyed).toBe(1);
+      expect(document.body).not.toHaveTextContent('10.3');
+      expect(document.body).not.toHaveTextContent('-320.3');
     });
 
     it('keeps the crosshair readout empty while the volume loads and after it fails', async () => {
