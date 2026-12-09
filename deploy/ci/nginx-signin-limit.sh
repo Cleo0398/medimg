@@ -142,7 +142,7 @@ post_login() {
 code_of() { resp_status; }
 
 echo "Step 0: a real core 429 through Nginx (203.0.113.20)"
-user="mi7-ci-$(openssl rand -hex 4)"
+user="ci-signin-$(openssl rand -hex 4)"
 pass=$(openssl rand -base64 18)
 payload=$(jq -n -c --arg u "$user" --arg p "$pass" '{username: $u, password: $p}')
 core_codes=
@@ -205,13 +205,13 @@ echo "Step 4: an untrusted client cannot pick a bucket with a forged header"
 web=$(docker compose -f deploy/docker-compose.yml --profile full ps -q web)
 [ -n "$web" ] || { echo "web container not found"; exit 1; }
 web_name=$(docker inspect -f '{{.Name}}' "$web"); web_name=${web_name#/}
-docker network create --subnet 198.51.100.0/24 mi7-untrusted >/dev/null
-docker network connect mi7-untrusted "$web"
+docker network create --subnet 198.51.100.0/24 ci-untrusted >/dev/null
+docker network connect ci-untrusted "$web"
 # The loop runs in the core image (it has curl) on the untrusted network. Each request forges another address.
 loop='i=0; while [ $i -lt 60 ]; do i=$((i+1));
   curl -s -o /dev/null -w "%{http_code}\n" -X POST -H "Content-Type: application/json" \
     -H "X-Forwarded-For: 192.0.2.$i" --data "$BODY" "http://$TARGET:8080'"$LOGIN_PATH"'"; done'
-forged=$(docker run --rm --network mi7-untrusted -e "BODY=$EMPTY_BODY" -e "TARGET=$web_name" \
+forged=$(docker run --rm --network ci-untrusted -e "BODY=$EMPTY_BODY" -e "TARGET=$web_name" \
   --entrypoint sh medimg-core-service:dev -c "$loop")
 f429=$(count_of 429 <<<"$forged"); f400=$(count_of 400 <<<"$forged")
 echo "  400: $f400, 429: $f429"
@@ -224,7 +224,7 @@ echo "Step 5: the same-origin check through Nginx"
 origin_login() { # origin_login <xff> <extra curl -H args...>: status code
   local xff=$1; shift
   local body
-  body=$(jq -n -c --arg u "mi7-ci-$(openssl rand -hex 4)" --arg p "$(openssl rand -base64 18)" \
+  body=$(jq -n -c --arg u "ci-signin-$(openssl rand -hex 4)" --arg p "$(openssl rand -base64 18)" \
     '{username: $u, password: $p}')
   curl -sS -i --max-time 20 -X POST -H 'Content-Type: application/json' \
     -H "X-Forwarded-For: $xff" "$@" --data "$body" "$base$LOGIN_PATH" | code_of
