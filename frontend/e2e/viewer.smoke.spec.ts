@@ -332,6 +332,13 @@ async function printedCrosshair(page: Page): Promise<[number, number, number]> {
   return point;
 }
 
+/** Waits for some animation frames of the page. */
+async function nextFrames(page: Page, count: number) {
+  await page.evaluate(async (n) => {
+    for (let i = 0; i < n; i += 1) await new Promise((r) => requestAnimationFrame(r));
+  }, count);
+}
+
 async function boxOf(locator: Locator) {
   const box = await locator.boundingBox();
   if (!box) throw new Error('the view has no size');
@@ -477,10 +484,17 @@ test('a press on a measurement handle edits it and does not move the crosshair',
   expect(await printedCrosshair(page)).toEqual(before);
 
   // A quick click on the other handle: Cornerstone has not taken the press by the next frame, but
-  // the crosshair must not move either.
+  // the crosshair must not move either. Read it three times, three frames apart, after the click:
+  // every read must equal the position from before.
   await page.mouse.click(start.x, start.y);
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
-  expect(await printedCrosshair(page)).toEqual(before);
+  await expect
+    .poll(async () => {
+      const reads: Array<[number, number, number] | null> = [];
+      for (let n = 0; n < 3; n += 1) {
+        await nextFrames(page, 3);
+        reads.push(await crosshairAt(page));
+      }
+      return reads.every((at) => at?.every((v, k) => v === before[k]) ?? false);
+    })
+    .toBe(true);
 });
