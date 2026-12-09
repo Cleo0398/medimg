@@ -338,6 +338,12 @@ async function boxOf(locator: Locator) {
   return { ...box, midX: box.x + box.width / 2, midY: box.y + box.height / 2 };
 }
 
+/** Picks a tool in the MPR toolbar: the measurement tools are icon buttons, the others a choice list. */
+async function selectTool(page: Page, name: string) {
+  if (name === 'Length') await page.getByRole('button', { name, exact: true }).click();
+  else await page.getByText(name, { exact: true }).click();
+}
+
 async function openMpr(page: Page) {
   await mockBackend(page);
   await page.goto(`/studies/${STUDY_ID}`);
@@ -395,7 +401,7 @@ test('the MPR crosshair shows its position on load and follows a click and a dra
   // With Window/Level selected a drag changes the window and leaves the crosshair alone.
   const before = await printedCrosshair(page);
   const window = await page.getByTestId('mpr-window').textContent();
-  await page.getByText('Window/Level', { exact: true }).click();
+  await selectTool(page, 'Window/Level');
   await page.mouse.move(a.midX, a.midY);
   await page.mouse.down();
   await page.mouse.move(a.midX + 60, a.midY - 40, { steps: 5 });
@@ -450,7 +456,7 @@ test('a press on a measurement handle edits it and does not move the crosshair',
   const end = { x: a.midX + a.width / 6, y: a.midY + a.height / 4 };
 
   // Draw a Length measurement with the Length tool.
-  await page.getByRole('button', { name: 'Length', exact: true }).click();
+  await selectTool(page, 'Length');
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.mouse.move(end.x, end.y, { steps: 5 });
@@ -458,7 +464,7 @@ test('a press on a measurement handle edits it and does not move the crosshair',
   await expect.poll(() => posted.length, { timeout: 30_000 }).toBe(1);
 
   // Back to the Crosshairs tool, then drag the measurement's end handle.
-  await page.getByText('Crosshairs', { exact: true }).click();
+  await selectTool(page, 'Crosshairs');
   const before = await printedCrosshair(page);
   await page.mouse.move(end.x, end.y);
   await page.mouse.down();
@@ -468,5 +474,13 @@ test('a press on a measurement handle edits it and does not move the crosshair',
   // The measurement was edited (it was saved with a new geometry) and the crosshair stayed.
   await expect.poll(() => puts.length, { timeout: 30_000 }).toBeGreaterThan(0);
   expect(puts.at(-1)?.geometry).not.toEqual(posted[0]?.geometry);
+  expect(await printedCrosshair(page)).toEqual(before);
+
+  // A quick click on the other handle: Cornerstone has not taken the press by the next frame, but
+  // the crosshair must not move either.
+  await page.mouse.click(start.x, start.y);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
   expect(await printedCrosshair(page)).toEqual(before);
 });
