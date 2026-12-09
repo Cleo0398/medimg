@@ -4,9 +4,7 @@
     {
       "code": "cxr-multilabel",
       "version": "0.1.0-xrv",
-      "pins": [
-        "torchxrayvision==1.5.7"
-      ],
+      "pins": ["torchxrayvision==1.5.7"],
       "card": "ai/model-cards/cxr-multilabel.md",
       "inputCheck": {
         "version": "1",
@@ -19,10 +17,7 @@
     {
       "code": "ct-totalseg",
       "version": "2.18.0-fast",
-      "pins": [
-        "TotalSegmentator==2.18.0",
-        "nnunetv2==2.8.1"
-      ],
+      "pins": ["TotalSegmentator==2.18.0", "nnunetv2==2.8.1"],
       "card": "ai/model-cards/ct-totalseg.md",
       "structureCount": 21,
       "minVolumeMl": 1,
