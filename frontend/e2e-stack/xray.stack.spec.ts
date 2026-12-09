@@ -45,15 +45,7 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   );
 
   // The real model (TorchXRayVision) runs in the AI worker; the viewer follows the job live.
-  // The page falls back to polling when the progress stream fails, so only this response shows that the live
-  // stream itself works through Nginx.
-  const progressStream = page.waitForResponse((r) =>
-    /\/api\/v1\/predictions\/[^/]+\/events$/.test(r.url()),
-  );
   await page.getByRole('button', { name: 'Run AI' }).click();
-  const stream = await progressStream;
-  expect(stream.status()).toBe(200);
-  expect(stream.headers()['content-type']).toContain('text/event-stream');
   await expect(page).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
   await expect(page.getByText('Done', { exact: true }).first()).toBeVisible({ timeout: 180_000 });
 
@@ -73,6 +65,16 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   expect(login.status()).toBe(200);
   const { accessToken } = (await login.json()) as { accessToken: string };
   const auth = { Authorization: `Bearer ${accessToken}` };
+  // The progress stream works through Nginx. The page opens it only while the job is not finished,
+  // and a warm worker can finish before the page's first read, so the page's own request is not
+  // certain to happen. For a finished job the server sends the `done` event and closes the stream,
+  // so a direct request returns at once with the headers and the event.
+  const stream = await page.request.get(`/api/v1/predictions/${jobId}/events`, {
+    headers: { ...auth, Accept: 'text/event-stream' },
+  });
+  expect(stream.status()).toBe(200);
+  expect(stream.headers()['content-type']).toContain('text/event-stream');
+  expect(await stream.text()).toContain('event:done');
   const runResponse = await page.request.get(`/api/v1/predictions/${jobId}`, { headers: auth });
   expect(runResponse.status()).toBe(200);
   const run = (await runResponse.json()) as { status: string; inputCheck: Check | null };
