@@ -124,7 +124,7 @@ class AuthAndPatientIT extends IntegrationTest {
     }
 
     @Test
-    void errorBodiesCarryTypeTitleStatusAndDetailButNoInstance() {
+    void errorBodiesCarryTitleStatusAndDetailButNoInstance() {
         String doctor = login("doctor");
 
         Response notFound = get("/patients/" + UUID.randomUUID(), doctor);
