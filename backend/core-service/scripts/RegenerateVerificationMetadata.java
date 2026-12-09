@@ -122,14 +122,19 @@ public class RegenerateVerificationMetadata {
             if (mirror) {
                 command.addAll(List.of("--init-script", "gradle/central-mirror.init.gradle.kts"));
             }
-            command.addAll(List.of("--no-daemon", "-Dorg.gradle.jvmargs=-Xmx512m",
+            command.addAll(List.of("--gradle-user-home", home.toString(), "--no-daemon", "-Dorg.gradle.jvmargs=-Xmx512m",
                     "--write-verification-metadata", "sha256", "help"));
             System.out.println("Gradle pass " + (mirror ? "with" : "without") + " the mirror, home " + home);
             ProcessBuilder builder = new ProcessBuilder(command).inheritIO();
             builder.environment().put("GRADLE_USER_HOME", home.toString());
             return builder.start().waitFor();
         } finally {
-            deleteTree(home);
+            try {
+                deleteTree(home);
+            } catch (IOException e) {
+                // A failed cleanup must not change the result of the run.
+                System.err.println("could not delete " + home + ": " + e.getMessage());
+            }
         }
     }
 
