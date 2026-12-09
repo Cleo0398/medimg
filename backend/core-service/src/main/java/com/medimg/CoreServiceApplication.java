@@ -12,8 +12,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 public class CoreServiceApplication {
 
-    // Temporary: a source-only change for the jar cache proof.
-
     public static void main(String[] args) {
         SpringApplication.run(CoreServiceApplication.class, args);
     }
