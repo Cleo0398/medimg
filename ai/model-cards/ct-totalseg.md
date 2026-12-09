@@ -2,6 +2,7 @@
 code: ct-totalseg
 version: 2.18.0-fast
 pins: TotalSegmentator==2.18.0, nnunetv2==2.8.1
+upstream_class_count: 117
 ---
 
 # Model card: ct-totalseg (CT organ segmentation, 21 structures)
