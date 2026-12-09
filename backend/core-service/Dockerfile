@@ -5,7 +5,9 @@ COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle gradle
 # The jars are downloaded here, in a layer keyed only on the build files above, so a source change reuses them.
 # bootJar then runs --offline: a jar missing from this layer fails the build instead of being downloaded.
-# A new file that decides the dependencies (a lockfile, a catalog outside gradle/) must be added to the COPYs above.
+# gradle/ holds the wrapper (with distributionSha256Sum), the mirror init script and verification-metadata.xml
+# (the SHA-256 of every jar, POM and module file): all of them key this layer, and a download whose bytes are
+# not in the list stops the build. A new file that decides the dependencies must be added to the COPYs above.
 # Jars come from Google's copy of Maven Central first (gradle/central-mirror.init.gradle.kts). Keep the same
 # --init-script on both Gradle calls: the offline bootJar finds jars only under the same repositories.
 # The -D flags ride out a short Maven Central 429: 5 tries 3+6+12+24 s apart, about 60 s of waiting at most.
