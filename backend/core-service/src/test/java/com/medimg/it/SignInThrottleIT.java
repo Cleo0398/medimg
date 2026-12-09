@@ -92,10 +92,10 @@ class SignInThrottleIT extends ThrottleITSupport {
         }
         assertThat(answers.get(0).body().get("type").asString()).endsWith("/problems/too-many-attempts");
         assertThat(answers.get(0).body().has("accessToken")).isFalse();
-        // the exact body, which Nginx's own 429 copies: Spring adds the request path as the instance
+        // the exact body, which Nginx's own 429 copies; Spring 7.1 no longer adds the request path as the instance
         assertThat(answers.get(0).body().propertyNames()).containsExactlyInAnyOrder("type", "title", "status", "detail",
-                "instance", "retryAfterSeconds");
-        assertThat(answers.get(0).body().get("instance").asString()).isEqualTo("/api/v1/auth/login");
+                "retryAfterSeconds");
+        assertThat(answers.get(0).body().has("instance")).isFalse();
         assertThat(answers.get(0).body().get("status").asInt()).isEqualTo(429);
         assertThat(answers.get(0).body().get("title").asString()).isEqualTo("Too many attempts");
         assertThat(answers.get(0).body().get("detail").asString()).isEqualTo("Too many attempts. Try again later.");

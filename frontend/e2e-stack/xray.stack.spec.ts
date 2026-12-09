@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { syntheticChestXray } from '../e2e/fixtures/png';
@@ -10,6 +10,9 @@ import {
   upload,
   watchForErrors,
 } from './support';
+
+/** Where the signed report PDF is kept, so the CI job can upload this file and nothing else from the run. */
+const REPORT_PDF_PATH = path.resolve(import.meta.dirname, '../test-results/report-pdf/report.pdf');
 
 const REPORT_MESSAGES_EN = path.resolve(
   import.meta.dirname,
@@ -25,7 +28,9 @@ function reportMessage(key: string): string {
   return line.slice(key.length + 1);
 }
 
-test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({ page }) => {
+test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
+  page,
+}, testInfo) => {
   const problems = watchForErrors(page);
   await signInToDashboard(page, 'doctor');
 
@@ -39,7 +44,15 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   );
 
   // The real model (TorchXRayVision) runs in the AI worker; the viewer follows the job live.
+  // The page falls back to polling when the progress stream fails, so only this response shows that the live
+  // stream itself works through Nginx.
+  const progressStream = page.waitForResponse((r) =>
+    /\/api\/v1\/predictions\/[^/]+\/events$/.test(r.url()),
+  );
   await page.getByRole('button', { name: 'Run AI' }).click();
+  const stream = await progressStream;
+  expect(stream.status()).toBe(200);
+  expect(stream.headers()['content-type']).toContain('text/event-stream');
   await expect(page).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
   await expect(page.getByText('Done', { exact: true }).first()).toBeVisible({ timeout: 180_000 });
 
@@ -122,6 +135,10 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   const pdf = readFileSync(await download.path());
   expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   expect(pdf.length).toBeGreaterThan(5_000);
+  // Kept for the CI artifact, so the layout can be looked at once after a library change.
+  mkdirSync(path.dirname(REPORT_PDF_PATH), { recursive: true });
+  writeFileSync(REPORT_PDF_PATH, pdf);
+  await testInfo.attach('report.pdf', { body: pdf, contentType: 'application/pdf' });
 
   // The case page lists the study and its AI run.
   await page.goto(`/cases/${caseId}`);

@@ -7,6 +7,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
@@ -120,5 +121,22 @@ class AuthAndPatientIT extends IntegrationTest {
         List<String> out = new ArrayList<>();
         r.body().get("errors").forEach(e -> out.add(e.get("field").asString()));
         return out;
+    }
+
+    @Test
+    void errorBodiesCarryTypeTitleStatusAndDetailButNoInstance() {
+        String doctor = login("doctor");
+
+        Response notFound = get("/patients/" + UUID.randomUUID(), doctor);
+        Response invalid = post("/patients", doctor, Map.of("sex", "X", "birthYear", 1500));
+
+        assertThat(notFound.status()).isEqualTo(404);
+        assertThat(invalid.status()).isEqualTo(400);
+        for (Response r : List.of(notFound, invalid)) {
+            assertThat(r.body().has("title")).isTrue();
+            assertThat(r.body().get("status").asInt()).isEqualTo(r.status());
+            assertThat(r.body().has("detail")).isTrue();
+            assertThat(r.body().has("instance")).isFalse();
+        }
     }
 }
