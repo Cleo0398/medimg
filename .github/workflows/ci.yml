@@ -106,6 +106,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Build and test (unit, ArchUnit, Testcontainers integration)
         run: ./gradlew build --no-daemon
+      # The coverage next to the gate, read from the build's own files. Runs even when the build failed.
+      - name: Coverage summary
+        if: always()
+        working-directory: .
+        run: |
+          python3 deploy/ci/coverage-summary.py --self-test
+          python3 deploy/ci/coverage-summary.py             backend/core-service/build/reports/jacoco/test/jacocoTestReport.xml             backend/core-service/build/reports/jacoco/gate.properties
       - uses: actions/upload-artifact@v7
         if: always()
         with:
