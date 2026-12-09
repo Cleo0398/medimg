@@ -37,7 +37,7 @@ body {
   align-items: center;
   justify-content: center;
   padding: 0 12px;
-  background: repeating-linear-gradient(-45deg, #b45309, #b45309 14px, #c2610f 14px, #c2610f 28px);
+  background: repeating-linear-gradient(-45deg, #b45309, #b45309 14px, #a8490a 14px, #a8490a 28px);
   color: #fff;
   font-size: 13px;
   font-weight: 600;
@@ -46,6 +46,19 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Narrow screens: the sentence wraps to two lines instead of being cut off. */
+@media (max-width: 480px) {
+  :root {
+    --banner-h: 44px;
+  }
+
+  .demo-banner {
+    white-space: normal;
+    line-height: 1.25;
+    text-overflow: clip;
+  }
 }
 
 /* ---------- Shell ---------- */
