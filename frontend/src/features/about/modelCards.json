@@ -26,7 +26,8 @@
       "card": "ai/model-cards/ct-totalseg.md",
       "structureCount": 21,
       "minVolumeMl": 1,
-      "upstreamClassCount": 117
+      "upstreamClassCount": 117,
+      "minSlices": 20
     }
   ]
 }

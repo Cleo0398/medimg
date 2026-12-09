@@ -136,6 +136,26 @@ def numeric_constants(root: Path) -> dict[str, float]:
     return found
 
 
+INGEST_FORMATS = ("dicom", "nifti", "image_stack")
+
+
+def min_slices(root: Path) -> dict[str, float]:
+    """`MIN_SLICES` of each ingest format that has one (file name -> value)."""
+    found: dict[str, float] = {}
+    for name in INGEST_FORMATS:
+        path = root / f"ai/inference/worker/ingest/{name}.py"
+        if not path.exists():
+            continue
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Constant)
+                and any(isinstance(t, ast.Name) and t.id == "MIN_SLICES" for t in node.targets)
+            ):
+                found[f"{name}.py"] = float(node.value.value)
+    return found
+
+
 def same_number(expected: object, found: object) -> bool:
     try:
         return float(expected) == float(found)  # type: ignore[arg-type]
@@ -156,6 +176,12 @@ def check(root: Path = ROOT) -> list[str]:
     seed, worker = seed_models(root), worker_models(root)
     consts = input_check_constants(root)
     numbers = numeric_constants(root)
+    slices = min_slices(root)
+    if len(set(slices.values())) > 1:
+        shown = ", ".join(f"{k}={v:g}" for k, v in slices.items())
+        errors.append(
+            f"ai/inference/worker/ingest: MIN_SLICES differs between ingest formats: {shown}"
+        )
     deps = set(
         tomllib.loads((root / "ai/inference/pyproject.toml").read_text("utf-8"))["project"][
             "dependencies"
@@ -235,6 +261,7 @@ def check(root: Path = ROOT) -> list[str]:
                 ("structureCount", "Flyway seed labels", seed.get(code, (0, "no seed"))[1]),
                 ("structureCount", "LABELS in ct_labels.py", numbers.get("LABELS_COUNT")),
                 ("minVolumeMl", "MIN_VOLUME_ML", numbers.get("MIN_VOLUME_ML")),
+                ("minSlices", "MIN_SLICES", next(iter(slices.values()), None)),
                 ("maxHeatmaps", "MAX_HEATMAPS", numbers.get("MAX_HEATMAPS")),
                 ("threshold", "DEFAULT_THRESHOLD", numbers.get("DEFAULT_THRESHOLD")),
                 ("upstreamClassCount", "the card", meta.get("upstream_class_count")),

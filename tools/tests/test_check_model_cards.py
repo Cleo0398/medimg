@@ -92,6 +92,7 @@ JSON = {
             "card": "ai/model-cards/ct-totalseg.md",
             "structureCount": 2,
             "minVolumeMl": 1,
+            "minSlices": 20,
             "upstreamClassCount": 117,
         },
     ],
@@ -116,6 +117,8 @@ class CheckModelCards(unittest.TestCase):
         self.write("ai/inference/worker/pipelines/ct_totalseg.py", CT_WORKER)
         self.write("ai/inference/worker/pipelines/totalseg_runner.py", RUNNER)
         self.write("ai/inference/worker/pipelines/ct_labels.py", CT_LABELS)
+        for name in ("dicom", "nifti", "image_stack"):
+            self.write(f"ai/inference/worker/ingest/{name}.py", "MIN_SLICES = 20\n")
         self.write("ai/inference/worker/pipelines/input_check.py", INPUT_CHECK)
         self.write("ai/inference/pyproject.toml", PYPROJECT)
         self.write("ai/model-cards/README.md", "# Index\n")
@@ -231,6 +234,14 @@ class CheckModelCards(unittest.TestCase):
             '    OrganLabel("heart", "#222222", ("heart",)),\n',
         )
         self.assert_red("ct-totalseg structureCount vs LABELS in ct_labels.py")
+
+    def test_min_slices_drift(self) -> None:
+        self.drift("ct-totalseg", "minSlices", 30)
+        self.assert_red("ct-totalseg minSlices vs MIN_SLICES")
+
+    def test_min_slices_must_agree_across_ingest_formats(self) -> None:
+        self.replace("ai/inference/worker/ingest/nifti.py", "MIN_SLICES = 20", "MIN_SLICES = 25")
+        self.assert_red("MIN_SLICES differs between ingest formats", "nifti.py")
 
     def test_min_volume_drift(self) -> None:
         self.drift("ct-totalseg", "minVolumeMl", 2)
