@@ -1,12 +1,22 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
+import i18n from '@/i18n';
 import { researcher, tokens } from '@/test/fixtures';
 import { LocationProbe, renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import { useAuthStore } from './authStore';
 import LoginPage from './LoginPage';
+
+/** A throw-away password made at run time: tests never carry a password literal. */
+const freshPassword = () => `Pw-${crypto.randomUUID()}`;
+
+async function signInWithWrongPassword(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText('Username'), 'doctor');
+  await user.type(screen.getByLabelText('Password'), freshPassword());
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
+}
 
 describe('LoginPage', () => {
   it('fills a demo account and signs in', async () => {
@@ -82,7 +92,7 @@ describe('LoginPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('shows the ProblemDetail `detail` on failure', async () => {
+  it('shows the wrong-credentials text from i18n, not the server detail, on a 401', async () => {
     const user = userEvent.setup();
     server.use(
       mock.post(`${API}/auth/login`, () =>
@@ -94,13 +104,126 @@ describe('LoginPage', () => {
     );
 
     renderWithProviders(<LoginPage />, { route: '/login' });
-    await user.type(screen.getByLabelText('Username'), 'doctor');
-    await user.type(screen.getByLabelText('Password'), 'wrong');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await signInWithWrongPassword(user);
 
-    expect(await screen.findByText('Invalid username or password')).toBeInTheDocument();
+    expect(await screen.findByText('Wrong username or password.')).toBeInTheDocument();
     expect(screen.getByText('Sign-in failed')).toBeInTheDocument();
+    expect(screen.queryByText('Invalid username or password')).not.toBeInTheDocument();
+    // Not colour alone: the error alert carries an icon.
+    expect(screen.getByRole('alert').querySelector('.ant-alert-icon')).toBeInTheDocument();
     expect(useAuthStore.getState().user).toBeNull();
+  });
+
+  it('shows the wrong-credentials text in Vietnamese on a 401', async () => {
+    const user = userEvent.setup();
+    server.use(
+      mock.post(`${API}/auth/login`, () =>
+        HttpResponse.json(
+          { title: 'Unauthorized', status: 401, detail: 'Invalid username or password' },
+          { status: 401 },
+        ),
+      ),
+    );
+    await i18n.changeLanguage('vi');
+    try {
+      renderWithProviders(<LoginPage />, { route: '/login' });
+      await user.type(screen.getByLabelText('Tên đăng nhập'), 'doctor');
+      await user.type(screen.getByLabelText('Mật khẩu'), freshPassword());
+      await user.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+
+      expect(await screen.findByText('Sai tên đăng nhập hoặc mật khẩu.')).toBeInTheDocument();
+      expect(screen.queryByText('Invalid username or password')).not.toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage('en');
+    }
+  });
+
+  describe('when sign-in is throttled (429)', () => {
+    const SERVER_DETAIL = 'Too many attempts. Try again later.';
+    const problem = {
+      type: '/problems/too-many-attempts',
+      title: 'Too many attempts',
+      status: 429,
+      detail: SERVER_DETAIL,
+    };
+
+    it('tells the wait in minutes, rounded up, from the body', async () => {
+      const user = userEvent.setup();
+      server.use(
+        mock.post(`${API}/auth/login`, () =>
+          HttpResponse.json(
+            { ...problem, retryAfterSeconds: 61 },
+            { status: 429, headers: { 'Content-Type': 'application/problem+json' } },
+          ),
+        ),
+      );
+      renderWithProviders(<LoginPage />, { route: '/login' });
+      await signInWithWrongPassword(user);
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Too many sign-in attempts');
+      // Not colour alone: the error alert carries an icon.
+      expect(alert.querySelector('.ant-alert-icon')).toBeInTheDocument();
+      expect(alert).toHaveTextContent('For your security, sign-in is paused. Try again in 2 min.');
+      expect(screen.queryByText(SERVER_DETAIL)).not.toBeInTheDocument();
+    });
+
+    it('uses the Retry-After header when the body has no number', async () => {
+      const user = userEvent.setup();
+      server.use(
+        mock.post(`${API}/auth/login`, () =>
+          HttpResponse.json(problem, { status: 429, headers: { 'Retry-After': '900' } }),
+        ),
+      );
+      renderWithProviders(<LoginPage />, { route: '/login' });
+      await signInWithWrongPassword(user);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Try again in 15 min.');
+    });
+
+    it('says to wait a few minutes when there is no number at all', async () => {
+      const user = userEvent.setup();
+      server.use(
+        mock.post(
+          `${API}/auth/login`,
+          () => new HttpResponse('Too Many Requests', { status: 429 }),
+        ),
+      );
+      renderWithProviders(<LoginPage />, { route: '/login' });
+      await signInWithWrongPassword(user);
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(
+        'For your security, sign-in is paused. Please wait a few minutes and try again.',
+      );
+    });
+
+    it('switches the message with the language and keeps the form usable', async () => {
+      const user = userEvent.setup();
+      let requests = 0;
+      server.use(
+        mock.post(`${API}/auth/login`, () => {
+          requests += 1;
+          return HttpResponse.json({ ...problem, retryAfterSeconds: 900 }, { status: 429 });
+        }),
+      );
+      try {
+        renderWithProviders(<LoginPage />, { route: '/login' });
+        await signInWithWrongPassword(user);
+        expect(await screen.findByRole('alert')).toHaveTextContent('Try again in 15 min.');
+
+        await act(() => i18n.changeLanguage('vi'));
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('Quá nhiều lần đăng nhập');
+        expect(alert).toHaveTextContent('Vui lòng thử lại sau 15 phút.');
+
+        expect(screen.getByRole('button', { name: 'Đăng nhập' })).toBeEnabled();
+        expect(screen.getByLabelText('Tên đăng nhập')).toBeEnabled();
+        expect(requests).toBe(1);
+      } finally {
+        await i18n.changeLanguage('en');
+      }
+    });
   });
 
   it('says the password was changed when the session ended with the change', () => {

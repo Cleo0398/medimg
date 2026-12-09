@@ -52,6 +52,12 @@ export const vi = {
     demoAccounts: 'Tài khoản demo',
     demoHint: 'Nhấn để điền sẵn. Mật khẩu chung: {{password}}',
     loginFailed: 'Đăng nhập thất bại',
+    wrongCredentials: 'Sai tên đăng nhập hoặc mật khẩu.',
+    tooManyAttemptsTitle: 'Quá nhiều lần đăng nhập',
+    tooManyAttempts:
+      'Để bảo vệ tài khoản, việc đăng nhập đang tạm dừng. Vui lòng thử lại sau {{minutes}} phút.',
+    tooManyAttemptsNoTime:
+      'Để bảo vệ tài khoản, việc đăng nhập đang tạm dừng. Vui lòng đợi vài phút rồi thử lại.',
     sessionExpired: 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.',
     sessionRevoked:
       'Phiên đăng nhập của bạn đã bị kết thúc. Hãy đăng nhập lại; nếu không được, hãy liên hệ quản trị viên.',
@@ -684,6 +690,10 @@ export const vi = {
     current: 'Mật khẩu hiện tại',
     currentRequired: 'Nhập mật khẩu hiện tại',
     wrongCurrent: 'Mật khẩu hiện tại không đúng',
+    tooManyAttempts:
+      'Nhập sai mật khẩu hiện tại quá nhiều lần. Vui lòng thử lại sau {{minutes}} phút.',
+    tooManyAttemptsNoTime:
+      'Nhập sai mật khẩu hiện tại quá nhiều lần. Vui lòng đợi vài phút rồi thử lại.',
     newPassword: 'Mật khẩu mới',
     newRequired: 'Nhập mật khẩu mới',
     confirm: 'Nhập lại mật khẩu mới',
@@ -1028,6 +1038,7 @@ export const vi = {
       allActions: 'Mọi hành động',
       actionLabels: {
         WORKER_SETTINGS_CHANGED: 'Thay đổi cài đặt worker',
+        LOGIN_THROTTLED: 'Đăng nhập bị tạm chặn',
       },
       entityType: 'Loại đối tượng',
       entityId: 'Mã đối tượng',
@@ -1055,6 +1066,13 @@ export const vi = {
         userAgent: 'Trình duyệt',
         detail: 'Chi tiết',
         none: 'Không có chi tiết',
+        scope: 'Phạm vi',
+        scopes: {
+          ACCOUNT_ADDRESS: 'Tài khoản từ một địa chỉ',
+          ADDRESS: 'Một địa chỉ, nhiều tài khoản',
+          ACCOUNT: 'Tài khoản từ nhiều địa chỉ',
+          PASSWORD_CHANGE: 'Đổi mật khẩu',
+        },
         changes: 'Thay đổi',
         fields: {
           paused: 'Tạm dừng',

@@ -53,6 +53,11 @@ export const en: Messages = {
     demoAccounts: 'Demo accounts',
     demoHint: 'Click to fill in. Shared password: {{password}}',
     loginFailed: 'Sign-in failed',
+    wrongCredentials: 'Wrong username or password.',
+    tooManyAttemptsTitle: 'Too many sign-in attempts',
+    tooManyAttempts: 'For your security, sign-in is paused. Try again in {{minutes}} min.',
+    tooManyAttemptsNoTime:
+      'For your security, sign-in is paused. Please wait a few minutes and try again.',
     sessionExpired: 'Your session has expired, please sign in again.',
     sessionRevoked:
       'Your session was ended. Sign in again; if that fails, contact an administrator.',
@@ -690,6 +695,9 @@ export const en: Messages = {
     current: 'Current password',
     currentRequired: 'Enter your current password',
     wrongCurrent: 'The current password is not correct',
+    tooManyAttempts: 'Too many wrong current passwords. Try again in {{minutes}} min.',
+    tooManyAttemptsNoTime:
+      'Too many wrong current passwords. Please wait a few minutes and try again.',
     newPassword: 'New password',
     newRequired: 'Enter a new password',
     confirm: 'Repeat the new password',
@@ -1033,6 +1041,7 @@ export const en: Messages = {
       allActions: 'All actions',
       actionLabels: {
         WORKER_SETTINGS_CHANGED: 'Worker settings changed',
+        LOGIN_THROTTLED: 'Sign-in throttled',
       },
       entityType: 'Entity type',
       entityId: 'Entity id',
@@ -1060,6 +1069,13 @@ export const en: Messages = {
         userAgent: 'User agent',
         detail: 'Detail',
         none: 'No detail',
+        scope: 'Scope',
+        scopes: {
+          ACCOUNT_ADDRESS: 'Account from one address',
+          ADDRESS: 'One address, many accounts',
+          ACCOUNT: 'Account from many addresses',
+          PASSWORD_CHANGE: 'Password change',
+        },
         changes: 'Changes',
         fields: {
           paused: 'Paused',

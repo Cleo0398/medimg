@@ -128,6 +128,31 @@ export function isSessionRevoked(status: number | undefined, data: unknown): boo
   return status === 401 && typeIs(problemTypeOf(data), SESSION_REVOKED);
 }
 
+/** True for the 429 of a throttled sign-in or password change (core or the Nginx guard). */
+export function isTooManyAttempts(error: unknown): boolean {
+  return isAxiosError(error) && error.response?.status === 429;
+}
+
+function wholeSeconds(value: unknown): number | null {
+  const n = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * Minutes to wait after a 429, rounded up (at least 1): from the body's `retryAfterSeconds`, else
+ * the `Retry-After` header (seconds only; the browser may not expose it cross-origin). Null when
+ * neither gives a usable number.
+ */
+export function retryAfterMinutes(error: unknown): number | null {
+  if (!isAxiosError(error)) return null;
+  const data: unknown = error.response?.data;
+  const body = isRecord(data) ? wholeSeconds(data.retryAfterSeconds) : null;
+  const headers = error.response?.headers as Record<string, unknown> | undefined;
+  const header = wholeSeconds(headers?.['retry-after']);
+  const seconds = body ?? header;
+  return seconds === null ? null : Math.max(1, Math.ceil(seconds / 60));
+}
+
 /**
  * Error bodies of `responseType: 'blob'` requests (CSV export, PDF preview) arrive as a Blob.
  * Returns the parsed ProblemDetail when the blob holds JSON, the blob itself otherwise.

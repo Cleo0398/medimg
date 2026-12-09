@@ -297,6 +297,60 @@ describe('ChangePasswordPage', () => {
     expect(bodies).toHaveLength(1);
   });
 
+  describe.each([
+    ['voluntary change', false],
+    ['forced change', true],
+  ])('throttled (429), %s', (_name, forced) => {
+    const SERVER_DETAIL = 'Too many attempts. Try again later.';
+    const body = {
+      type: 'https://medimg.dev/problems/too-many-attempts',
+      title: 'Too many attempts',
+      status: 429,
+      detail: SERVER_DETAIL,
+    };
+
+    /** Submits wrong current passwords (generated at run time) and returns the throttle alert. */
+    async function submitThrottled(answer: () => Response) {
+      signIn(forced);
+      const bodies = passwordEndpoint(answer);
+      const router = renderAt('/account/password');
+      const user = await fill(`Cur-${crypto.randomUUID()}`, NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      const alert = await screen.findByText(/Too many wrong current passwords/);
+      return { alert: alert.closest('[role="alert"]') as HTMLElement, bodies, router };
+    }
+
+    it('tells the wait in minutes from the body, hides the server detail, keeps the session', async () => {
+      const { alert, bodies, router } = await submitThrottled(() =>
+        HttpResponse.json({ ...body, retryAfterSeconds: 900 }, { status: 429 }),
+      );
+      expect(alert).toHaveTextContent('Too many wrong current passwords. Try again in 15 min.');
+      // Not colour alone: the error alert carries an icon.
+      expect(alert.querySelector('.ant-alert-icon')).toBeInTheDocument();
+      expect(screen.queryByText(SERVER_DETAIL)).not.toBeInTheDocument();
+      expect(bodies).toHaveLength(1);
+      expect(useAuthStore.getState().accessToken).toBe('acc');
+      expect(router.state.location.pathname).toBe('/account/password');
+      expect(screen.queryByText('login page')).not.toBeInTheDocument();
+    });
+
+    it('uses the Retry-After header when the body has no number', async () => {
+      const { alert } = await submitThrottled(() =>
+        HttpResponse.json(body, { status: 429, headers: { 'Retry-After': '120' } }),
+      );
+      expect(alert).toHaveTextContent('Try again in 2 min.');
+    });
+
+    it('says to wait a few minutes when there is no number at all', async () => {
+      const { alert } = await submitThrottled(
+        () => new HttpResponse('Too Many Requests', { status: 429 }),
+      );
+      expect(alert).toHaveTextContent(
+        'Too many wrong current passwords. Please wait a few minutes and try again.',
+      );
+    });
+  });
+
   describe('forced change (temporary password)', () => {
     it('keeps every route on the password page, then returns to the requested page', async () => {
       signIn(true);
