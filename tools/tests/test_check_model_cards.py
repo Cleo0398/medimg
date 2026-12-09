@@ -22,8 +22,18 @@ VALUES ('00000000-0000-0000-0000-000000000002', 'ct-totalseg', '2.18.0-fast',
         '["liver","spleen"]',
         'ACTIVE');
 """
-CXR_WORKER = 'class Cxr:\n    model_code = "cxr-multilabel"\n    model_version = "0.1.0-xrv"\n'
+CXR_WORKER = (
+    "DEFAULT_THRESHOLD = 0.5\nMAX_HEATMAPS = 5\n\n"
+    'class Cxr:\n    model_code = "cxr-multilabel"\n    model_version = "0.1.0-xrv"\n'
+)
+CT_LABELS = (
+    "LABELS: tuple[OrganLabel, ...] = (\n"
+    '    OrganLabel("liver", "#000000", ("liver",)),\n'
+    '    OrganLabel("spleen", "#111111", ("spleen",)),\n'
+    ")\n"
+)
 CT_WORKER = (
+    "MIN_VOLUME_ML = 1.0\n"
     "from worker.pipelines.totalseg_runner import TOTALSEG_VERSION\n\n"
     'class Ct:\n    model_code = "ct-totalseg"\n'
     '    model_version = f"{TOTALSEG_VERSION}-fast"\n'
@@ -58,7 +68,8 @@ CXR_FRONT = (
     'input_check_version: "1"\nfeat_dist_max: 2.5'
 )
 CT_FRONT = (
-    "code: ct-totalseg\nversion: 2.18.0-fast\npins: TotalSegmentator==2.18.0, nnunetv2==2.8.1"
+    "code: ct-totalseg\nversion: 2.18.0-fast\npins: TotalSegmentator==2.18.0, nnunetv2==2.8.1\n"
+    "upstream_class_count: 117"
 )
 CXR_SECTIONS = [*SECTIONS[:5], "Input check", *SECTIONS[5:]]
 JSON = {
@@ -71,13 +82,17 @@ JSON = {
             "card": "ai/model-cards/cxr-multilabel.md",
             "inputCheck": {"version": "1", "featDistMax": 2.5},
             "labelCount": 3,
+            "maxHeatmaps": 5,
+            "threshold": 0.5,
         },
         {
             "code": "ct-totalseg",
             "version": "2.18.0-fast",
             "pins": ["TotalSegmentator==2.18.0", "nnunetv2==2.8.1"],
             "card": "ai/model-cards/ct-totalseg.md",
-            "labelCount": 2,
+            "structureCount": 2,
+            "minVolumeMl": 1,
+            "upstreamClassCount": 117,
         },
     ],
 }
@@ -100,6 +115,7 @@ class CheckModelCards(unittest.TestCase):
         self.write("ai/inference/worker/pipelines/cxr_multilabel.py", CXR_WORKER)
         self.write("ai/inference/worker/pipelines/ct_totalseg.py", CT_WORKER)
         self.write("ai/inference/worker/pipelines/totalseg_runner.py", RUNNER)
+        self.write("ai/inference/worker/pipelines/ct_labels.py", CT_LABELS)
         self.write("ai/inference/worker/pipelines/input_check.py", INPUT_CHECK)
         self.write("ai/inference/pyproject.toml", PYPROJECT)
         self.write("ai/model-cards/README.md", "# Index\n")
@@ -191,9 +207,60 @@ class CheckModelCards(unittest.TestCase):
         self.assert_red("ct-totalseg: missing", "other: has no card")
 
     def test_count_must_match_the_seed_labels(self) -> None:
-        facts = facts_with("ct-totalseg", labelCount=21)
+        facts = facts_with("cxr-multilabel", labelCount=18)
         self.write("frontend/src/features/about/modelCards.json", json.dumps(facts))
-        self.assert_red("ct-totalseg labelCount vs Flyway seed labels")
+        self.assert_red("cxr-multilabel labelCount vs Flyway seed labels")
+
+    def drift(self, code: str, field: str, value: object) -> None:
+        facts = facts_with(code, **{field: value})
+        self.write("frontend/src/features/about/modelCards.json", json.dumps(facts))
+
+    def test_label_count_drift_names_the_field(self) -> None:
+        self.drift("cxr-multilabel", "labelCount", 18)
+        self.assert_red("cxr-multilabel labelCount")
+
+    def test_structure_count_must_match_the_seed_labels(self) -> None:
+        self.drift("ct-totalseg", "structureCount", 21)
+        self.assert_red("ct-totalseg structureCount vs Flyway seed labels")
+
+    def test_structure_count_must_match_ct_labels(self) -> None:
+        self.replace(
+            "ai/inference/worker/pipelines/ct_labels.py",
+            '    OrganLabel("spleen", "#111111", ("spleen",)),\n',
+            '    OrganLabel("spleen", "#111111", ("spleen",)),\n'
+            '    OrganLabel("heart", "#222222", ("heart",)),\n',
+        )
+        self.assert_red("ct-totalseg structureCount vs LABELS in ct_labels.py")
+
+    def test_min_volume_drift(self) -> None:
+        self.drift("ct-totalseg", "minVolumeMl", 2)
+        self.assert_red("ct-totalseg minVolumeMl vs MIN_VOLUME_ML")
+
+    def test_max_heatmaps_drift(self) -> None:
+        self.drift("cxr-multilabel", "maxHeatmaps", 6)
+        self.assert_red("cxr-multilabel maxHeatmaps vs MAX_HEATMAPS")
+
+    def test_threshold_drift(self) -> None:
+        self.drift("cxr-multilabel", "threshold", 0.6)
+        self.assert_red("cxr-multilabel threshold vs DEFAULT_THRESHOLD")
+
+    def test_code_constant_changed(self) -> None:
+        self.replace(
+            "ai/inference/worker/pipelines/cxr_multilabel.py",
+            "MAX_HEATMAPS = 5",
+            "MAX_HEATMAPS = 4",
+        )
+        self.assert_red("cxr-multilabel maxHeatmaps vs MAX_HEATMAPS")
+
+    def test_upstream_class_count_checked_against_the_card_only(self) -> None:
+        self.drift("ct-totalseg", "upstreamClassCount", 118)
+        self.assert_red("ct-totalseg upstreamClassCount vs the card")
+        self.replace(
+            "ai/model-cards/ct-totalseg.md",
+            "upstream_class_count: 117",
+            "upstream_class_count: 118",
+        )
+        self.assertEqual(cmc.check(self.root), [])
 
     def test_version_literal_in_a_locale(self) -> None:
         self.write("frontend/src/i18n/locales/vi.ts", "export default { a: 'Model 0.1.0-xrv' };\n")

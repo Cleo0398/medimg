@@ -3,7 +3,9 @@
 Run from anywhere: python tools/check_model_cards.py (standard library only). Each card in
 ai/model-cards/*.md (except README.md) starts with flat `key: value` front matter. Its code and
 version must match the Flyway seed and the worker, its pins the pyproject dependencies, its input
-check values input_check.py, and all of it the About page's modelCards.json. Locale files must not
+check values input_check.py, and all of it the About page's modelCards.json. The page's counts are
+checked too: against the seeds and constants in the worker, and `upstreamClassCount` only against
+the card's `upstream_class_count`. Locale files must not
 repeat any version (prose takes them from the JSON), and the card sections must keep their order.
 Prints one line per mismatch and exits 1, or prints "model cards consistent" and exits 0.
 """
@@ -116,6 +118,31 @@ def input_check_constants(root: Path) -> dict[str, str]:
     }
 
 
+def numeric_constants(root: Path) -> dict[str, float]:
+    """Module-level numbers the page shows, plus `LABELS_COUNT` (length of `LABELS`)."""
+    wanted = {"DEFAULT_THRESHOLD", "MAX_HEATMAPS", "MIN_VOLUME_ML"}
+    found: dict[str, float] = {}
+    for path in sorted((root / "ai/inference/worker/pipelines").glob("*.py")):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            targets = node.targets if isinstance(node, ast.Assign) else []
+            if isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            for target in (t for t in targets if isinstance(t, ast.Name)):
+                value = node.value
+                if target.id in wanted and isinstance(value, ast.Constant):
+                    found[target.id] = float(value.value)
+                if target.id == "LABELS" and isinstance(value, ast.Tuple):
+                    found["LABELS_COUNT"] = float(len(value.elts))
+    return found
+
+
+def same_number(expected: object, found: object) -> bool:
+    try:
+        return float(expected) == float(found)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+
+
 def about_facts(root: Path) -> dict[str, dict] | None:
     path = root / "frontend/src/features/about/modelCards.json"
     if not path.exists():
@@ -128,6 +155,7 @@ def check(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     seed, worker = seed_models(root), worker_models(root)
     consts = input_check_constants(root)
+    numbers = numeric_constants(root)
     deps = set(
         tomllib.loads((root / "ai/inference/pyproject.toml").read_text("utf-8"))["project"][
             "dependencies"
@@ -202,13 +230,20 @@ def check(root: Path = ROOT) -> list[str]:
                     meta.get("feat_dist_max"),
                     shown.get("featDistMax"),
                 )
-            if "labelCount" in entry:  # counts shown on the page must match the seed's labels
-                expect(
-                    "modelCards.json",
-                    f"{code} labelCount vs Flyway seed labels",
-                    seed.get(code, (0, "no seed"))[1],
-                    entry["labelCount"],
-                )
+            for field, source, expected in (
+                ("labelCount", "Flyway seed labels", seed.get(code, (0, "no seed"))[1]),
+                ("structureCount", "Flyway seed labels", seed.get(code, (0, "no seed"))[1]),
+                ("structureCount", "LABELS in ct_labels.py", numbers.get("LABELS_COUNT")),
+                ("minVolumeMl", "MIN_VOLUME_ML", numbers.get("MIN_VOLUME_ML")),
+                ("maxHeatmaps", "MAX_HEATMAPS", numbers.get("MAX_HEATMAPS")),
+                ("threshold", "DEFAULT_THRESHOLD", numbers.get("DEFAULT_THRESHOLD")),
+                ("upstreamClassCount", "the card", meta.get("upstream_class_count")),
+            ):
+                if field in entry and not same_number(expected, entry[field]):
+                    errors.append(
+                        f"modelCards.json: {code} {field} vs {source}: "
+                        f"expected {expected!r}, found {entry[field]!r}"
+                    )
         banned += [version] + pins + [p.split("==")[-1] for p in pins]
     errors += [
         f"modelCards.json: {code}: has no card"
