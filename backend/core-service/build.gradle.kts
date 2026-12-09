@@ -79,7 +79,7 @@ tasks.jacocoTestReport {
 // this gate sits about 6 points under the coverage measured when it was added (96.5 % lines, 86.9 % branches),
 // so a real drop fails the build while normal changes do not. Written once: the CI summary reads these values
 // from build/reports/jacoco/gate.properties, which the verification task writes.
-val coverageMinimum = mapOf("LINE" to "0.90", "BRANCH" to "0.80")
+val coverageMinimum = mapOf("LINE" to "0.99", "BRANCH" to "0.95")
 val gateFile = layout.buildDirectory.file("reports/jacoco/gate.properties")
 
 tasks.jacocoTestCoverageVerification {
