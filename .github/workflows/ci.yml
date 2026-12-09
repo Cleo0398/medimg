@@ -68,6 +68,10 @@ jobs:
               - .github/workflows/ci.yml
             repo-config:
               - .github/**
+              - backend/core-service/**
+              - deploy/**
+              - "**/gradle.properties"
+              - "**/Dockerfile"
             samples:
               - tools/fetch_samples.py
               - ai/inference/worker/pipelines/**
@@ -467,6 +471,8 @@ jobs:
         run: pipx run check-jsonschema==0.40.0 --builtin-schema vendor.dependabot .github/dependabot.yml
       - name: Workflows
         run: pipx run check-jsonschema==0.40.0 --builtin-schema vendor.github-workflows .github/workflows/*.yml
+      - name: Dependency verification stays on
+        run: python3 deploy/ci/check-dependency-verification.py --self-test && python3 deploy/ci/check-dependency-verification.py
 
   frontend:
     needs: changes
