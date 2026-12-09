@@ -268,6 +268,8 @@ All commands run from the repository root.
 
 The core-service build fails when line coverage drops below 90% or branch coverage below 80% (the project's floor is 70%). The CI job summary prints both figures next to the gate, and the full JaCoCo report is in the `backend-test-reports` artifact.
 
+Gradle checks the SHA-256 of every jar, POM and module file it uses, whichever server sends it, against `backend/core-service/gradle/verification-metadata.xml`. It also checks the Gradle wrapper's distribution sum. After a Gradle dependency, plugin or wrapper bump, regenerate the list from `backend/core-service` with `java scripts/RegenerateVerificationMetadata.java` (the same command works in PowerShell). The script only resolves the dependencies, twice, each time in an empty temporary Gradle home (once as CI does, once as the Docker image does through the mirror), so it needs the network, downloads the Gradle distribution twice and takes a few minutes. It rebuilds the list from scratch and refreshes the wrapper sum. A file that the servers serve with different bytes keeps both sums (`also-trust`). Read the diff before you merge: every changed entry must belong to a version that the bump brought in.
+
 On pull requests CI runs only the jobs whose directory changed, and the ai-worker job skips the real-model tests.
 Pushes to `dev` and `main` run every job, including the real-model tests. The end-to-end job builds the images, starts
 the stack and runs the end-to-end suite (about 7 minutes) whenever the backend, the frontend, the workers or `deploy/`

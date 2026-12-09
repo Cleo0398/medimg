@@ -12,6 +12,7 @@
 # For what is ignored the Dependabot alert is still raised, and the upgrade is done by hand.
 version: 2
 updates:
+  # A Gradle bump fails CI until backend/core-service/gradle/verification-metadata.xml is regenerated (README, Tests).
   - package-ecosystem: gradle
     directory: /backend/core-service
     target-branch: dev
