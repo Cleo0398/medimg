@@ -10,5 +10,9 @@ import cards from './modelCards.json';
 export function ModelCardLink({ code }: { code: string }) {
   const { t } = useTranslation();
   if (!cards.cards.some((c) => c.code === code)) return null;
-  return <ExternalLink href={`/about#${code}`}>{t('about.modelCard')}</ExternalLink>;
+  return (
+    <ExternalLink href={`/about#${code}`} className="model-card-link">
+      {t('about.modelCard')}
+    </ExternalLink>
+  );
 }

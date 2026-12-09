@@ -13,7 +13,7 @@ export const en: Messages = {
     next: 'Next',
     none: '—',
     unexpectedError: 'Something went wrong. Please try again.',
-    opensInNewTab: 'opens in a new tab',
+    opensInNewTab: '(opens in a new tab)',
     goHome: 'Go home',
     reload: 'Reload page',
   },

@@ -12,7 +12,7 @@ export const vi = {
     next: 'Tiếp tục',
     none: '—',
     unexpectedError: 'Có lỗi xảy ra. Vui lòng thử lại.',
-    opensInNewTab: 'mở trong thẻ mới',
+    opensInNewTab: '(mở trong thẻ mới)',
     goHome: 'Về trang chính',
     reload: 'Tải lại trang',
   },
@@ -20,7 +20,7 @@ export const vi = {
     title: 'Giới thiệu MedImg và dữ liệu của nó',
     backToSignIn: 'Đăng nhập',
     backToApp: 'Quay lại MedImg',
-    modelCard: 'Thẻ mô hình',
+    modelCard: 'Model card',
     sections: {
       what: 'MedImg là gì',
       models: 'Các mô hình AI',

@@ -10,7 +10,7 @@ describe('ModelCardLink', () => {
     (code) => {
       renderWithProviders(<ModelCardLink code={code} />);
 
-      const link = screen.getByRole('link', { name: 'Model card opens in a new tab' });
+      const link = screen.getByRole('link', { name: 'Model card (opens in a new tab)' });
       expect(link).toHaveAttribute('href', `/about#${code}`);
       expect(link).toHaveAttribute('target', '_blank');
       expect(link).toHaveAttribute('rel', 'noopener noreferrer');

@@ -1105,9 +1105,28 @@ body {
   font-weight: 600;
 }
 
+.run-details__model {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+/* A link beside (never inside) the row button; it drops below when the panel is too narrow. */
+.model-card-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding-block: 4px;
+  font-size: 12px;
+  text-decoration: underline;
+}
+
 .run-history__item {
-  flex-direction: column;
-  align-items: stretch !important;
+  flex-wrap: wrap;
+  align-items: flex-end !important;
+  column-gap: 8px;
   border-radius: 4px;
   padding-inline: 8px !important;
 }
@@ -1122,7 +1141,8 @@ body {
 
 .run-history__select {
   display: block;
-  width: 100%;
+  flex: 1 1 160px;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: none;
