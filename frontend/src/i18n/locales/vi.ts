@@ -75,7 +75,7 @@ export const vi = {
       name: 'Phân đoạn cơ quan trên CT',
       use: 'Bản demo phục vụ nghiên cứu và học tập về tự động phân đoạn cơ quan trên phim CT: xem cơ quan ở dạng 3D và thể tích. Đây là ý kiến tham khảo thứ hai cho bác sĩ xem ảnh trong demo, không phải chẩn đoán.',
       inputs:
-        'Một khối CT: tệp NIfTI, hoặc tệp ZIP chứa chuỗi DICOM hoặc các lát ảnh, tối đa 500 MB và ít nhất 20 lát.',
+        'Một khối CT: tệp NIfTI, hoặc tệp ZIP chứa chuỗi DICOM hoặc các lát ảnh, tối đa 500 MB và ít nhất {{minSlices}} lát.',
       outputs:
         'Một bản đồ nhãn 3D và một mô hình 3D cho mỗi cấu trúc trong {{structureCount}} cấu trúc, cùng thể tích (ml) của từng cấu trúc. Cấu trúc dưới {{minVolumeMl}} ml bị loại bỏ. Mô hình chạy ở chế độ nhanh 3 mm.',
       training:

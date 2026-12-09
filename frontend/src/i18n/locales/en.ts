@@ -76,7 +76,7 @@ export const en: Messages = {
       name: 'CT organ segmentation',
       use: 'A research and education demo of automatic organ segmentation on a CT scan: see the organs in 3D and their volumes. It gives a second look to a clinician reviewing images here. It is not a diagnosis.',
       inputs:
-        'One CT volume: a NIfTI file, or a ZIP of a DICOM series or of image slices, at most 500 MB and at least 20 slices.',
+        'One CT volume: a NIfTI file, or a ZIP of a DICOM series or of image slices, at most 500 MB and at least {{minSlices}} slices.',
       outputs:
         'A 3D label map and one 3D model for each of {{structureCount}} structures, and each structure’s volume in ml. Structures under {{minVolumeMl}} ml are removed. The model is run in its faster 3 mm mode.',
       training:

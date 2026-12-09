@@ -31,6 +31,7 @@ const CXR = cards.cards[0] as (typeof cards.cards)[number] & {
   threshold: number;
 };
 const CT = cards.cards[1] as (typeof cards.cards)[number] & {
+  minSlices: number;
   structureCount: number;
   minVolumeMl: number;
   upstreamClassCount: number;
@@ -195,10 +196,15 @@ describe('AboutPage', () => {
       );
     });
 
-    it('say that the 20-slice minimum covers the three CT formats', () => {
+    it('take the slice minimum from the facts file, in both languages', async () => {
       renderAbout();
       expect(row(modelSection(CT.code), 'Inputs')).toHaveTextContent(
-        'a NIfTI file, or a ZIP of a DICOM series or of image slices, at most 500 MB and at least 20 slices',
+        `a NIfTI file, or a ZIP of a DICOM series or of image slices, at most 500 MB and at least ${CT.minSlices} slices`,
+      );
+
+      await i18n.changeLanguage('vi');
+      expect(row(modelSection(CT.code), 'Đầu vào')).toHaveTextContent(
+        `tối đa 500 MB và ít nhất ${CT.minSlices} lát`,
       );
     });
 

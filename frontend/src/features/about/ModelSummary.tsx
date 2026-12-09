@@ -55,6 +55,7 @@ export function ModelSummary({ card, name }: { card: Card; name: 'cxr' | 'ct' })
         threshold: n(figure(card, 'threshold')),
       }
     : {
+        minSlices: n(figure(card, 'minSlices')),
         structureCount: n(figure(card, 'structureCount')),
         minVolumeMl: n(figure(card, 'minVolumeMl')),
         upstreamClassCount: n(figure(card, 'upstreamClassCount')),
@@ -76,7 +77,7 @@ export function ModelSummary({ card, name }: { card: Card; name: 'cxr' | 'ct' })
       </div>
       <dl className="about-dl">
         <Row label={t('about.label.use')}>{t(`about.${name}.use`, p)}</Row>
-        <Row label={t('about.label.inputs')}>{t(`about.${name}.inputs`)}</Row>
+        <Row label={t('about.label.inputs')}>{t(`about.${name}.inputs`, p)}</Row>
         <Row label={t('about.label.outputs')}>{t(`about.${name}.outputs`, p)}</Row>
         {xray && <Row label={t('about.label.inputCheck')}>{t('about.cxr.inputCheck')}</Row>}
         <Row label={t('about.label.training')}>
