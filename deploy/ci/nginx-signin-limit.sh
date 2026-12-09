@@ -54,7 +54,7 @@ check_core_429() {
 }
 
 # Compares the core 429 body (arg 1) with the Nginx 429 body (arg 2): the same fields, the same
-# type/title/detail/status. retryAfterSeconds (and instance) may differ in value only.
+# type/title/detail/status. retryAfterSeconds may differ in value only.
 compare_bodies() {
   local core=$1 nginx=$2 ok=1 f
   [ "$(jq -S -c 'keys' <<<"$core")" = "$(jq -S -c 'keys' <<<"$nginx")" ] || ok=0
@@ -85,9 +85,9 @@ self_test() {
       echo "FAIL $name (wanted $want, exit $rc)"; fails=$((fails + 1))
     fi
   }
-  local nginx_ok core_ok no_retry_field wrong_ct slow bad_title extra_key rest
-  nginx_ok=$'HTTP/1.1 429 Too Many Requests\r\nServer: nginx\r\nContent-Type: application/problem+json\r\nRetry-After: 60\r\nCache-Control: no-store\r\n\r\n{"type":"/problems/too-many-attempts","title":"Too many attempts","status":429,"detail":"Too many attempts. Try again later.","instance":"/api/v1/auth/login","retryAfterSeconds":60}'
-  core_ok=$'HTTP/1.1 429 \r\nRetry-After: 837\r\nContent-Type: application/problem+json\r\n\r\n{"type":"/problems/too-many-attempts","title":"Too many attempts","status":429,"detail":"Too many attempts. Try again later.","instance":"/api/v1/auth/login","retryAfterSeconds":837}'
+  local nginx_ok core_ok no_retry_field wrong_ct slow bad_title extra_key extra_instance rest
+  nginx_ok=$'HTTP/1.1 429 Too Many Requests\r\nServer: nginx\r\nContent-Type: application/problem+json\r\nRetry-After: 60\r\nCache-Control: no-store\r\n\r\n{"type":"/problems/too-many-attempts","title":"Too many attempts","status":429,"detail":"Too many attempts. Try again later.","retryAfterSeconds":60}'
+  core_ok=$'HTTP/1.1 429 \r\nRetry-After: 837\r\nContent-Type: application/problem+json\r\n\r\n{"type":"/problems/too-many-attempts","title":"Too many attempts","status":429,"detail":"Too many attempts. Try again later.","retryAfterSeconds":837}'
   no_retry_field=${nginx_ok/,\"retryAfterSeconds\":60/}
   wrong_ct=${nginx_ok/application\/problem+json/text\/html}
   slow=${nginx_ok/Retry-After: 60/Retry-After: 1}
@@ -107,7 +107,8 @@ self_test() {
   expect fail "different title fails" compare_bodies "$bad_title" "$(resp_body <<<"$nginx_ok")"
   extra_key=$(jq -c '. + {extra: 1}' <<<"$rest")
   expect fail "different keys fail" compare_bodies "$extra_key" "$(resp_body <<<"$nginx_ok")"
-  expect fail "missing instance on one side fails" compare_bodies "$rest" "$(resp_body <<<"$no_retry_field")"
+  extra_instance=$(jq -c '. + {instance: "/api/v1/auth/login"}' <<<"$rest")
+  expect fail "an extra key (instance) on one side fails" compare_bodies "$extra_instance" "$(resp_body <<<"$nginx_ok")"
   expect pass "count_of counts whole lines" test "$(printf '400\n429\n429\n4290\n' | count_of 429)" = 2
   [ "$fails" = 0 ] && echo "self-test passed" || { echo "self-test: $fails failed"; return 1; }
 }

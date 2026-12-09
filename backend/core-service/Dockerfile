@@ -9,7 +9,7 @@ COPY gradle gradle
 # Jars come from Google's copy of Maven Central first (gradle/central-mirror.init.gradle.kts). Keep the same
 # --init-script on both Gradle calls: the offline bootJar finds jars only under the same repositories.
 # The -D flags ride out a short Maven Central 429: 5 tries 3+6+12+24 s apart, about 60 s of waiting at most.
-# They are internal Gradle settings, checked on Gradle 9.9.2: re-check them when the wrapper is updated.
+# They are internal Gradle settings, checked on Gradle 9.9.3: re-check them when the wrapper is updated.
 RUN chmod +x gradlew && ./gradlew --no-daemon --init-script gradle/central-mirror.init.gradle.kts warmDependencies \
     -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=3000
 COPY src src

@@ -37,9 +37,13 @@ spring:
 
 server:
   port: ${PORT:8080}
-  # Tomcat's RemoteIpValve resolves the client address from X-Forwarded-For, trusting only hops that are internal
-  # proxies (loopback and private networks, where the Nginx container runs). Entries a client adds itself are ignored.
-  forward-headers-strategy: native
+  # Tomcat's RemoteIpValve (strategy web-server) resolves the client address from X-Forwarded-For, trusting only hops
+  # that are internal proxies (loopback and private networks, where the Nginx container runs). Entries a client adds
+  # itself are ignored.
+  request:
+    header:
+      forwarded:
+        strategy: web-server
   tomcat:
     remoteip:
       internal-proxies: 127.0.0.0/8, ::1/128, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7
