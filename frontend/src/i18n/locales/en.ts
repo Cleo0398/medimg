@@ -18,22 +18,116 @@ export const en: Messages = {
     reload: 'Reload page',
   },
   about: {
-    title: 'About MedImg and its data',
-    backToSignIn: 'Sign in',
+    title: 'About MedImg',
+    skip: 'Skip to content',
+    navLabel: 'On this page',
+    nav: {
+      what: 'What this is',
+      models: 'AI models',
+      data: 'Data and licences',
+    },
     backToApp: 'Back to MedImg',
     modelCard: 'Model card',
-    sections: {
-      what: 'What MedImg is',
-      models: 'The AI models',
-      data: 'Sample data and sources',
+    cardLink: 'Full model card (GitHub)',
+    what: {
+      lead: 'Research demo only.',
+      body: 'MedImg is a research and education demo. Its AI results are not a diagnosis, and it is not a medical device. Every result must be checked by a qualified clinician.',
     },
-    whatIntro: 'A research and education demo. Not for diagnosis, not a medical device.',
-    dataIntro: 'Where each sample image comes from and the terms it comes with.',
-    versionLine: 'Version {{version}}',
     models: {
-      'cxr-multilabel': 'Chest X-ray findings',
-      'ct-totalseg': 'CT organ segmentation',
+      intro: 'These are the AI models MedImg runs. Each summary follows its full model card.',
     },
+    label: {
+      use: 'Intended use',
+      inputs: 'Inputs',
+      outputs: 'Outputs',
+      inputCheck: 'Input check',
+      training: 'Training data',
+      licence: 'Licence',
+      limits: 'Known limits',
+      source: 'Source',
+      terms: 'Terms',
+      citation: 'Citation',
+      ack: 'Acknowledgement',
+      mirror: 'Mirror used',
+      note: 'Note',
+      usedFor: 'Used for',
+    },
+    cxr: {
+      name: 'Chest X-ray classifier',
+      use: 'A research and education demo that reads one chest X-ray and scores {{labelCount}} findings. It gives a second look to a clinician reviewing images here. It is not a diagnosis.',
+      inputs:
+        'One frontal chest X-ray (PNG, JPEG or DICOM), at most 50 MB, at least 256 px on each side. It is resized to fit 224 x 224 px.',
+      outputs:
+        'A score from 0 to 1 for each of {{labelCount}} findings, highest first (the app shows it as a percentage). {{threshold}} is about the model’s operating point for that finding; a score is not the chance that the finding is present. For up to {{maxHeatmaps}} findings at {{threshold}} or more, a Grad-CAM heatmap shows where the model looked.',
+      inputCheck:
+        'The app also checks whether the image looks like a usable chest X-ray and warns when it does not; the results are still shown.',
+      training:
+        'Trained by TorchXRayVision on several chest X-ray datasets (NIH ChestX-ray14, PadChest, CheXpert, MIMIC-CXR, Google, OpenI, RSNA). Some of the training sets are for research use only.',
+      licence:
+        'The library code is Apache-2.0. The licence of the weights: not stated by the source.',
+      limit1: 'Frontal adult chest X-rays only.',
+      limit2: 'Training labels were mined from report text, so they are not confirmed diagnoses.',
+      limit3: 'A heatmap shows where the model looked, not the outline of a lesion.',
+      limit4: 'Scores are not calibrated to any local population.',
+      limit5: 'MedImg has not evaluated the diagnostic accuracy of this model.',
+    },
+    ct: {
+      name: 'CT organ segmentation',
+      use: 'A research and education demo of automatic organ segmentation on a CT scan: see the organs in 3D and their volumes. It gives a second look to a clinician reviewing images here. It is not a diagnosis.',
+      inputs:
+        'One CT volume: a NIfTI file, or a ZIP of a DICOM series or of image slices, at most 500 MB and at least 20 slices.',
+      outputs:
+        'A 3D label map and one 3D model for each of {{structureCount}} structures, and each structure’s volume in ml. Structures under {{minVolumeMl}} ml are removed. The model is run in its faster 3 mm mode.',
+      training:
+        'According to the upstream, TotalSegmentator was trained on a wide range of CT and MR images. The public CT training set is CC BY 4.0.',
+      licence: 'The library code is Apache-2.0. The upstream says the “total” task is:',
+      licenceGloss: 'Open for any use (Apache-2.0 licence).',
+      limit1: 'Fast 3 mm mode: less precise than the full model.',
+      limit2:
+        '{{upstreamClassCount}} classes are merged into {{structureCount}}, and structures under {{minVolumeMl}} ml are removed.',
+      limit3: 'Organs only: it does not detect disease or lesions.',
+      limit4: 'On a laptop CPU a scan takes minutes.',
+      limit5: 'Volumes depend on the scan’s field of view.',
+    },
+    data: {
+      intro:
+        'These are the sources of the sample images and of the statistics used by the input check. Terms are quoted in the source’s own words.',
+      nih: {
+        name: 'NIH ChestX-ray14 (sample X-rays)',
+        usedFor: 'The sample chest X-rays, and the statistics behind the input check.',
+        termsGloss:
+          'There are no restrictions on using the NIH chest X-ray images, but the data set has the attribution requirements below.',
+        ackGloss:
+          'Link to the NIH download site, cite the CVPR 2017 paper, and acknowledge the NIH Clinical Center as the data provider.',
+        note: 'The wording above is the copy in the mirror’s dataset card; NIH’s own download site could not be read here. The mirror’s metadata block says “license: unknown”.',
+        labelsGloss:
+          'The disease labels were mined from report text by a program and are expected to be more than 90% accurate.',
+      },
+      ts: {
+        name: 'TotalSegmentator dataset subset (sample CTs)',
+        usedFor: 'The sample CT scans.',
+        termsGloss: 'The licence on the record is Creative Commons Attribution 4.0 International.',
+        ack: 'Author on the record: Jakob Wasserthal. CC BY 4.0 asks for attribution.',
+      },
+      stats: {
+        name: 'Input-check statistics',
+        usedFor: 'The numbers the input check compares a new image against.',
+        terms: 'Numbers only, derived from NIH ChestX-ray14: the terms above apply.',
+        ack: 'Data provided by the NIH Clinical Center.',
+      },
+      font: {
+        name: 'Report font',
+        usedFor: 'The Noto Sans font in the PDF report.',
+        sourceLink: 'OFL.txt in the repository',
+        termsGloss: 'This font is licensed under the SIL Open Font License, version 1.1.',
+      },
+    },
+    quote: {
+      label: 'Source wording',
+      gloss: 'Interpretation: {{gloss}}',
+    },
+    footer:
+      'Research demo only – not for diagnostic use. Results must be checked by a qualified clinician.',
   },
   banner: {
     demo: 'Research demo only – not for diagnostic use',
