@@ -50,7 +50,9 @@ const NIH_MIRROR_README: SourceLink = {
 };
 
 export const NIH_TERMS: SourceQuote = {
-  lines: ['There are no restrictions on the use of the NIH chest x-ray images.'],
+  lines: [
+    'There are no restrictions on the use of the NIH chest x-ray images. However, the dataset has the following attribution requirements:',
+  ],
   source: NIH_MIRROR_README,
 };
 

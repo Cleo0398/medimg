@@ -60,6 +60,9 @@ export function DataSources() {
           <Row label={t('about.label.citation')}>
             <Citation text={NIH_CITATION.text} link={NIH_CITATION.link} />
           </Row>
+          <Row label={t('about.label.labels')}>
+            <SourceQuote quote={NIH_LABEL_ACCURACY} gloss={t('about.data.nih.labelsGloss')} />
+          </Row>
           <Row label={t('about.label.mirror')}>
             <ExternalLink href={NIH_MIRROR_LINK.href}>{NIH_MIRROR_LINK.label}</ExternalLink>
             <div lang="en" className="about-citation">
@@ -68,7 +71,6 @@ export function DataSources() {
           </Row>
           <Row label={t('about.label.note')}>
             <p>{t('about.data.nih.note')}</p>
-            <SourceQuote quote={NIH_LABEL_ACCURACY} gloss={t('about.data.nih.labelsGloss')} />
           </Row>
         </dl>
       </section>

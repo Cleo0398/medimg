@@ -178,6 +178,23 @@ describe('AboutPage', () => {
       expect(vi.textContent).not.toMatch(/xác suất/i);
     });
 
+    it('carry the nuance of the weights licence on the CT model', async () => {
+      renderAbout();
+      const licence = row(modelSection(CT.code), 'Licence');
+      expect(licence).toHaveTextContent(
+        'For the “total” task, which MedImg runs in its 3 mm fast mode, the upstream says:',
+      );
+      expect(licence).toHaveTextContent('Openly available for any usage (Apache-2.0 license)');
+
+      await i18n.changeLanguage('vi');
+      expect(row(modelSection(CT.code), 'Giấy phép')).toHaveTextContent(
+        'Với nhiệm vụ “total”, mà MedImg chạy ở chế độ nhanh 3 mm, nguồn gốc nêu:',
+      );
+      expect(row(modelSection(CT.code), 'Giấy phép')).toHaveTextContent(
+        'Được cung cấp công khai cho mọi mục đích sử dụng (giấy phép Apache-2.0).',
+      );
+    });
+
     it('say that the 20-slice minimum covers the three CT formats', () => {
       renderAbout();
       expect(row(modelSection(CT.code), 'Inputs')).toHaveTextContent(
@@ -229,6 +246,50 @@ describe('AboutPage', () => {
   });
 
   describe('the data section', () => {
+    it('puts the labels-accuracy quote in its own row, between Citation and Note', () => {
+      renderAbout();
+
+      const nih = modelSection('nih-chestxray14');
+      const labels = Array.from(nih.querySelectorAll('dt')).map((dt) => dt.textContent);
+      expect(labels).toEqual([
+        'Used for',
+        'Source',
+        'Terms',
+        'Acknowledgement',
+        'Citation',
+        'Labels',
+        'Mirror used',
+        'Note',
+      ]);
+      expect(row(nih, 'Labels')).toHaveTextContent('accuracy >90%');
+      expect(row(nih, 'Note')).not.toHaveTextContent('accuracy');
+      expect(row(nih, 'Note')).toHaveTextContent('The mirror’s own metadata field says');
+      expect(row(nih, 'Note').textContent).not.toContain('could not be read');
+    });
+
+    it('quotes the whole NIH sentence the gloss translates', async () => {
+      const user = userEvent.setup();
+      renderAbout();
+      const nih = modelSection('nih-chestxray14');
+      expect(row(nih, 'Terms')).toHaveTextContent(
+        'However, the dataset has the following attribution requirements:',
+      );
+
+      await user.click(screen.getByText('VI'));
+      expect(row(nih, 'Điều khoản')).toHaveTextContent(
+        'Tuy nhiên, bộ dữ liệu có các yêu cầu ghi nguồn sau:',
+      );
+    });
+
+    it('states a fact, not a legal reading, for the input-check statistics', () => {
+      renderAbout();
+
+      const stats = modelSection('input-check-statistics');
+      expect(row(stats, 'Terms')).toHaveTextContent(
+        'Numbers only, no images: computed from NIH ChestX-ray14 images. See the NIH terms above.',
+      );
+    });
+
     it('lists the four sources with their links', () => {
       renderAbout();
 

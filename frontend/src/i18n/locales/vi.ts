@@ -47,6 +47,7 @@ export const vi = {
       source: 'Nguồn',
       terms: 'Điều khoản',
       citation: 'Trích dẫn',
+      labels: 'Nhãn',
       ack: 'Ghi nhận',
       mirror: 'Bản sao dùng để tải',
       note: 'Ghi chú',
@@ -79,8 +80,9 @@ export const vi = {
         'Một bản đồ nhãn 3D và một mô hình 3D cho mỗi cấu trúc trong {{structureCount}} cấu trúc, cùng thể tích (ml) của từng cấu trúc. Cấu trúc dưới {{minVolumeMl}} ml bị loại bỏ. Mô hình chạy ở chế độ nhanh 3 mm.',
       training:
         'Theo nguồn gốc, TotalSegmentator được huấn luyện trên nhiều loại ảnh CT và MR. Bộ CT huấn luyện công khai theo CC BY 4.0.',
-      licence: 'Mã thư viện theo Apache-2.0. Nguồn gốc nêu nhiệm vụ “total” như sau:',
-      licenceGloss: 'Mở cho mọi mục đích sử dụng (giấy phép Apache-2.0).',
+      licence:
+        'Mã thư viện theo Apache-2.0. Với nhiệm vụ “total”, mà MedImg chạy ở chế độ nhanh 3 mm, nguồn gốc nêu:',
+      licenceGloss: 'Được cung cấp công khai cho mọi mục đích sử dụng (giấy phép Apache-2.0).',
       limit1: 'Chế độ nhanh 3 mm: kém chính xác hơn mô hình đầy đủ.',
       limit2:
         '{{upstreamClassCount}} lớp được gộp thành {{structureCount}} và cấu trúc dưới {{minVolumeMl}} ml bị loại bỏ.',
@@ -95,10 +97,10 @@ export const vi = {
         name: 'NIH ChestX-ray14 (ảnh X-quang mẫu)',
         usedFor: 'Các ảnh X-quang ngực mẫu và số liệu thống kê của bước kiểm tra ảnh đầu vào.',
         termsGloss:
-          'Không có hạn chế nào về việc dùng ảnh X-quang ngực của NIH, nhưng bộ dữ liệu có các yêu cầu ghi nguồn dưới đây.',
+          'Không có hạn chế nào về việc sử dụng ảnh X-quang ngực của NIH. Tuy nhiên, bộ dữ liệu có các yêu cầu ghi nguồn sau:',
         ackGloss:
           'Nêu liên kết tới trang tải của NIH, trích dẫn bài báo CVPR 2017 và ghi nhận NIH Clinical Center là nơi cung cấp dữ liệu.',
-        note: 'Nội dung trên là bản sao trong trang mô tả bộ dữ liệu của nơi lưu trữ lại; chưa đọc được trang tải của chính NIH. Phần siêu dữ liệu của nơi lưu trữ này ghi “license: unknown”.',
+        note: 'Các điều khoản trên được trích từ trang mô tả bộ dữ liệu của bản sao nơi lấy các ảnh mẫu. Trường siêu dữ liệu của chính bản sao này ghi “license: unknown”.',
         labelsGloss:
           'Nhãn bệnh được một chương trình trích từ văn bản báo cáo và dự kiến đạt độ chính xác trên 90%.',
       },
@@ -111,7 +113,8 @@ export const vi = {
       stats: {
         name: 'Số liệu thống kê của bước kiểm tra ảnh đầu vào',
         usedFor: 'Các con số mà bước kiểm tra ảnh đầu vào dùng để so sánh với ảnh mới.',
-        terms: 'Chỉ gồm các con số, lấy từ NIH ChestX-ray14: áp dụng các điều khoản ở trên.',
+        terms:
+          'Chỉ gồm các con số, không có ảnh: được tính từ ảnh NIH ChestX-ray14. Xem điều khoản của NIH ở trên.',
         ack: 'Dữ liệu do NIH Clinical Center cung cấp.',
       },
       font: {

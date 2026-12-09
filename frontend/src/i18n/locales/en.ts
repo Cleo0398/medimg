@@ -47,6 +47,7 @@ export const en: Messages = {
       source: 'Source',
       terms: 'Terms',
       citation: 'Citation',
+      labels: 'Labels',
       ack: 'Acknowledgement',
       mirror: 'Mirror used',
       note: 'Note',
@@ -80,8 +81,9 @@ export const en: Messages = {
         'A 3D label map and one 3D model for each of {{structureCount}} structures, and each structure’s volume in ml. Structures under {{minVolumeMl}} ml are removed. The model is run in its faster 3 mm mode.',
       training:
         'According to the upstream, TotalSegmentator was trained on a wide range of CT and MR images. The public CT training set is CC BY 4.0.',
-      licence: 'The library code is Apache-2.0. The upstream says the “total” task is:',
-      licenceGloss: 'Open for any use (Apache-2.0 licence).',
+      licence:
+        'The library code is Apache-2.0. For the “total” task, which MedImg runs in its 3 mm fast mode, the upstream says:',
+      licenceGloss: 'Openly available for any use (Apache-2.0 licence).',
       limit1: 'Fast 3 mm mode: less precise than the full model.',
       limit2:
         '{{upstreamClassCount}} classes are merged into {{structureCount}}, and structures under {{minVolumeMl}} ml are removed.',
@@ -96,10 +98,10 @@ export const en: Messages = {
         name: 'NIH ChestX-ray14 (sample X-rays)',
         usedFor: 'The sample chest X-rays, and the statistics behind the input check.',
         termsGloss:
-          'There are no restrictions on using the NIH chest X-ray images, but the data set has the attribution requirements below.',
+          'There are no restrictions on the use of the NIH chest X-ray images. However, the data set has the following attribution requirements:',
         ackGloss:
           'Link to the NIH download site, cite the CVPR 2017 paper, and acknowledge the NIH Clinical Center as the data provider.',
-        note: 'The wording above is the copy in the mirror’s dataset card; NIH’s own download site could not be read here. The mirror’s metadata block says “license: unknown”.',
+        note: 'The terms above are quoted from the dataset card of the mirror the sample images come from. The mirror’s own metadata field says “license: unknown”.',
         labelsGloss:
           'The disease labels were mined from report text by a program and are expected to be more than 90% accurate.',
       },
@@ -112,7 +114,8 @@ export const en: Messages = {
       stats: {
         name: 'Input-check statistics',
         usedFor: 'The numbers the input check compares a new image against.',
-        terms: 'Numbers only, derived from NIH ChestX-ray14: the terms above apply.',
+        terms:
+          'Numbers only, no images: computed from NIH ChestX-ray14 images. See the NIH terms above.',
         ack: 'Data provided by the NIH Clinical Center.',
       },
       font: {
