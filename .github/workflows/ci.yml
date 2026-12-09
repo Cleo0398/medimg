@@ -58,6 +58,12 @@ jobs:
               - .github/workflows/ci.yml
             tools:
               - tools/**
+              - ai/model-cards/**
+              - frontend/src/features/about/**
+              - frontend/src/i18n/locales/**
+              - backend/core-service/src/main/resources/db/migration/**
+              - ai/inference/pyproject.toml
+              - ai/inference/worker/pipelines/**
               - .github/workflows/ci.yml
             repo-config:
               - .github/**
@@ -444,6 +450,9 @@ jobs:
       - run: pipx run ruff==0.17.6 check . && pipx run ruff==0.17.6 format --check .
       - name: Unit tests (standard library only)
         run: python -m unittest discover -s tests -v
+      # Versions, pins and input-check values on the model cards, in the code and on the About page.
+      - name: Model cards match the code
+        run: python check_model_cards.py
 
   # Schema check of the GitHub config files: a typo in dependabot.yml or a workflow would otherwise
   # only show up when GitHub fails to read it.
