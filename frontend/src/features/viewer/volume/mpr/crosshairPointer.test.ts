@@ -24,7 +24,12 @@ function setup(overrides: Partial<CrosshairPointerDeps> = {}) {
   const frames: Array<() => void> = [];
   const canceled: number[] = [];
   const moves: Vec3[] = [];
-  const state = { enabled: true, busy: false, bounds: BOUNDS as WorldBounds | null };
+  const state = {
+    enabled: true,
+    busy: false,
+    annotation: false,
+    bounds: BOUNDS as WorldBounds | null,
+  };
   const worldCalls: Array<[MprOrientation, number, number]> = [];
   const deps: CrosshairPointerDeps = {
     elements,
@@ -36,6 +41,7 @@ function setup(overrides: Partial<CrosshairPointerDeps> = {}) {
     },
     bounds: () => state.bounds,
     busy: () => state.busy,
+    onAnnotation: () => state.annotation,
     move: (point) => moves.push(point),
     requestFrame: (callback) => frames.push(callback),
     cancelFrame: (id) => canceled.push(id),
@@ -49,7 +55,7 @@ function setup(overrides: Partial<CrosshairPointerDeps> = {}) {
   return { elements, state, moves, frames, canceled, worldCalls, detach, flush };
 }
 
-const primary = { button: 0, isPrimary: true };
+const primary = { button: 0, isPrimary: true, buttons: 1 };
 
 let cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -173,12 +179,57 @@ describe('crosshairPointer', () => {
     expect(s.moves).toEqual([]);
   });
 
-  it('does not move on a quick click on a measurement handle', () => {
+  it('does not start on a press over a measurement, even if no tool has taken the press yet', () => {
+    const s = start();
+    s.state.annotation = true; // a handle or line is under the pointer; the tool has not reacted yet
+    fireEvent.pointerDown(s.elements.axial, { ...primary, clientX: 150, clientY: 70 });
+    expect(s.state.busy).toBe(false);
+    s.flush(); // a frame runs between the press and the release
+    fireEvent.pointerUp(window, primary);
+    s.flush();
+    expect(s.moves).toEqual([]);
+    // The next press, away from any measurement, works.
+    s.state.annotation = false;
+    fireEvent.pointerDown(s.elements.axial, { ...primary, clientX: 150, clientY: 70 });
+    s.flush();
+    expect(s.moves).toEqual([[50, 20, 0]]);
+  });
+
+  it('stops when another tool takes the press during a drag', () => {
     const s = start();
     fireEvent.pointerDown(s.elements.axial, { ...primary, clientX: 150, clientY: 70 });
-    s.state.busy = true; // the tool took the press when its own mousedown ran
+    s.state.busy = true;
     fireEvent.pointerUp(window, primary);
-    s.state.busy = false; // and released it before the frame
+    s.state.busy = false;
+    s.flush();
+    expect(s.moves).toEqual([]);
+  });
+
+  it('ends the gesture when a move arrives with no button held', () => {
+    const s = start();
+    fireEvent.pointerDown(s.elements.axial, { ...primary, clientX: 150, clientY: 70, buttons: 1 });
+    s.flush();
+    expect(s.moves).toHaveLength(1);
+    // The button was released outside the window: no pointerup reached the page.
+    fireEvent.pointerMove(window, { ...primary, clientX: 160, clientY: 70, buttons: 0 });
+    s.flush();
+    expect(s.moves).toHaveLength(1);
+    fireEvent.pointerMove(window, { ...primary, clientX: 170, clientY: 70, buttons: 0 });
+    s.flush();
+    expect(s.moves).toHaveLength(1);
+    // The next press starts a new gesture.
+    fireEvent.pointerDown(s.elements.axial, { ...primary, clientX: 120, clientY: 50, buttons: 1 });
+    s.flush();
+    expect(s.moves.at(-1)).toEqual([20, 0, 0]);
+  });
+
+  it('abandons the gesture when the window loses focus', () => {
+    const s = start();
+    fireEvent.pointerDown(s.elements.axial, { ...primary, clientX: 150, clientY: 70, buttons: 1 });
+    fireEvent.blur(window);
+    s.flush();
+    expect(s.moves).toEqual([]);
+    fireEvent.pointerMove(window, { ...primary, clientX: 160, clientY: 70, buttons: 1 });
     s.flush();
     expect(s.moves).toEqual([]);
   });
@@ -189,7 +240,7 @@ describe('crosshairPointer', () => {
     fireEvent.pointerCancel(window, primary);
     fireEvent.pointerMove(window, { ...primary, clientX: 160, clientY: 70 });
     s.flush();
-    expect(s.moves).toEqual([[50, 20, 0]]); // the frame already asked for still applies the last point
+    expect(s.moves).toEqual([]); // a cancelled gesture moves nothing, not even its pending frame
     fireEvent.pointerDown(s.elements.axial, { ...primary, clientX: 120, clientY: 50 });
     fireEvent.pointerDown(s.elements.axial, {
       button: 0,
@@ -199,7 +250,7 @@ describe('crosshairPointer', () => {
     });
     fireEvent.pointerMove(window, { ...primary, clientX: 130, clientY: 50 });
     s.flush();
-    expect(s.moves).toEqual([[50, 20, 0]]);
+    expect(s.moves).toEqual([]);
   });
 
   it('does nothing without bounds or a world point', () => {

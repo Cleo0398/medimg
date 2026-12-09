@@ -42,6 +42,8 @@ export interface CrosshairPointerDeps {
   bounds(): WorldBounds | null;
   /** Another tool is handling this press (an annotation handle or body). */
   busy(): boolean;
+  /** A measurement handle or line is under this point, so Cornerstone will select or edit it. */
+  onAnnotation(orientation: MprOrientation, clientX: number, clientY: number): boolean;
   move(point: Vec3): void;
   requestFrame(callback: () => void): number;
   cancelFrame(id: number): void;
@@ -97,6 +99,8 @@ export function attachCrosshairPointer(deps: CrosshairPointerDeps): () => void {
     }
     if (running || !deps.enabled()) return;
     if (event.button !== 0 || event.ctrlKey || event.metaKey) return;
+    // Cornerstone only starts its own press after a delay, so decide here, not from busy().
+    if (deps.onAnnotation(orientation, event.clientX, event.clientY)) return;
     running = orientation;
     schedule(orientation, event);
   };
@@ -104,6 +108,10 @@ export function attachCrosshairPointer(deps: CrosshairPointerDeps): () => void {
   const onMove = (event: PointerEvent) => {
     if (!running) return;
     if (!event.isPrimary) return;
+    if ((event.buttons & 1) === 0) {
+      running = null; // released outside the window: no pointerup reached the page
+      return;
+    }
     if (deps.busy()) {
       abandon();
       return;
@@ -120,15 +128,14 @@ export function attachCrosshairPointer(deps: CrosshairPointerDeps): () => void {
     running = null; // a frame already asked for still applies the last point
   };
 
-  const onCancel = () => {
-    running = null;
-  };
+  const onCancel = () => abandon();
 
   const downs = ORIENTATIONS.map((o) => [deps.elements[o], onDown(o)] as const);
   for (const [element, handler] of downs) element.addEventListener('pointerdown', handler);
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onCancel);
+  window.addEventListener('blur', onCancel);
 
   return () => {
     detached = true;
@@ -137,5 +144,6 @@ export function attachCrosshairPointer(deps: CrosshairPointerDeps): () => void {
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onCancel);
+    window.removeEventListener('blur', onCancel);
   };
 }

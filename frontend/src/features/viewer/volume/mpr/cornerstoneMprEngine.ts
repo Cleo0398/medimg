@@ -29,6 +29,7 @@ import {
   utilities as toolUtilities,
   WindowLevelTool,
   ZoomTool,
+  type AnnotationTool,
   type Types as ToolTypes,
 } from '@cornerstonejs/tools';
 import {
@@ -100,6 +101,9 @@ const SECONDARY_BINDINGS: Record<MprTool, ToolTypes.IToolBinding[]> = {
 };
 
 const ANNOTATION_TOOLS = [RectangleROITool, EllipticalROITool, LengthTool];
+
+/** Pixels around a handle or line that count as pressing it (Cornerstone's mouse proximity). */
+const MOUSE_PROXIMITY = 6;
 
 /** Quiet time after the last change of an annotation before it is reported. */
 const ANNOTATION_SETTLE_MS = 250;
@@ -789,11 +793,36 @@ class CornerstoneMprEngine implements MprEngine {
       },
       bounds: () => this.worldBounds(),
       busy: () => toolsState.isInteractingWithTool,
+      onAnnotation: (orientation, clientX, clientY) =>
+        this.measurementAt(orientation, clientX, clientY),
       move: (point) => this.crosshairs()?.setToolCenter([point[0], point[1], point[2]]),
       requestFrame: (callback) => requestAnimationFrame(callback),
       cancelFrame: (id) => cancelAnimationFrame(id),
     });
     this.listeners.push(detachPointer);
+  }
+
+  /**
+   * A measurement handle or line on the displayed slice is under this point: Cornerstone will
+   * select or edit it. Cornerstone starts its own press after a delay, so this is asked up front.
+   */
+  private measurementAt(orientation: MprOrientation, clientX: number, clientY: number): boolean {
+    const element = this.elements[orientation];
+    const rect = element.getBoundingClientRect(); // Cornerstone's own mouse points are element-relative
+    const point: Types.Point2 = [clientX - rect.left, clientY - rect.top];
+    const group = ToolGroupManager.getToolGroup(this.toolGroupId);
+    return ANNOTATION_TOOLS.some((Tool) => {
+      const tool = group?.getToolInstance(Tool.toolName) as AnnotationTool | undefined;
+      if (!tool) return false;
+      const all = annotationApi.state.getAnnotations(Tool.toolName, element) ?? [];
+      const onSlice = tool.filterInteractableAnnotationsForElement(element, all);
+      return onSlice.some(
+        (a) =>
+          annotationApi.visibility.isAnnotationVisible(a.annotationUID ?? '') !== false &&
+          (!!tool.getHandleNearImagePoint(element, a, point, MOUSE_PROXIMITY) ||
+            tool.isPointNearTool(element, a, point, MOUSE_PROXIMITY, 'mouse')),
+      );
+    });
   }
 
   /** The world box of the displayed volume (LPS mm), or null before it is loaded. */
