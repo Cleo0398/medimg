@@ -2,7 +2,7 @@
 
 - Input: grayscale PNG/JPEG of any size. The FULL image is letterboxed to 224x224 (no center
   crop), so heatmaps map back onto the whole original image.
-- Output: calibrated probabilities for every model label (xrv applies its operating-point
+- Output: a score from 0 to 1 per model label, not a probability (xrv applies its operating-point
   normalisation, so 0.5 ~ the model's operating threshold), plus Grad-CAM heatmaps (RGBA PNG,
   original size) for at most 5 labels with confidence >= params.threshold.
 - Input check: the same job also reports whether the image looks like a chest X-ray of usable
