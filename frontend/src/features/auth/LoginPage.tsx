@@ -8,6 +8,7 @@ import {
 import { Alert, Button, Card, Form, Input, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router';
+import { isTooManyAttempts, retryAfterMinutes, toAppError } from '@/api/problem';
 import type { LoginRequest } from '@/api/types';
 import { LanguageSwitch } from '@/features/layout/LanguageSwitch';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
@@ -37,6 +38,20 @@ export default function LoginPage() {
     form.setFieldsValue({ username, password: DEMO_PASSWORD });
     login.reset();
   };
+
+  // The 401 and 429 texts come from i18n, never from the server's English `detail`.
+  let failureTitle = t('auth.loginFailed');
+  let failureText: string | undefined;
+  if (login.isError) {
+    if (isTooManyAttempts(login.error)) {
+      const minutes = retryAfterMinutes(login.error);
+      failureTitle = t('auth.tooManyAttemptsTitle');
+      failureText =
+        minutes === null ? t('auth.tooManyAttemptsNoTime') : t('auth.tooManyAttempts', { minutes });
+    } else if (toAppError(login.error).status === 401) {
+      failureText = t('auth.wrongCredentials');
+    }
+  }
 
   return (
     <div className="login-page">
@@ -108,7 +123,8 @@ export default function LoginPage() {
             {login.isError && (
               <ProblemAlert
                 error={login.error}
-                title={t('auth.loginFailed')}
+                title={failureTitle}
+                description={failureText}
                 style={{ marginBottom: 16 }}
               />
             )}

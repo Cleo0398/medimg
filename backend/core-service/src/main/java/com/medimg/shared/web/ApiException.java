@@ -2,6 +2,7 @@ package com.medimg.shared.web;
 
 import java.net.URI;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.ErrorResponseException;
@@ -45,6 +46,19 @@ public class ApiException extends ErrorResponseException {
 
     public static ApiException unprocessable(String detail) {
         return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "Unprocessable", detail);
+    }
+
+    /**
+     * Too many failed password checks: the caller must wait. The same answer for every counter that blocks, so it
+     * never says which one did or whether the account exists. The wait is also in the body, because a browser cannot
+     * read {@code Retry-After} on a cross-origin call.
+     */
+    public static ApiException tooManyAttempts(long retryAfterSeconds) {
+        long seconds = Math.max(1, retryAfterSeconds);
+        ApiException ex = new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Too many attempts",
+                "Too many attempts. Try again later.");
+        ex.getHeaders().set(HttpHeaders.RETRY_AFTER, Long.toString(seconds));
+        return ex.type("too-many-attempts").property("retryAfterSeconds", seconds);
     }
 
     /**

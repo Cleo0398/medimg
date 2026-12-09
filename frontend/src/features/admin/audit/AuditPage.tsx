@@ -37,6 +37,7 @@ import {
   AUDIT_PAGE_SIZES,
   auditStateFromParams,
   prettyDetail,
+  throttleScope,
   workerSettingsChanges,
   type SettingsChangeField,
 } from './auditFilters';
@@ -81,6 +82,7 @@ function EntryDetail({ entry }: { entry: AuditEntryDto }) {
   const detail = prettyDetail(entry.detail);
   const changes =
     entry.action === 'WORKER_SETTINGS_CHANGED' ? workerSettingsChanges(entry.detail) : [];
+  const scope = entry.action === 'LOGIN_THROTTLED' ? throttleScope(entry.detail) : null;
   return (
     <Descriptions size="small" column={1} bordered>
       <Descriptions.Item label={t('admin.audit.detail.userId')}>
@@ -89,6 +91,13 @@ function EntryDetail({ entry }: { entry: AuditEntryDto }) {
       <Descriptions.Item label={t('admin.audit.detail.userAgent')}>
         {entry.userAgent ?? t('common.none')}
       </Descriptions.Item>
+      {scope && (
+        <Descriptions.Item label={t('admin.audit.detail.scope')}>
+          <span data-testid="audit-scope">
+            {t(`admin.audit.detail.scopes.${scope}`, { defaultValue: scope })}
+          </span>
+        </Descriptions.Item>
+      )}
       {changes.length > 0 && (
         <Descriptions.Item label={t('admin.audit.detail.changes')}>
           <ul data-testid="audit-changes" style={{ margin: 0, paddingLeft: 16 }}>

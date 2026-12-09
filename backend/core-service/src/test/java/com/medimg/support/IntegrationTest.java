@@ -32,6 +32,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -111,16 +112,39 @@ public abstract class IntegrationTest {
     @MockitoSpyBean
     protected StreamPublisher streams;
 
+    /** One JDK client for every test: each instance has its own selector thread. */
+    private static final HttpClient API_CLIENT = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+
     protected RestClient http;
 
     protected final HttpClient raw = HttpClient.newHttpClient();
 
     @BeforeEach
     void setUpClient() {
+        // The JDK client never retries on its own. The Apache client Spring would pick otherwise re-sends a request
+        // answered 429 or 503 after its Retry-After, which hides a throttle answer and makes a test wait minutes.
         http = RestClient.builder()
+                .requestFactory(new JdkClientHttpRequestFactory(API_CLIENT))
                 .baseUrl("http://localhost:" + port + "/api/v1")
                 .defaultStatusHandler(HttpStatusCode::isError, (req, res) -> { }) // tests assert on status
                 .build();
+    }
+
+    /**
+     * Every test starts with no throttle counters, so that tests of other features cannot trip a counter through the
+     * shared client address (loopback). The limits themselves are the production defaults.
+     */
+    @BeforeEach
+    void clearThrottleCounters() {
+        var keys = redis.keys("throttle:*");
+        if (keys != null && !keys.isEmpty()) {
+            redis.delete(keys);
+        }
+    }
+
+    /** A password that meets the policy and that no other test (or run) uses; never write a password literal. */
+    protected static String freshPassword() {
+        return "Fresh-" + java.util.UUID.randomUUID().toString().substring(0, 12) + "-9a";
     }
 
     protected record Response(int status, JsonNode body) {
@@ -192,14 +216,19 @@ public abstract class IntegrationTest {
 
     /** Creates an account and sets its own password ({@link #OWN_PASSWORD}); returns a session of it. */
     protected Session createActiveUser(String username, String... roles) {
+        return createActiveUserWithPassword(username, OWN_PASSWORD, roles);
+    }
+
+    /** Like {@link #createActiveUser}, with the password the test gives (use {@link #freshPassword()}). */
+    protected Session createActiveUserWithPassword(String username, String password, String... roles) {
         String temporary = createUser(username, roles).get("temporaryPassword").asString();
         Session first = session(username, temporary);
         Response changed = post("/me/password", first.accessToken(),
-                Map.of("currentPassword", temporary, "newPassword", OWN_PASSWORD));
+                Map.of("currentPassword", temporary, "newPassword", password));
         if (changed.status() != 204) {
             throw new IllegalStateException("password change failed: " + changed);
         }
-        return session(username, OWN_PASSWORD);
+        return session(username, password);
     }
 
     /** A connection to the test database as its superuser, for checks the application role may not run. */

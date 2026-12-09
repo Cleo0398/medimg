@@ -538,6 +538,12 @@ jobs:
           load: true
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
+      # Syntax and config check of the real Nginx build; the ranges check needs no container.
+      - name: Check the Nginx config
+        run: |
+          docker run --rm medimg-web:dev nginx -t
+          bash deploy/ci/check-trusted-proxies.sh --self-test
+          bash deploy/ci/check-trusted-proxies.sh
       - name: Start the stack
         run: docker compose -f deploy/docker-compose.yml --profile full up -d --no-build --wait --wait-timeout 420
       - uses: actions/setup-node@v7
@@ -578,6 +584,17 @@ jobs:
         env:
           E2E_CT_RESTART: "1"
         run: npm run e2e:stack -- ct-restart.stack.spec.ts
+      # Last, so its buckets never meet the E2E tests: a real core 429, Nginx's own 429, a field-by-field
+      # comparison of the two bodies, and a client outside the trusted ranges forging X-Forwarded-For.
+      - name: Sign-in limit in Nginx
+        timeout-minutes: 5
+        run: bash deploy/ci/nginx-signin-limit.sh http://localhost:8088
+      - name: Remove the untrusted test network
+        if: always()
+        run: |
+          web=$(docker compose -f deploy/docker-compose.yml --profile full ps -q web || true)
+          [ -z "$web" ] || docker network disconnect -f mi7-untrusted "$web" > /dev/null 2>&1 || true
+          docker network rm mi7-untrusted > /dev/null 2>&1 || true
       - name: Service logs
         if: failure()
         run: |

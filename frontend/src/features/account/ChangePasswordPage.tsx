@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router';
 import { accountApi } from '@/api/endpoints';
 import { refreshAccessToken, SessionExpiredError } from '@/api/http';
-import { hasProblemType, toAppError } from '@/api/problem';
+import { hasProblemType, isTooManyAttempts, retryAfterMinutes, toAppError } from '@/api/problem';
 import { selectPasswordChangeRequired, useAuthStore } from '@/features/auth/authStore';
 import { returnTarget } from '@/features/auth/redirects';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
@@ -70,6 +70,14 @@ export default function ChangePasswordPage() {
     return [];
   };
 
+  /** The 429 text comes from i18n, never from the server's English `detail`. */
+  const throttleText = (error: unknown): string => {
+    const minutes = retryAfterMinutes(error);
+    return minutes === null
+      ? t('account.tooManyAttemptsNoTime')
+      : t('account.tooManyAttempts', { minutes });
+  };
+
   const onFinish = (values: PasswordForm) => {
     const wasForced = forced;
     const afterChange = async () => {
@@ -125,7 +133,17 @@ export default function ChangePasswordPage() {
             style={{ marginBottom: 16 }}
           />
         )}
-        {generalError && <ProblemAlert error={change.error} style={{ marginBottom: 16 }} />}
+        {generalError &&
+          (isTooManyAttempts(change.error) ? (
+            <Alert
+              type="error"
+              showIcon
+              title={throttleText(change.error)}
+              style={{ marginBottom: 16 }}
+            />
+          ) : (
+            <ProblemAlert error={change.error} style={{ marginBottom: 16 }} />
+          ))}
 
         <div className="password-policy" id="password-policy">
           <Typography.Text strong>{t('account.policyTitle')}</Typography.Text>

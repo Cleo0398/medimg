@@ -77,6 +77,27 @@ app:
       public-key-location: ${JWT_PUBLIC_KEY:}
     cors:
       allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+    # Throttling of password guessing. A counter blocks after `limit` failed password checks within `window`, for
+    # `block` (no password check while blocked, no longer block for retrying). Counters live in Redis (every key
+    # expires) and fall back to memory when Redis fails.
+    throttle:
+      # Sign-in failures of one username (trimmed, lower-cased) from one address (IPv6: the /64 prefix).
+      account-address: {limit: 5, window: 15m, block: 15m}
+      # Sign-in failures from one address, any username (spraying one password over many accounts).
+      address: {limit: 20, window: 15m, block: 15m}
+      # Sign-in failures on one username from any address.
+      account: {limit: 20, window: 15m, block: 15m}
+      # Wrong current passwords on POST /me/password, per user.
+      password-change: {limit: 5, window: 15m, block: 15m}
+      # Key of the HMAC that hides usernames and addresses in the Redis keys. A deployed environment must set it to
+      # at least 32 random bytes (a shorter value stops the startup). Empty: plain SHA-256 and one startup warning.
+      key-secret: ${THROTTLE_KEY_SECRET:}
+      # Longest wait for Redis before the counters switch to memory.
+      redis-timeout: 500ms
+      # While counting in memory, how often to try Redis again.
+      probe-interval: 5s
+      # Most keys (failure logs and blocks together) kept in memory while Redis is down.
+      memory-max-keys: 100000
   demo:
     seed-users: ${DEMO_SEED_USERS:true}
     password: ${DEMO_PASSWORD:Demo@12345}

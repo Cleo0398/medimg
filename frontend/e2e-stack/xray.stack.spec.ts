@@ -2,7 +2,14 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { syntheticChestXray } from '../e2e/fixtures/png';
-import { createCase, signInToDashboard, uniqueCode, upload, watchForErrors } from './support';
+import {
+  createCase,
+  DEMO_PASSWORD,
+  signInToDashboard,
+  uniqueCode,
+  upload,
+  watchForErrors,
+} from './support';
 
 const REPORT_MESSAGES_EN = path.resolve(
   import.meta.dirname,
@@ -41,23 +48,32 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   const jobId = new URL(page.url()).searchParams.get('job') ?? '';
   expect(jobId).toMatch(/^[0-9a-f-]{36}$/);
   const studyId = /\/studies\/([0-9a-f-]{36})/.exec(page.url())?.[1] ?? '';
-  const [runResponse, runsResponse] = await Promise.all([
-    page.waitForResponse((r) => r.url().endsWith(`/api/v1/predictions/${jobId}`) && r.ok()),
-    page.waitForResponse(
-      (r) => r.url().endsWith(`/api/v1/studies/${studyId}/predictions`) && r.ok(),
-    ),
-    page.reload(),
-  ]);
   type Check = { status: string; reasons: Array<{ code: string }>; version: string };
+  // The page reloads so the notice is shown from a fresh load. The API results are read with direct
+  // calls: the browser's own responses can lose their body (the page repeats or cancels requests
+  // around a reload), which made `response.json()` fail with "No resource with given identifier".
+  await page.reload();
+  const login = await page.request.post('/api/v1/auth/login', {
+    data: { username: 'doctor', password: DEMO_PASSWORD },
+  });
+  expect(login.status()).toBe(200);
+  const { accessToken } = (await login.json()) as { accessToken: string };
+  const auth = { Authorization: `Bearer ${accessToken}` };
+  const runResponse = await page.request.get(`/api/v1/predictions/${jobId}`, { headers: auth });
+  expect(runResponse.status()).toBe(200);
+  const run = (await runResponse.json()) as { status: string; inputCheck: Check | null };
+  const runsResponse = await page.request.get(`/api/v1/studies/${studyId}/predictions`, {
+    headers: auth,
+  });
+  expect(runsResponse.status()).toBe(200);
+  const runs = (await runsResponse.json()) as Array<{ jobId: string; inputCheck: Check | null }>;
   const expectWarned = (check: Check | null | undefined) => {
     expect(check?.status).toBe('WARNING');
     expect(check?.reasons.map((r) => r.code)).toEqual(['NOT_CHEST_XRAY']);
     expect(check?.version).toBe('1');
   };
-  const run = (await runResponse.json()) as { status: string; inputCheck: Check | null };
   expect(run.status).toBe('DONE');
   expectWarned(run.inputCheck);
-  const runs = (await runsResponse.json()) as Array<{ jobId: string; inputCheck: Check | null }>;
   expectWarned(runs.find((r) => r.jobId === jobId)?.inputCheck);
 
   // The panel says so above the findings, which are still there; the history carries the tag.

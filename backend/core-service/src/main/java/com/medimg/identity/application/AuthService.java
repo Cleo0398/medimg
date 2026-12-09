@@ -23,6 +23,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 import com.medimg.identity.domain.AppUser;
 import com.medimg.identity.domain.PasswordPolicy;
@@ -51,11 +52,14 @@ public class AuthService {
     private final JwtProperties props;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final LoginThrottle throttle;
+    private final TransactionOperations tx;
     /** Defence against username enumeration by timing: unknown users still cost one BCrypt check. */
     private final String dummyHash;
 
     AuthService(AppUserRepository users, RefreshTokenRepository refreshTokens, PasswordEncoder passwordEncoder,
-                JwtEncoder jwtEncoder, JwtProperties props, ApplicationEventPublisher events, Clock clock) {
+                JwtEncoder jwtEncoder, JwtProperties props, ApplicationEventPublisher events, Clock clock,
+                LoginThrottle throttle, TransactionOperations tx) {
         this.users = users;
         this.refreshTokens = refreshTokens;
         this.passwordEncoder = passwordEncoder;
@@ -63,27 +67,47 @@ public class AuthService {
         this.props = props;
         this.events = events;
         this.clock = clock;
+        this.throttle = throttle;
+        this.tx = tx;
         this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
     /**
      * A locked account gets the same answer as wrong credentials, so that the response does not tell whether an
      * account exists or is locked; the audit log records the real reason.
+     *
+     * <p>The throttle is asked first, outside any transaction: a refused attempt (429) opens no database connection,
+     * runs no password check and writes no audit row. Every wrong, unknown or locked sign-in counts as a failure.
      */
-    @Transactional
-    public TokenResponse login(String username, String password) {
+    public TokenResponse login(String username, String password, String clientAddress) {
+        try (ThrottledAttempt attempt = throttle.admitLogin(username, clientAddress)) {
+            LoginOutcome outcome = tx.execute(status -> authenticate(username, password));
+            if (outcome.tokens() == null) {
+                attempt.failed(outcome.failedUserId(), username);
+                throw ApiException.unauthorized(INVALID_CREDENTIALS);
+            }
+            attempt.succeeded();
+            return outcome.tokens();
+        }
+    }
+
+    /** The result of the password check; {@code tokens} is null when it failed ({@code failedUserId}: null if unknown). */
+    private record LoginOutcome(TokenResponse tokens, UUID failedUserId) {
+    }
+
+    private LoginOutcome authenticate(String username, String password) {
         AppUser user = users.findByUsernameIgnoreCase(username).orElse(null);
         boolean ok = matches(password, user == null ? dummyHash : user.getPasswordHash());
         if (user == null || !ok || user.isLocked()) {
             String reason = user == null ? "unknown_user" : user.isLocked() ? "locked" : "bad_password";
             events.publishEvent(AuditEvents.of("LOGIN_FAILED", "USER", user == null ? null : user.getId(),
                     Outcome.FAILURE, user == null ? null : user.getId(), username, Map.of("reason", reason)));
-            throw ApiException.unauthorized(INVALID_CREDENTIALS);
+            return new LoginOutcome(null, user == null ? null : user.getId());
         }
         Instant now = clock.instant();
         users.recordLogin(user.getId(), now);
         events.publishEvent(AuditEvents.of("LOGIN", "USER", user.getId(), Outcome.SUCCESS, user.getId(), user.getUsername(), null));
-        return issue(user, now);
+        return new LoginOutcome(issue(user, now), null);
     }
 
     /**
@@ -152,28 +176,33 @@ public class AuthService {
      */
     @Transactional(noRollbackFor = ApiException.class)
     public void changePassword(UUID userId, String currentPassword, String newPassword) {
-        AppUser user = users.findById(userId).orElseThrow(() -> ApiException.notFound("User", userId));
-        if (!matches(currentPassword, user.getPasswordHash())) {
-            auditPasswordChange(user, Outcome.FAILURE, Map.of("reason", "wrong_current_password"));
-            throw ApiException.unprocessable("The current password is wrong").type("wrong-current-password");
+        try (ThrottledAttempt attempt = throttle.admitPasswordChange(userId)) {
+            AppUser user = users.findById(userId).orElseThrow(() -> ApiException.notFound("User", userId));
+            if (!matches(currentPassword, user.getPasswordHash())) {
+                auditPasswordChange(user, Outcome.FAILURE, Map.of("reason", "wrong_current_password"));
+                attempt.failed(userId, user.getUsername());
+                throw ApiException.unprocessable("The current password is wrong").type("wrong-current-password");
+            }
+            List<Violation> violations = new ArrayList<>(PasswordPolicy.check(newPassword, user.getUsername()));
+            if (!violations.contains(Violation.TOO_LONG) && passwordEncoder.matches(newPassword, user.getPasswordHash())) {
+                violations.add(Violation.SAME_AS_CURRENT);
+            }
+            if (!violations.isEmpty()) {
+                // The current password was right: not a guess, so it neither counts nor clears.
+                List<String> codes = violations.stream().map(Enum::name).toList();
+                auditPasswordChange(user, Outcome.FAILURE, Map.of("reason", "policy", "violations", codes));
+                throw ApiException.unprocessable("The new password does not meet the password policy")
+                        .type("password-policy").property("violations", codes);
+            }
+            Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+            user.changePassword(passwordEncoder.encode(newPassword), now);
+            users.saveAndFlush(user);
+            int revoked = CurrentUser.sessionId()
+                    .map(sid -> refreshTokens.revokeOthersForUser(userId, sid, now, RevokedReason.PASSWORD_CHANGED))
+                    .orElseGet(() -> refreshTokens.revokeAllForUser(userId, now, RevokedReason.PASSWORD_CHANGED));
+            auditPasswordChange(user, Outcome.SUCCESS, Map.of("otherSessionsRevoked", revoked));
+            attempt.succeeded();
         }
-        List<Violation> violations = new ArrayList<>(PasswordPolicy.check(newPassword, user.getUsername()));
-        if (!violations.contains(Violation.TOO_LONG) && passwordEncoder.matches(newPassword, user.getPasswordHash())) {
-            violations.add(Violation.SAME_AS_CURRENT);
-        }
-        if (!violations.isEmpty()) {
-            List<String> codes = violations.stream().map(Enum::name).toList();
-            auditPasswordChange(user, Outcome.FAILURE, Map.of("reason", "policy", "violations", codes));
-            throw ApiException.unprocessable("The new password does not meet the password policy")
-                    .type("password-policy").property("violations", codes);
-        }
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        user.changePassword(passwordEncoder.encode(newPassword), now);
-        users.saveAndFlush(user);
-        int revoked = CurrentUser.sessionId()
-                .map(sid -> refreshTokens.revokeOthersForUser(userId, sid, now, RevokedReason.PASSWORD_CHANGED))
-                .orElseGet(() -> refreshTokens.revokeAllForUser(userId, now, RevokedReason.PASSWORD_CHANGED));
-        auditPasswordChange(user, Outcome.SUCCESS, Map.of("otherSessionsRevoked", revoked));
     }
 
     private void auditPasswordChange(AppUser user, Outcome outcome, Map<String, Object> detail) {

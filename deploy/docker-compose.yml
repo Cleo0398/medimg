@@ -97,6 +97,10 @@ services:
       # Presigned URLs are signed for the host the browser uses: the web container below.
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:${WEB_PORT:-8088}}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-medimg-dev-secret}
+      # Key for the hashed sign-in throttle keys in Redis. A deployed environment must set it to at
+      # least 32 random bytes (a shorter value stops core at startup). The local stack runs without
+      # it: core then hashes the keys without a secret and logs one warning at startup.
+      THROTTLE_KEY_SECRET: ${THROTTLE_KEY_SECRET:-}
       JAVA_TOOL_OPTIONS: -Xmx1536m
     ports: ["8080:8080"]
     depends_on:

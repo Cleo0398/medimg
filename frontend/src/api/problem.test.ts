@@ -5,7 +5,9 @@ import {
   hasProblemType,
   isPasswordChangeRequired,
   isSessionRevoked,
+  isTooManyAttempts,
   parseBlobBody,
+  retryAfterMinutes,
   toAppError,
 } from './problem';
 
@@ -148,5 +150,59 @@ describe('parseBlobBody', () => {
     const broken = new Blob(['{nope'], { type: 'application/json' });
     await expect(parseBlobBody(broken)).resolves.toBe(broken);
     await expect(parseBlobBody({ a: 1 })).resolves.toEqual({ a: 1 });
+  });
+});
+
+function throttled(data: unknown, headers: Record<string, string> = {}, status = 429): AxiosError {
+  const error = axiosErrorWith(status, data);
+  if (error.response) error.response.headers = headers;
+  return error;
+}
+
+describe('isTooManyAttempts', () => {
+  it('is true for any 429, whatever the body', () => {
+    expect(isTooManyAttempts(throttled({ type: '/problems/too-many-attempts', status: 429 }))).toBe(
+      true,
+    );
+    expect(isTooManyAttempts(throttled('<html>Too Many Requests</html>'))).toBe(true);
+    expect(isTooManyAttempts(throttled(undefined))).toBe(true);
+  });
+
+  it('is false for other statuses and non-axios errors', () => {
+    for (const status of [401, 403, 422]) {
+      expect(isTooManyAttempts(throttled({ status }, {}, status))).toBe(false);
+    }
+    expect(isTooManyAttempts(new Error('boom'))).toBe(false);
+  });
+});
+
+describe('retryAfterMinutes', () => {
+  it('rounds the body seconds up to whole minutes', () => {
+    expect(retryAfterMinutes(throttled({ retryAfterSeconds: 61 }))).toBe(2);
+    expect(retryAfterMinutes(throttled({ retryAfterSeconds: 60 }))).toBe(1);
+    expect(retryAfterMinutes(throttled({ retryAfterSeconds: 1 }))).toBe(1);
+  });
+
+  it('falls back to the Retry-After header when the body number is unusable', () => {
+    for (const bad of [0, -5, 'abc']) {
+      expect(
+        retryAfterMinutes(throttled({ retryAfterSeconds: bad }, { 'retry-after': '120' })),
+      ).toBe(2);
+    }
+    expect(retryAfterMinutes(throttled(undefined, { 'retry-after': '900' }))).toBe(15);
+  });
+
+  it('is null for an HTTP date, no number at all, or a non-axios error', () => {
+    expect(
+      retryAfterMinutes(throttled({}, { 'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT' })),
+    ).toBeNull();
+    expect(retryAfterMinutes(throttled({}))).toBeNull();
+    expect(retryAfterMinutes(new Error('boom'))).toBeNull();
+  });
+
+  it('prefers the body over the header', () => {
+    expect(retryAfterMinutes(throttled({ retryAfterSeconds: 61 }, { 'retry-after': '900' }))).toBe(
+      2,
+    );
   });
 });
