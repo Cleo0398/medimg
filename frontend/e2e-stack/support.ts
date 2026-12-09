@@ -1,7 +1,7 @@
 /** Steps shared by the end-to-end tests on the real stack: sign-in, cases and uploads. */
 import { randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 export const DEMO_PASSWORD = process.env.E2E_DEMO_PASSWORD ?? 'Demo@12345';
 
@@ -48,11 +48,43 @@ export function uniqueCode(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}`.toUpperCase();
 }
 
+/**
+ * Waits until a dialog (or drawer) has finished its open animation, and returns it. A click while
+ * antd's zoom-in is running can land on a button that is still a few pixels wide, and Playwright's
+ * "stable" check can pass if the renderer stalls for two frames. The dialog is ready when its
+ * overlay has no running finite animation and no appear or enter motion class left (a first open
+ * uses appear, a reopen uses enter). Endless animations such as a spinner are ignored, so they do
+ * not hold the wait. This is a wait, not a retry: the click itself still happens once.
+ */
+export async function settled(dialog: Locator): Promise<Locator> {
+  await expect(dialog).toBeVisible();
+  await expect
+    .poll(() =>
+      dialog.evaluate((element) => {
+        const root = element.closest('.ant-modal-root, .ant-drawer-root') ?? element;
+        const motionClass = (e: Element) =>
+          [...e.classList].some((c) => /-(enter|appear)(-|$)/.test(c));
+        const moving =
+          root
+            .getAnimations({ subtree: true })
+            .some(
+              (a) =>
+                a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity,
+            ) ||
+          motionClass(root) ||
+          [...root.querySelectorAll('*')].some(motionClass);
+        return !moving;
+      }),
+    )
+    .toBe(true);
+  return dialog;
+}
+
 /** Creates a case from the case list and returns its id (from the case page address). */
 export async function createCase(page: Page, code: string, note: string): Promise<string> {
   await page.goto('/cases');
   await page.getByRole('button', { name: 'New case' }).click();
-  const dialog = page.getByRole('dialog', { name: 'New case' });
+  const dialog = await settled(page.getByRole('dialog', { name: 'New case' }));
   await dialog.getByLabel('Case code').fill(code);
   await dialog.getByLabel('Note').fill(note);
   await dialog.getByRole('button', { name: 'Create' }).click();

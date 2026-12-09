@@ -3,6 +3,7 @@ import { syntheticChestXray } from '../e2e/fixtures/png';
 import {
   DEMO_PASSWORD,
   createCase,
+  settled,
   signInToDashboard,
   syntheticTorsoNifti,
   uniqueCode,
@@ -101,10 +102,8 @@ async function restoreQueues(request: APIRequestContext) {
 async function pauseQueue(page: Page, card: RegExp, queueTitle: string, confirmTitle: string) {
   const region = page.getByRole('region', { name: card });
   await region.getByRole('button', { name: `Pause queue: ${queueTitle}` }).click();
-  await page
-    .getByRole('dialog', { name: confirmTitle })
-    .getByRole('button', { name: 'Pause', exact: true })
-    .click();
+  const confirm = await settled(page.getByRole('dialog', { name: confirmTitle }));
+  await confirm.getByRole('button', { name: 'Pause', exact: true }).click();
   await expect(region.getByText('Paused', { exact: true })).toBeVisible();
 }
 
