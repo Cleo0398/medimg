@@ -211,6 +211,41 @@ body {
   margin: 8px 0 4px;
 }
 
+/* ---------- About ---------- */
+.about-page {
+  min-height: 100vh;
+  padding-top: var(--banner-h);
+  background: #f3f6f8;
+}
+
+.about-page__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 24px;
+}
+
+.about-page__brand {
+  font-weight: 700;
+}
+
+.about-page__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.about-page__body {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 8px 24px 48px;
+}
+
+.about-page__body :is(h2, h3):focus {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+}
+
 /* ---------- Login ---------- */
 .login-page {
   min-height: 100vh;

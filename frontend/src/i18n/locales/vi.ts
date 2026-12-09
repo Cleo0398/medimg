@@ -12,8 +12,28 @@ export const vi = {
     next: 'Tiếp tục',
     none: '—',
     unexpectedError: 'Có lỗi xảy ra. Vui lòng thử lại.',
+    opensInNewTab: 'mở trong thẻ mới',
     goHome: 'Về trang chính',
     reload: 'Tải lại trang',
+  },
+  about: {
+    title: 'Giới thiệu MedImg và dữ liệu của nó',
+    backToSignIn: 'Đăng nhập',
+    backToApp: 'Quay lại MedImg',
+    modelCard: 'Thẻ mô hình',
+    sections: {
+      what: 'MedImg là gì',
+      models: 'Các mô hình AI',
+      data: 'Dữ liệu mẫu và nguồn',
+    },
+    whatIntro:
+      'Bản demo phục vụ nghiên cứu và giảng dạy. Không dùng để chẩn đoán, không phải thiết bị y tế.',
+    dataIntro: 'Mỗi ảnh mẫu đến từ đâu và theo điều khoản nào.',
+    versionLine: 'Phiên bản {{version}}',
+    models: {
+      'cxr-multilabel': 'Phát hiện trên X-quang ngực',
+      'ct-totalseg': 'Phân vùng cơ quan trên CT',
+    },
   },
   banner: {
     demo: 'Bản demo phục vụ nghiên cứu – không dùng cho chẩn đoán',

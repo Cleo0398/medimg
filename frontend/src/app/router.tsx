@@ -1,4 +1,5 @@
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router';
+import AboutPage from '@/features/about/AboutPage';
 import ChangePasswordPage from '@/features/account/ChangePasswordPage';
 import { RequireAuth } from '@/features/auth/RequireAuth';
 import { RequirePermission } from '@/features/auth/RequirePermission';
@@ -22,6 +23,8 @@ import {
 
 export const routes: RouteObject[] = [
   { path: '/login', element: <LoginPage />, errorElement: <RouteErrorPage /> },
+  // Public: outside the sign-in guard, so it opens for everyone and makes no API call.
+  { path: '/about', element: <AboutPage />, errorElement: <RouteErrorPage /> },
   {
     path: '/',
     element: (

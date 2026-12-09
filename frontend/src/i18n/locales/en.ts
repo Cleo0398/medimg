@@ -13,8 +13,27 @@ export const en: Messages = {
     next: 'Next',
     none: '—',
     unexpectedError: 'Something went wrong. Please try again.',
+    opensInNewTab: 'opens in a new tab',
     goHome: 'Go home',
     reload: 'Reload page',
+  },
+  about: {
+    title: 'About MedImg and its data',
+    backToSignIn: 'Sign in',
+    backToApp: 'Back to MedImg',
+    modelCard: 'Model card',
+    sections: {
+      what: 'What MedImg is',
+      models: 'The AI models',
+      data: 'Sample data and sources',
+    },
+    whatIntro: 'A research and education demo. Not for diagnosis, not a medical device.',
+    dataIntro: 'Where each sample image comes from and the terms it comes with.',
+    versionLine: 'Version {{version}}',
+    models: {
+      'cxr-multilabel': 'Chest X-ray findings',
+      'ct-totalseg': 'CT organ segmentation',
+    },
   },
   banner: {
     demo: 'Research demo only – not for diagnostic use',
