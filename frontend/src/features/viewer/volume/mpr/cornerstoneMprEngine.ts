@@ -22,6 +22,7 @@ import {
   RectangleROITool,
   segmentation,
   StackScrollTool,
+  state as toolsState,
   SynchronizerManager,
   synchronizers,
   ToolGroupManager,
@@ -47,6 +48,7 @@ import {
   type CsAnnotation,
   type MprAnnotationInput,
 } from './annotationConverters';
+import { attachCrosshairPointer, type WorldBounds } from './crosshairPointer';
 import {
   MPR_ORIENTATIONS,
   type MprElements,
@@ -461,6 +463,7 @@ class CornerstoneMprEngine implements MprEngine {
     group.addTool(CrosshairsTool.toolName as string, {
       getReferenceLineColor: (viewportId: string) => LINE_COLOR[orientationOf(viewportId)],
       getReferenceLineControllable: () => true,
+      // Rotation stays off; clicks and drags are handled by attachCrosshairPointer.
       getReferenceLineDraggableRotatable: () => false,
       getReferenceLineSlabThicknessControlsOn: () => false,
     });
@@ -481,13 +484,18 @@ class CornerstoneMprEngine implements MprEngine {
   private applyTool(): void {
     const group = ToolGroupManager.getToolGroup(this.toolGroupId);
     if (!group) return;
-    for (const tool of Object.keys(TOOL_NAME) as MprTool[]) {
-      group.setToolPassive(TOOL_NAME[tool], { removeAllBindings: true });
-    }
-    for (const tool of Object.keys(TOOL_NAME) as MprTool[]) {
+    // The crosshair lines are always drawn and never take a button: with the Crosshairs tool
+    // selected nothing holds the primary button, and attachCrosshairPointer moves the centre.
+    const bound = (Object.keys(TOOL_NAME) as MprTool[]).filter((tool) => tool !== 'crosshairs');
+    for (const tool of bound) group.setToolPassive(TOOL_NAME[tool], { removeAllBindings: true });
+    for (const tool of bound) {
       const bindings = [...SECONDARY_BINDINGS[tool]];
       if (tool === this.tool) bindings.push({ mouseButton: ToolEnums.MouseBindings.Primary });
       if (bindings.length > 0) group.setToolActive(TOOL_NAME[tool], { bindings });
+    }
+    group.setToolEnabled(TOOL_NAME.crosshairs);
+    for (const element of Object.values(this.elements)) {
+      element.style.cursor = this.tool === 'crosshairs' ? 'crosshair' : '';
     }
   }
 
@@ -758,6 +766,33 @@ class CornerstoneMprEngine implements MprEngine {
       window.removeEventListener('pointercancel', onUp, true);
     });
     this.listenToAnnotations();
+
+    const detachPointer = attachCrosshairPointer({
+      elements: this.elements,
+      enabled: () => this.tool === 'crosshairs' && !!this.volumeId && !this.destroyed,
+      toWorld: (orientation, clientX, clientY) => {
+        const viewport = this.renderingEngine.getViewport(this.viewportIds[orientation]);
+        const rect = viewport.canvas.getBoundingClientRect();
+        const [x, y, z] = viewport.canvasToWorld([clientX - rect.left, clientY - rect.top]);
+        return [x, y, z];
+      },
+      bounds: () => this.worldBounds(),
+      busy: () => toolsState.isInteractingWithTool,
+      move: (point) => this.crosshairs()?.setToolCenter([point[0], point[1], point[2]]),
+      requestFrame: (callback) => requestAnimationFrame(callback),
+      cancelFrame: (id) => cancelAnimationFrame(id),
+    });
+    this.listeners.push(detachPointer);
+  }
+
+  /** The world box of the displayed volume (LPS mm), or null before it is loaded. */
+  private worldBounds(): WorldBounds | null {
+    if (!this.volumeId) return null;
+    const volume = cache.getVolume(this.volumeId) as
+      { imageData?: { getBounds(): number[] } } | undefined;
+    const b = volume?.imageData?.getBounds();
+    if (!b || b.length < 6 || !b.every(Number.isFinite)) return null;
+    return { min: [b[0] ?? 0, b[2] ?? 0, b[4] ?? 0], max: [b[1] ?? 0, b[3] ?? 0, b[5] ?? 0] };
   }
 }
 
