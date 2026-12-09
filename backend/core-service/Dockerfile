@@ -3,9 +3,12 @@ FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle gradle
-RUN chmod +x gradlew && ./gradlew --no-daemon dependencies > /dev/null
+# The jars are downloaded here, in a layer keyed only on the build files above, so a source change reuses them.
+# bootJar then runs --offline: a jar missing from this layer fails the build instead of being downloaded.
+# A new file that decides the dependencies (a lockfile, a catalog outside gradle/) must be added to the COPYs above.
+RUN chmod +x gradlew && ./gradlew --no-daemon warmDependencies
 COPY src src
-RUN ./gradlew --no-daemon bootJar -x test && java -Djarmode=tools -jar build/libs/*.jar extract --layers --launcher --destination /app
+RUN ./gradlew --no-daemon --offline bootJar -x test && java -Djarmode=tools -jar build/libs/*.jar extract --layers --launcher --destination /app
 
 FROM eclipse-temurin:21-jre
 RUN groupadd --system app && useradd --system --gid app --home /app app
