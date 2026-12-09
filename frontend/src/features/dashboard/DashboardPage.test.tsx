@@ -41,9 +41,23 @@ function card(title: string): HTMLElement {
   return statistic;
 }
 
+/** Reports the same 640×280 box as `getBoundingClientRect` to whoever observes. */
+class FixedResizeObserver {
+  private readonly callback: ResizeObserverCallback;
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+  }
+  observe(): void {
+    this.callback([{ contentRect: { width: 640, height: 280 } } as ResizeObserverEntry], this);
+  }
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
 /**
  * jsdom lays nothing out, so Recharts' responsive containers measure 0 × 0 and draw no chart. Gives
- * them a size, so the axes are drawn (`restoreMocks` undoes it after each test).
+ * them a size, so the axes are drawn. `restoreMocks` undoes the spies after each test and
+ * `unstubAllGlobals` in `afterEach` restores the ResizeObserver.
  */
 function chartsHaveRoom() {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
@@ -54,10 +68,22 @@ function chartsHaveRoom() {
       ? new DOMRect(0, 0, 640, 280)
       : new DOMRect();
   });
+  // Recharts 3.11.3 reads the layout size (`clientWidth` / `clientHeight`), and only after a
+  // ResizeObserver reports; jsdom has neither, so the size would stay 0 and replace the initial one.
+  const room = { clientWidth: 640, clientHeight: 280 } as const;
+  for (const [name, value] of Object.entries(room)) {
+    vi.spyOn(HTMLElement.prototype, name as keyof typeof room, 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains('recharts-responsive-container') ? value : 0;
+    });
+  }
+  vi.stubGlobal('ResizeObserver', FixedResizeObserver);
 }
 
 describe('DashboardPage', () => {
   afterEach(async () => {
+    vi.unstubAllGlobals();
     await i18n.changeLanguage('en');
   });
 

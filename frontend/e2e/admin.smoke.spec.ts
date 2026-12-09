@@ -11,6 +11,8 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 const SCREENSHOTS = path.resolve(import.meta.dirname, '../test-results/screenshots');
+/** The password of the demo accounts the fake backend knows. */
+const DEMO_PASSWORD = 'Demo@12345';
 const PROBLEM_TYPE = 'https://medimg.example/problems/password-change-required';
 
 function productionCsp(): string {
@@ -123,7 +125,7 @@ function dashboard(): Json {
   };
 }
 
-async function mockBackend(page: Page): Promise<Backend> {
+async function mockBackend(page: Page, lang = 'en'): Promise<Backend> {
   const csp = productionCsp();
   const now = () => new Date().toISOString();
   const b: Backend = {
@@ -136,7 +138,7 @@ async function mockBackend(page: Page): Promise<Backend> {
         roles: ['ADMIN'],
         status: 'ACTIVE',
         passwordChangeRequired: false,
-        password: 'Demo@12345',
+        password: DEMO_PASSWORD,
         version: 0,
         lastLoginAt: null,
         createdAt: '2026-11-01T08:00:00Z',
@@ -149,7 +151,7 @@ async function mockBackend(page: Page): Promise<Backend> {
         roles: ['DOCTOR'],
         status: 'ACTIVE',
         passwordChangeRequired: false,
-        password: 'Demo@12345',
+        password: DEMO_PASSWORD,
         version: 0,
         lastLoginAt: null,
         createdAt: '2026-11-01T08:00:00Z',
@@ -287,7 +289,7 @@ async function mockBackend(page: Page): Promise<Backend> {
     return reply(problem(404, `No fake for ${method} ${p}`));
   });
 
-  await page.addInitScript(() => localStorage.setItem('medimg.lang', 'en'));
+  await page.addInitScript((l) => localStorage.setItem('medimg.lang', l), lang);
   return b;
 }
 
@@ -326,7 +328,7 @@ test('admin creates a user who must change the temporary password, then locks th
   const backend = await mockBackend(page);
 
   // ---- the admin lands on the dashboard; Recharts draws under the production CSP ----
-  await signIn(page, 'admin', 'Demo@12345');
+  await signIn(page, 'admin', DEMO_PASSWORD);
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   await expect(
@@ -392,7 +394,7 @@ test('admin creates a user who must change the temporary password, then locks th
   await signOut(page);
 
   // ---- the admin locks the user, who can no longer sign in ----
-  await signIn(page, 'admin', 'Demo@12345');
+  await signIn(page, 'admin', DEMO_PASSWORD);
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.getByRole('menuitem', { name: /Users/ }).click();
   await page
@@ -411,6 +413,27 @@ test('admin creates a user who must change the temporary password, then locks th
   await expect(page).toHaveURL(/\/login$/);
   await page.screenshot({ path: path.join(SCREENSHOTS, 'locked-user-sign-in.png') });
   expect(backend.logins.at(-1)).toEqual({ username: 'nurse.lan', status: 401 });
+
+  expect(problems).toEqual([]);
+});
+
+test('the dashboard charts draw in Vietnamese, with the CT structure named in Vietnamese', async ({
+  page,
+}) => {
+  const problems = watchProblems(page);
+  await mockBackend(page, 'vi');
+
+  await page.goto('/login');
+  await page.getByLabel('Tên đăng nhập', { exact: true }).fill('admin');
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(DEMO_PASSWORD);
+  await page.getByRole('button', { name: 'Đăng nhập' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+
+  // Real Recharts draws both charts, and the raw model code is shown by its Vietnamese name.
+  await expect(page.getByTestId('daily-chart').locator('.recharts-line')).toHaveCount(3);
+  await expect(page.getByTestId('label-chart').locator('.recharts-bar-rectangle')).toHaveCount(3);
+  await expect(page.getByTestId('label-chart').getByText('Thận trái')).toBeVisible();
+  await expect(page.getByTestId('label-chart').getByText('kidney_left')).toHaveCount(0);
 
   expect(problems).toEqual([]);
 });
