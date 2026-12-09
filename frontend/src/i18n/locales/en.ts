@@ -54,6 +54,7 @@ export const en: Messages = {
     logout: 'Log out',
     account: 'Account menu',
     changePassword: 'Change password',
+    about: 'About',
   },
   roles: {
     ADMIN: 'Admin',
@@ -71,6 +72,7 @@ export const en: Messages = {
     passwordRequired: 'Enter your password',
     demoAccounts: 'Demo accounts',
     demoHint: 'Click to fill in. Shared password: {{password}}',
+    aboutLink: 'About MedImg: models and data',
     loginFailed: 'Sign-in failed',
     wrongCredentials: 'Wrong username or password.',
     tooManyAttemptsTitle: 'Too many sign-in attempts',
@@ -149,6 +151,7 @@ export const en: Messages = {
     },
   },
   samples: {
+    sourcesLink: 'Sources and licences',
     title: 'Sample cases',
     intro:
       'Ready-made, de-identified cases from public datasets: open one in the viewer without uploading anything.',

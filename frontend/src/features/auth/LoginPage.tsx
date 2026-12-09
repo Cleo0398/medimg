@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { isTooManyAttempts, retryAfterMinutes, toAppError } from '@/api/problem';
 import type { LoginRequest } from '@/api/types';
+import { AboutLink } from '@/features/about/AboutLink';
 import { LanguageSwitch } from '@/features/layout/LanguageSwitch';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { selectIsAuthenticated, useAuthStore } from './authStore';
@@ -177,6 +178,9 @@ export default function LoginPage() {
               </div>
             </div>
           </Card>
+          <div className="login-page__about">
+            <AboutLink to="/about">{t('auth.aboutLink')}</AboutLink>
+          </div>
         </section>
       </div>
     </div>

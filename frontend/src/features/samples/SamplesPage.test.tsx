@@ -37,6 +37,17 @@ const card = (title: string) => {
 };
 
 describe('SamplesPage', () => {
+  it('has exactly one Sources and licences link, under the intro, to the data section', async () => {
+    renderSamples(sampleCases);
+
+    const links = await screen.findAllByRole('link', { name: 'Sources and licences' });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href', '/about#data');
+    expect(links[0]).not.toHaveAttribute('target');
+    expect(links[0]?.closest('.page__header')).not.toBeNull();
+    expect(links[0]?.closest('.sample-card')).toBeNull();
+  });
+
   it('shows each sample with its thumbnail, description, modality and source, read-only roles included', async () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref', researcher));
     renderSamples(sampleCases);

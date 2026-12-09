@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router';
 import { samplesApi } from '@/api/endpoints';
 import { queryKeys } from '@/api/queryKeys';
 import { isVolumeInput, type SampleCaseDto, type SampleStudyDto } from '@/api/types';
+import { AboutLink } from '@/features/about/AboutLink';
 import { useCan } from '@/features/auth/permissions';
 import { PresignedThumbnail } from '@/shared/components/PresignedThumbnail';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
@@ -26,6 +27,9 @@ export default function SamplesPage() {
           <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0' }}>
             {t('samples.intro')}
           </Typography.Paragraph>
+          <div style={{ marginTop: 4 }}>
+            <AboutLink to="/about#data">{t('samples.sourcesLink')}</AboutLink>
+          </div>
         </div>
       </div>
 

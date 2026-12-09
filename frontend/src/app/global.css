@@ -246,6 +246,17 @@ body {
   outline-offset: 2px;
 }
 
+/* ---------- Links into the About page ---------- */
+.about-link {
+  text-decoration: underline;
+  font-size: 14px;
+}
+
+.login-page__about {
+  margin-top: 16px;
+  text-align: center;
+}
+
 /* ---------- Login ---------- */
 .login-page {
   min-height: 100vh;

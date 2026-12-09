@@ -54,6 +54,7 @@ export const vi = {
     logout: 'Đăng xuất',
     account: 'Menu tài khoản',
     changePassword: 'Đổi mật khẩu',
+    about: 'Giới thiệu',
   },
   roles: {
     ADMIN: 'Quản trị',
@@ -71,6 +72,7 @@ export const vi = {
     passwordRequired: 'Nhập mật khẩu',
     demoAccounts: 'Tài khoản demo',
     demoHint: 'Nhấn để điền sẵn. Mật khẩu chung: {{password}}',
+    aboutLink: 'Giới thiệu MedImg: mô hình và dữ liệu',
     loginFailed: 'Đăng nhập thất bại',
     wrongCredentials: 'Sai tên đăng nhập hoặc mật khẩu.',
     tooManyAttemptsTitle: 'Quá nhiều lần đăng nhập',
@@ -150,6 +152,7 @@ export const vi = {
     },
   },
   samples: {
+    sourcesLink: 'Nguồn và giấy phép',
     title: 'Ca mẫu',
     intro:
       'Các ca có sẵn từ bộ dữ liệu công khai, đã ẩn danh: mở thẳng trong viewer mà không cần tải ảnh lên.',
