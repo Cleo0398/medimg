@@ -106,3 +106,12 @@ tasks.jacocoTestCoverageVerification {
 
 // Part of `check` (so CI's `./gradlew build` runs it), not of `test`: a targeted `test --tests ...` skips it.
 tasks.check { dependsOn(tasks.jacocoTestCoverageVerification) }
+
+// Downloads the jars compileJava and bootJar need, so the Docker image can build its sources with --offline.
+tasks.register("warmDependencies") {
+    description = "Downloads every jar compileJava and bootJar need (used by the Docker image's dependency layer)."
+    val jars = files(listOf("compileClasspath", "annotationProcessor", "runtimeClasspath", "productionRuntimeClasspath")
+        .map { configurations.named(it) })
+    inputs.files(jars).withPropertyName("jars") // fingerprinting the inputs resolves (downloads) every file
+    doLast { logger.lifecycle("warmDependencies: ${jars.files.size} files cached") }
+}
