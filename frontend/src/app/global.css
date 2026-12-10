@@ -1026,22 +1026,32 @@ body {
   position: absolute;
   top: 6px;
   left: 8px;
-  font-size: 11px;
-  letter-spacing: 0.04em;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  padding: 2px 8px 2px 6px;
+  border-left: 3px solid transparent;
+  border-radius: 4px;
+  background: rgba(8, 14, 20, 0.88);
+  color: #f2f6f9;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   pointer-events: none;
-  text-shadow: 0 1px 2px #000;
 }
 
+/* The pane colour is a mark on the chip, the same colour as that pane's crosshair line. */
 .mpr-view__label--axial {
-  color: rgb(239, 83, 80);
+  border-left-color: rgb(239, 83, 80);
 }
 
 .mpr-view__label--coronal {
-  color: rgb(102, 187, 106);
+  border-left-color: rgb(102, 187, 106);
 }
 
 .mpr-view__label--sagittal {
-  color: rgb(255, 202, 40);
+  border-left-color: rgb(255, 202, 40);
 }
 
 .mpr-view__status {
