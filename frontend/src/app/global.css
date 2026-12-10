@@ -737,6 +737,16 @@ body {
   gap: 16px;
 }
 
+/* The card fits the screen at every width; a wide AI history scrolls inside its own region. */
+.study-list,
+.study-card {
+  min-width: 0;
+}
+
+.study-jobs {
+  overflow-x: auto;
+}
+
 .study-card__body {
   display: flex;
   gap: 16px;
@@ -767,6 +777,7 @@ body {
 
 .study-card__title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   margin-bottom: 8px;
@@ -1309,7 +1320,9 @@ body {
   hyphens: manual;
 }
 
+/* AntD Typography sets `word-break: break-word` on the label itself, so it is reset here too. */
 .findings__label-col .finding-label {
+  word-break: normal;
   display: inline-block;
   max-width: 11em;
   overflow: hidden;
@@ -2244,18 +2257,11 @@ body {
     min-height: 24px;
   }
 
-  /* The case page: the AI history scrolls inside its region, the card fits the screen. */
+  /* The case page: the stacked card content fills the screen width. */
   .study-list,
   .study-card,
   .study-card__meta {
-    min-width: 0;
     align-self: stretch;
-  }
-  .study-card__title {
-    flex-wrap: wrap;
-  }
-  .study-jobs {
-    overflow-x: auto;
   }
 
   /* MPR | 3D tabs: the series tags sit on their own line above the tab bar. */
