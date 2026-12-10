@@ -41,6 +41,15 @@ async function openSample(page: Page, code: string): Promise<void> {
   await expect(page).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
 }
 
+/** The same as `openSample`, without any language-dependent text: the card is found by its code. */
+async function openSampleByCode(page: Page, code: string): Promise<void> {
+  await page.goto('/samples');
+  const card = page.getByRole('listitem').filter({ hasText: code });
+  await expect(card.first()).toBeVisible({ timeout: 30_000 });
+  await card.first().getByRole('button').first().click();
+  await expect(page).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
+}
+
 /** Waits until the CT volume and its organ overlay are drawn in the three views. */
 async function waitForCt(page: Page): Promise<void> {
   await expect(page.getByText('Loading CT volume…')).toBeHidden({ timeout: 120_000 });
@@ -305,4 +314,56 @@ test.describe.serial('README screenshot tour', () => {
     expect(endMs, 'the clip ends after it starts').toBeGreaterThan(startMs);
     expect(problems).toEqual([]);
   });
+});
+
+test('vi screens at 1280', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 1,
+    locale: 'vi-VN',
+    timezoneId: 'Asia/Ho_Chi_Minh',
+    colorScheme: 'light',
+    reducedMotion: 'reduce',
+  });
+  await context.addInitScript(() => localStorage.setItem('medimg.lang', 'vi'));
+  const viPage = await context.newPage();
+  const viProblems = watchForErrors(viPage);
+  try {
+    outDir();
+    await viPage.goto('/login');
+    await expect(viPage.getByLabel('Tên đăng nhập', { exact: true })).toBeVisible();
+    await shot(viPage, 'vi-login', viProblems);
+
+    await viPage.getByLabel('Tên đăng nhập', { exact: true }).fill('doctor');
+    await viPage.getByLabel('Mật khẩu', { exact: true }).fill(tourPassword());
+    await viPage.getByRole('button', { name: 'Đăng nhập' }).click();
+    await expect(viPage).not.toHaveURL(/\/login/, { timeout: 30_000 });
+
+    // The X-ray sample with its finished run: the findings table shows the Vietnamese names.
+    await openSampleByCode(viPage, XRAY_CODE);
+    await expect(viPage.getByTestId('viewer-loading')).toBeHidden({ timeout: 60_000 });
+    await expect(viPage.locator('.findings__label-col .finding-label').first()).toBeVisible({
+      timeout: 60_000,
+    });
+    await shot(viPage, 'vi-xray-viewer', viProblems);
+
+    // The CT sample in the MPR, with the crosshair on the liver.
+    await openSampleByCode(viPage, CT_CODE);
+    await expect(viPage.getByTestId('structure-controls')).toBeVisible({ timeout: 120_000 });
+    for (const view of ['axial', 'coronal', 'sagittal']) {
+      await expect(viPage.getByTestId(`mpr-${view}`)).toBeVisible();
+    }
+    await viPage
+      .getByTestId('structure-liver')
+      .locator('.structure-row__main button')
+      .last()
+      .click();
+    await expect(viPage.getByTestId('mpr-crosshair')).toBeVisible();
+    await viPage.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
+    await shot(viPage, 'vi-ct-mpr', viProblems);
+    expect(viProblems).toEqual([]);
+  } finally {
+    await context.close();
+  }
 });

@@ -34,7 +34,9 @@ export async function settle(page: Page): Promise<void> {
   await page.evaluate(() => document.fonts.ready);
   await expect(page.locator('.ant-spin-spinning')).toHaveCount(0);
   await expect(page.locator('.ant-message-notice, .ant-notification-notice')).toHaveCount(0);
-  await expect(page.getByRole('note').filter({ hasText: 'Research demo only' })).toBeVisible();
+  await expect(
+    page.getByRole('note').filter({ hasText: /Research demo only|Bản demo phục vụ nghiên cứu/ }),
+  ).toBeVisible();
 }
 
 /**
