@@ -172,7 +172,10 @@ export function MprView({
   const [crosshair, setCrosshair] = useState<Vec3 | null>(null);
   const [active, setActive] = useState<MprOrientation>('axial');
   const toolbarRef = useRef<HTMLDivElement>(null);
-  const { mode, presetsSelect, groupRef, moreRef } = useToolbarMode(toolbarRef);
+  const { level, mode, presetsSelect, groupRef, moreRef } = useToolbarMode(toolbarRef, {
+    hasPresets: hounsfield,
+    resetKey: i18n.language,
+  });
 
   const ready = status === 'ready';
   const labelmapKey = labelmap ? artifactKey(labelmap.url) : null;
@@ -347,7 +350,7 @@ export function MprView({
     <div className="mpr-view">
       <div
         ref={toolbarRef}
-        className={`viewer-toolbar viewer-toolbar--${mode}`}
+        className={`viewer-toolbar viewer-toolbar--${level}`}
         role="toolbar"
         aria-label={t('viewer.mpr.toolbar')}
       >

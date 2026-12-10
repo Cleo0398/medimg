@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ModelDto, PredictionDto } from '@/api/types';
 import { queryKeys } from '@/api/queryKeys';
 import { useAuthStore } from '@/features/auth/authStore';
@@ -10,6 +10,7 @@ import { createFakeBackends, type FakeMprEngine } from '@/test/fakeVolumeBackend
 import { ctStudy, SEG_JOB_ID, SEG_LABELS, segModel, segPrediction, tokens } from '@/test/fixtures';
 import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/render';
+import { stubToolbarSize } from '@/test/toolbarSize';
 import { API, server } from '@/test/server';
 import ViewerPage from '../ViewerPage';
 import { VolumeBackendsContext } from './backends';
@@ -152,28 +153,6 @@ describe('VolumeStudyView viewer bar', () => {
   });
 });
 
-/** Reports `width` for the toolbar and a plain size for everything else it observes. */
-function stubToolbarWidth(width: number) {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      private readonly callback: ResizeObserverCallback;
-      constructor(callback: ResizeObserverCallback) {
-        this.callback = callback;
-      }
-      observe(target: Element): void {
-        const w = target.getAttribute('role') === 'toolbar' ? width : 900;
-        this.callback(
-          [{ target, contentRect: { width: w, height: 40 } } as unknown as ResizeObserverEntry],
-          this,
-        );
-      }
-      unobserve(): void {}
-      disconnect(): void {}
-    },
-  );
-}
-
 describe('VolumeStudyView readouts and pane names', () => {
   beforeEach(() => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
@@ -238,12 +217,14 @@ describe('VolumeStudyView readouts and pane names', () => {
 });
 
 describe('VolumeStudyView toolbar', () => {
+  let size: ReturnType<typeof stubToolbarSize> | null = null;
   beforeEach(() => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
     useWorkspaceStore.getState().resetWorkspace();
   });
   afterEach(() => {
-    vi.unstubAllGlobals();
+    size?.restore();
+    size = null;
   });
 
   it('groups the controls: navigate, measure and view', async () => {
@@ -258,9 +239,9 @@ describe('VolumeStudyView toolbar', () => {
     expect(within(view).getByRole('button', { name: 'Reset' })).toBeInTheDocument();
   });
 
-  it('shows the window presets as a compact Select where the switch would not fit', async () => {
+  it('shows the window presets as a compact Select when the switch does not fit', async () => {
     const user = userEvent.setup();
-    stubToolbarWidth(680);
+    size = stubToolbarSize(700, { inline: 760, compact: 650, more: 400 });
     serve();
     const { engine } = await renderVolumeViewer();
 
@@ -273,7 +254,7 @@ describe('VolumeStudyView toolbar', () => {
   });
 
   it('shows the window presets as a segmented switch where it fits', async () => {
-    stubToolbarWidth(900);
+    size = stubToolbarSize(900, { inline: 760, compact: 650, more: 400 });
     serve();
     await renderVolumeViewer();
 
@@ -283,7 +264,7 @@ describe('VolumeStudyView toolbar', () => {
 
   it('moves the presets and reset into a More tools menu when the row is narrow', async () => {
     const user = userEvent.setup();
-    stubToolbarWidth(500);
+    size = stubToolbarSize(500, { inline: 760, compact: 650, more: 400 });
     serve();
     const { engine } = await renderVolumeViewer();
 

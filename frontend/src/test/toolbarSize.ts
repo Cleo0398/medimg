@@ -1,0 +1,75 @@
+import { act } from '@testing-library/react';
+
+type Level = 'inline' | 'compact' | 'more' | 'wrap';
+
+/**
+ * Gives every `role="toolbar"` a box in jsdom, which has no layout: `clientWidth` is `width`, and
+ * `scrollWidth` is the width the toolbar's current layout needs (`needs[level]`) when that is more,
+ * as a row that overflows reports. The layout is read from the `viewer-toolbar--<level>` class.
+ * Returns `resize` to change the width and notify the observers, `setNeeds`, and `restore`.
+ */
+export function stubToolbarSize(width: number, initialNeeds: Partial<Record<Level, number>>) {
+  let current = width;
+  let needs = initialNeeds;
+  const isToolbar = (el: Element) => el.getAttribute('role') === 'toolbar';
+  const levelOf = (el: Element) =>
+    (['inline', 'compact', 'more', 'wrap'] as const).find((l) =>
+      el.classList.contains(`viewer-toolbar--${l}`),
+    );
+  const proto = HTMLElement.prototype;
+  const client = Object.getOwnPropertyDescriptor(proto, 'clientWidth');
+  const scroll = Object.getOwnPropertyDescriptor(proto, 'scrollWidth');
+  Object.defineProperty(proto, 'clientWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isToolbar(this) ? current : 0;
+    },
+  });
+  Object.defineProperty(proto, 'scrollWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      if (!isToolbar(this)) return 0;
+      const level = levelOf(this);
+      return Math.max(current, (level && needs[level]) || 0);
+    },
+  });
+
+  const original = globalThis.ResizeObserver;
+  const watching = new Set<() => void>();
+  globalThis.ResizeObserver = class {
+    private readonly callback: ResizeObserverCallback;
+    private notify: (() => void) | null = null;
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+    }
+    observe(target: Element): void {
+      if (!isToolbar(target)) return;
+      this.notify = () => this.callback([], this);
+      watching.add(this.notify);
+    }
+    unobserve(): void {}
+    disconnect(): void {
+      if (this.notify) watching.delete(this.notify);
+    }
+  };
+
+  return {
+    resize(next: number) {
+      current = next;
+      act(() => {
+        for (const notify of watching) notify();
+      });
+    },
+    /** Changes what each layout needs, as another language's copy would. */
+    setNeeds(next: Partial<Record<Level, number>>) {
+      needs = next;
+    },
+    restore() {
+      if (client) Object.defineProperty(proto, 'clientWidth', client);
+      else delete (proto as unknown as Record<string, unknown>).clientWidth;
+      if (scroll) Object.defineProperty(proto, 'scrollWidth', scroll);
+      else delete (proto as unknown as Record<string, unknown>).scrollWidth;
+      globalThis.ResizeObserver = original;
+    },
+  };
+}

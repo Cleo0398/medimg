@@ -58,7 +58,7 @@ type SideTab = 'ai' | 'annotations';
  * (SVG layer sharing the viewer's transform), finding review and key images for the report.
  */
 export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyViewProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const toolOptions = [
     toolOption<ViewerTool>('pan', <DragOutlined />, t('viewer.tools.pan')),
     toolOption<ViewerTool>('zoom', <ZoomInOutlined />, t('viewer.tools.zoom')),
@@ -68,7 +68,9 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
   const panelHidden = useWorkspaceStore((s) => s.aiPanelHidden);
   const viewerRef = useRef<ImageViewerHandle>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
-  const { mode, groupRef, moreRef } = useToolbarMode(toolbarRef);
+  const { level, mode, groupRef, moreRef } = useToolbarMode(toolbarRef, {
+    resetKey: i18n.language,
+  });
   const [tool, setTool] = useState<ViewerTool>('pan');
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null);
   const [pendingArrow, setPendingArrow] = useState<Shape2D | null>(null);
@@ -175,7 +177,7 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
         />
         <div
           ref={toolbarRef}
-          className={`viewer-toolbar viewer-toolbar--${mode}`}
+          className={`viewer-toolbar viewer-toolbar--${level}`}
           role="toolbar"
           aria-label={t('viewer.toolbar')}
         >

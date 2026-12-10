@@ -1,67 +1,88 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { presetsAsSelect, toolbarMode, type ToolbarMode } from './toolbarMode';
-
-interface Layout {
-  mode: ToolbarMode;
-  /** The CT window presets are a compact Select instead of a segmented switch. */
-  presetsSelect: boolean;
-}
+import { ladderFor, toolbarMode, type NeededWidths, type ToolbarLevel } from './toolbarMode';
 
 /**
- * Layout of a toolbar from its own measured width (see `toolbarMode`). It is measured before the
- * first paint, so the toolbar never shows one layout and then jumps to another, and it follows a
- * `ResizeObserver` after that.
+ * Layout of a toolbar from what fits (see `toolbarMode`). After every render, before the browser
+ * paints, the toolbar is measured: if its content is wider than its box, the width that layout
+ * needed is remembered and the next narrower layout is tried, until it fits. So the row never
+ * shows a layout and then jumps to another, and the copy of any language finds its own limit.
+ * A `ResizeObserver` repeats the check when the box changes; `resetKey` (the language) forgets
+ * what was measured, because the copy has changed.
  *
  * It also keeps keyboard focus when the control that had it is replaced by a layout change: going
  * into the More menu, focus lands on the More button; coming back out, on the first button of the
  * group that returned. Attach `groupRef` to the group the More menu replaces and `moreRef` to the
  * More button.
  */
-export function useToolbarMode(toolbarRef: RefObject<HTMLElement | null>) {
-  const [layout, setLayout] = useState<Layout>({ mode: 'inline', presetsSelect: false });
-  const current = useRef(layout);
+export function useToolbarMode(
+  toolbarRef: RefObject<HTMLElement | null>,
+  { hasPresets = false, resetKey = '' }: { hasPresets?: boolean; resetKey?: string } = {},
+) {
+  const ladder = ladderFor(hasPresets);
+  const [level, setLevel] = useState<ToolbarLevel>('inline');
+  const current = useRef(level);
+  const needed = useRef<NeededWidths>({});
+  const seenKey = useRef(resetKey);
   const groupRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const handOff = useRef<'more' | 'group' | null>(null);
 
-  const apply = useCallback((width: number) => {
+  const change = useCallback((next: ToolbarLevel) => {
     const previous = current.current;
-    const next: Layout = {
-      mode: toolbarMode(width, previous.mode),
-      presetsSelect: presetsAsSelect(width, previous.presetsSelect),
-    };
-    if (next.mode === previous.mode && next.presetsSelect === previous.presetsSelect) return;
+    if (next === previous) return;
     // Focus is still on the old control here; note where it goes before it is replaced.
     const active = document.activeElement;
-    if (next.mode === 'more' && previous.mode !== 'more' && groupRef.current?.contains(active)) {
+    if (next === 'more' && previous !== 'more' && groupRef.current?.contains(active)) {
       handOff.current = 'more';
-    } else if (next.mode === 'inline' && moreRef.current?.contains(active)) {
+    } else if (next === 'inline' && moreRef.current?.contains(active)) {
       handOff.current = 'group';
     }
     current.current = next;
-    setLayout(next);
+    setLevel(next);
   }, []);
+
+  const measure = useCallback(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    if (seenKey.current !== resetKey) {
+      seenKey.current = resetKey;
+      needed.current = {};
+      change(ladder[0] ?? 'inline');
+      return;
+    }
+    const width = el.clientWidth;
+    if (width <= 0) return;
+    if (el.scrollWidth > width && current.current !== 'wrap') {
+      needed.current = { ...needed.current, [current.current]: el.scrollWidth };
+    }
+    change(toolbarMode(width, needed.current, current.current, ladder));
+  }, [toolbarRef, resetKey, ladder, change]);
+
+  // After every render: a change of content can change what fits.
+  useLayoutEffect(() => {
+    measure();
+  });
 
   useLayoutEffect(() => {
     const el = toolbarRef.current;
     if (!el) return;
-    apply(el.getBoundingClientRect().width);
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      apply(entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect.width ?? 0);
-    });
+    const observer = new ResizeObserver(() => measure());
     observer.observe(el);
     return () => observer.disconnect();
-  }, [toolbarRef, apply]);
+  }, [toolbarRef, measure]);
 
   useLayoutEffect(() => {
     const target = handOff.current;
     handOff.current = null;
     if (target === 'more') moreRef.current?.focus();
     else if (target === 'group') groupRef.current?.querySelector<HTMLElement>('button')?.focus();
-  }, [layout.mode]);
+  }, [level]);
 
-  return { ...layout, groupRef, moreRef };
+  return {
+    mode: level === 'compact' ? ('inline' as const) : level,
+    level,
+    presetsSelect: level === 'compact',
+    groupRef,
+    moreRef,
+  };
 }
-
-export type { ToolbarMode };

@@ -1,10 +1,11 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { InputType, StudyDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import { useWorkspaceStore } from '@/features/layout/workspaceStore';
+import i18n from '@/i18n';
 import { createFakeBackends } from '@/test/fakeVolumeBackends';
 import {
   ctStudy,
@@ -17,6 +18,7 @@ import {
 } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
+import { stubToolbarSize } from '@/test/toolbarSize';
 import { VolumeBackendsContext } from './volume/backends';
 import ViewerPage from './ViewerPage';
 
@@ -227,31 +229,15 @@ describe('X-ray viewer bar', () => {
   });
 });
 
-/** Reports a fixed width for everything it observes, as a browser would after layout. */
-function widthObserver(width: number) {
-  return class {
-    private readonly callback: ResizeObserverCallback;
-    constructor(callback: ResizeObserverCallback) {
-      this.callback = callback;
-    }
-    observe(target: Element): void {
-      this.callback(
-        [{ target, contentRect: { width, height: 40 } } as unknown as ResizeObserverEntry],
-        this,
-      );
-    }
-    unobserve(): void {}
-    disconnect(): void {}
-  };
-}
-
 describe('X-ray toolbar', () => {
+  let size: ReturnType<typeof stubToolbarSize> | null = null;
   beforeEach(() => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
     useWorkspaceStore.getState().resetWorkspace();
   });
   afterEach(() => {
-    vi.unstubAllGlobals();
+    size?.restore();
+    size = null;
   });
 
   it('groups the controls: navigate, annotation tools and view', async () => {
@@ -270,8 +256,8 @@ describe('X-ray toolbar', () => {
     expect(within(toolbar).queryByRole('button', { name: 'More tools' })).not.toBeInTheDocument();
   });
 
-  it('moves the view actions into a More tools menu when the row is narrow', async () => {
-    vi.stubGlobal('ResizeObserver', widthObserver(500));
+  it('moves the view actions into a More tools menu when the row overflows', async () => {
+    size = stubToolbarSize(500, { inline: 700, more: 400 });
     const user = userEvent.setup();
     serve(study);
     renderViewer(study);
@@ -304,8 +290,18 @@ describe('X-ray toolbar', () => {
     ).toBeInTheDocument();
   });
 
+  it('wraps when even the More layout overflows', async () => {
+    size = stubToolbarSize(300, { inline: 700, more: 400 });
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    expect(toolbar).toHaveClass('viewer-toolbar--wrap');
+    expect(within(toolbar).queryByRole('button', { name: 'More tools' })).not.toBeInTheDocument();
+  });
+
   it('keeps every control inline while the row has no measured width', async () => {
-    vi.stubGlobal('ResizeObserver', widthObserver(0));
+    size = stubToolbarSize(0, { inline: 700 });
     serve(study);
     renderViewer(study);
 
@@ -314,27 +310,21 @@ describe('X-ray toolbar', () => {
     expect(within(toolbar).queryByRole('button', { name: 'More tools' })).not.toBeInTheDocument();
   });
 
+  it('stays in the More layout until the row is HYSTERESIS wider than the inline one needs', async () => {
+    size = stubToolbarSize(690, { inline: 700, more: 400 });
+    serve(study);
+    renderViewer(study);
+    const toolbar = await screen.findByRole('toolbar');
+    expect(toolbar).toHaveClass('viewer-toolbar--more');
+
+    size.resize(710);
+    expect(toolbar).toHaveClass('viewer-toolbar--more');
+    size.resize(716);
+    expect(toolbar).toHaveClass('viewer-toolbar--inline');
+  });
+
   it('moves focus to the More tools button when the focused control goes into the menu', async () => {
-    let toolbarWidth = 800;
-    const live: { target: Element; callback: ResizeObserverCallback }[] = [];
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        private readonly callback: ResizeObserverCallback;
-        constructor(callback: ResizeObserverCallback) {
-          this.callback = callback;
-        }
-        observe(target: Element): void {
-          live.push({ target, callback: this.callback });
-          this.callback(
-            [{ target, contentRect: { width: 800, height: 40 } } as unknown as ResizeObserverEntry],
-            this,
-          );
-        }
-        unobserve(): void {}
-        disconnect(): void {}
-      },
-    );
+    size = stubToolbarSize(800, { inline: 700, more: 400 });
     serve(study);
     renderViewer(study);
 
@@ -343,20 +333,25 @@ describe('X-ray toolbar', () => {
     act(() => reset.focus());
     expect(reset).toHaveFocus();
 
-    toolbarWidth = 500;
-    act(() => {
-      for (const { target, callback } of live) {
-        if (target === toolbar) {
-          callback(
-            [
-              { target, contentRect: { width: toolbarWidth, height: 40 } },
-            ] as unknown as ResizeObserverEntry[],
-            {} as ResizeObserver,
-          );
-        }
-      }
-    });
+    size.resize(500);
 
     expect(within(toolbar).getByRole('button', { name: 'More tools' })).toHaveFocus();
+  });
+
+  it('measures again when the language changes, because the copy has another width', async () => {
+    size = stubToolbarSize(690, { inline: 700, more: 400 });
+    serve(study);
+    renderViewer(study);
+    const toolbar = await screen.findByRole('toolbar');
+    expect(toolbar).toHaveClass('viewer-toolbar--more');
+
+    // Another language needs less room inline; the old measurement must not hold it back.
+    size.setNeeds({ inline: 650, more: 400 });
+    await act(() => i18n.changeLanguage('vi'));
+    try {
+      expect(toolbar).toHaveClass('viewer-toolbar--inline');
+    } finally {
+      await act(() => i18n.changeLanguage('en'));
+    }
   });
 });

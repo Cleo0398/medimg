@@ -1,47 +1,68 @@
 import { describe, expect, it } from 'vitest';
-import { presetsAsSelect, toolbarMode } from './toolbarMode';
+import { HYSTERESIS, ladderFor, toolbarMode, type ToolbarLevel } from './toolbarMode';
 
-describe('toolbarMode', () => {
-  it('shows every group inline while the width is unknown', () => {
-    expect(toolbarMode(0)).toBe('inline');
-  });
+const PLAIN = ladderFor(false);
+const WITH_PRESETS = ladderFor(true);
 
-  it('switches to the More menu below 660 px and wraps below 420 px', () => {
-    expect(toolbarMode(660)).toBe('inline');
-    expect(toolbarMode(659)).toBe('more');
-    expect(toolbarMode(420)).toBe('more');
-    expect(toolbarMode(419)).toBe('wrap');
-  });
-
-  it('does not flip back at the boundary it just crossed', () => {
-    // Inline stays inline a little below 660, and the menu stays a menu a little above it.
-    expect(toolbarMode(650, 'inline')).toBe('inline');
-    expect(toolbarMode(640, 'inline')).toBe('more');
-    expect(toolbarMode(670, 'more')).toBe('more');
-    expect(toolbarMode(676, 'more')).toBe('inline');
-    // The same around 420.
-    expect(toolbarMode(410, 'more')).toBe('more');
-    expect(toolbarMode(400, 'more')).toBe('wrap');
-    expect(toolbarMode(430, 'wrap')).toBe('wrap');
-    expect(toolbarMode(436, 'wrap')).toBe('more');
-  });
-
-  it('can jump two modes when the width does', () => {
-    expect(toolbarMode(900, 'wrap')).toBe('inline');
-    expect(toolbarMode(300, 'inline')).toBe('wrap');
+describe('ladderFor', () => {
+  it('has a compact step only for a toolbar with window presets', () => {
+    expect(PLAIN).toEqual(['inline', 'more', 'wrap']);
+    expect(WITH_PRESETS).toEqual(['inline', 'compact', 'more', 'wrap']);
   });
 });
 
-describe('presetsAsSelect', () => {
-  it('uses the compact Select below 700 px', () => {
-    expect(presetsAsSelect(699)).toBe(true);
-    expect(presetsAsSelect(700)).toBe(false);
+describe('toolbarMode', () => {
+  it('shows every group inline while the width is unknown or nothing overflowed yet', () => {
+    expect(toolbarMode(0, { inline: 700 }, 'more', PLAIN)).toBe('inline');
+    expect(toolbarMode(300, {}, 'inline', PLAIN)).toBe('inline');
   });
 
-  it('does not flip back at the boundary it just crossed', () => {
-    expect(presetsAsSelect(690, false)).toBe(false);
-    expect(presetsAsSelect(680, false)).toBe(true);
-    expect(presetsAsSelect(710, true)).toBe(true);
-    expect(presetsAsSelect(716, true)).toBe(false);
+  it('steps down when the width is under what the current layout needs', () => {
+    const needed = { inline: 700, more: 480 };
+    expect(toolbarMode(700, needed, 'inline', PLAIN)).toBe('inline');
+    expect(toolbarMode(699, needed, 'inline', PLAIN)).toBe('more');
+    expect(toolbarMode(480, needed, 'more', PLAIN)).toBe('more');
+    expect(toolbarMode(479, needed, 'more', PLAIN)).toBe('wrap');
+  });
+
+  it('can step down more than one layout at once', () => {
+    expect(toolbarMode(300, { inline: 700, more: 480 }, 'inline', PLAIN)).toBe('wrap');
+  });
+
+  it('steps through the compact presets before the More menu', () => {
+    const needed = { inline: 760, compact: 690, more: 480 };
+    expect(toolbarMode(759, needed, 'inline', WITH_PRESETS)).toBe('compact');
+    expect(toolbarMode(689, needed, 'compact', WITH_PRESETS)).toBe('more');
+    expect(toolbarMode(479, needed, 'more', WITH_PRESETS)).toBe('wrap');
+  });
+
+  it('steps up only HYSTERESIS past the width the upper layout needs', () => {
+    const needed = { inline: 700, more: 480 };
+    expect(toolbarMode(700, needed, 'more', PLAIN)).toBe('more');
+    expect(toolbarMode(700 + HYSTERESIS - 1, needed, 'more', PLAIN)).toBe('more');
+    expect(toolbarMode(700 + HYSTERESIS, needed, 'more', PLAIN)).toBe('inline');
+    expect(toolbarMode(480 + HYSTERESIS - 1, needed, 'wrap', PLAIN)).toBe('wrap');
+    expect(toolbarMode(480 + HYSTERESIS, needed, 'wrap', PLAIN)).toBe('more');
+  });
+
+  it('does not flip at a boundary it just crossed', () => {
+    const needed = { inline: 700, more: 480 };
+    let level: ToolbarLevel = 'inline';
+    // Sweep across the 700 boundary and back: one change each way, not one per pixel.
+    const changes: ToolbarLevel[] = [];
+    for (const width of [705, 701, 700, 699, 698, 700, 705, 710, 715, 716, 720, 710, 702]) {
+      const next = toolbarMode(width, needed, level, PLAIN);
+      if (next !== level) changes.push(next);
+      level = next;
+    }
+    expect(changes).toEqual(['more', 'inline']);
+  });
+
+  it('jumps straight to the widest layout when the room is there', () => {
+    expect(toolbarMode(1200, { inline: 700, more: 480 }, 'wrap', PLAIN)).toBe('inline');
+  });
+
+  it('stays put when a layout above has never been measured', () => {
+    expect(toolbarMode(1200, { more: 480 }, 'more', PLAIN)).toBe('more');
   });
 });
