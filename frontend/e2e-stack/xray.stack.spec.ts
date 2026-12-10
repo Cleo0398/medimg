@@ -119,7 +119,9 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   await expect(page).toHaveURL(/\/report$/);
   await page.getByRole('button', { name: 'Create report' }).click();
   await expect(page.getByText('Draft, version 1')).toBeVisible();
-  await expect(page.getByLabel('Findings')).toHaveValue(new RegExp(label));
+  // The draft names the finding in words; the button may still carry the raw model label.
+  const named = label.replace(/_/g, ' ').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  await expect(page.getByLabel('Findings')).toHaveValue(new RegExp(named, 'i'));
   // The warning travels with the report: one note line under the technique's model line.
   const technique = page.getByRole('textbox', { name: 'Technique' });
   await expect

@@ -189,10 +189,17 @@ XRAY_SOURCE = (
 )
 
 
+# Added only for a sample whose meta.json has an NIH box: the sample job checks that the heatmap
+# peak lies inside it.
+XRAY_BOX_SENTENCE = (
+    "The model's heatmap for this label is centred inside the area NIH marked on the image."
+)
+
+
 def xray_info(image_id: str, meta: dict[str, str]) -> dict[str, str]:
     """Title, description and source of an X-ray sample case, from its `meta.json`.
 
-    Columns used when present: label, finding, age, sex, view. NIH's labels are mined from the
+    Columns used when present: label, finding, age, sex, view, box. NIH's labels are mined from the
     report text, so the description says they are not a confirmed diagnosis.
     """
     label = _clean(meta.get("label"))
@@ -217,6 +224,8 @@ def xray_info(image_id: str, meta: dict[str, str]) -> dict[str, str]:
         parts.append(f"{age}-year-old {sex} patient.")
     elif age or sex:
         parts.append(f"Patient: {age + ' years' if age else sex}.")
+    if meta.get("box"):
+        parts.append(XRAY_BOX_SENTENCE)
     return {
         "title": _clip(title, TITLE_MAX),
         "description": _clip(" ".join(parts), DESCRIPTION_MAX),

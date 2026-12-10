@@ -14,7 +14,7 @@ recorded one (`input_check_expected.json`: the verdicts, and the scores of the i
 did not change, as recorded by the calibration run that adopted the rule) or when a floor is not
 met.
 
-Required in full (a missing file is a failure that names it): the 3 samples, the 12 calibration NIH
+Required in full (a missing file is a failure that names it): the samples, the 12 calibration NIH
 images, the 600 test-split images, the CT slices, the scikit-image images, the synthetic and
 altered images. Wikimedia Commons files are judged with what could be fetched, above a floor:
 - non-NIH chest X-rays: at least 9 of 10, and at most 1 of those present warned;
@@ -62,7 +62,7 @@ ExtraImages = Callable[[], list[tuple[str, str, str, bytes]]]  # (name, block, k
 EXPECTED_PATH = Path(__file__).with_name("input_check_expected.json")
 BLOCKS = ("sample", "nih", "nonnih", "old", "fresh", "other", "info")
 HEADINGS = {
-    "sample": "Real chest X-rays: the three samples",
+    "sample": "Real chest X-rays: the samples",
     "nih": "Real chest X-rays: the 12 calibration NIH images",
     "nonnih": "Real chest X-rays: 10 non-NIH images (Wikimedia Commons)",
     "old": "Not chest X-rays: rows scored before the rules were fixed",

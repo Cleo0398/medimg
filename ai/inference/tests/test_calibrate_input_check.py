@@ -211,6 +211,30 @@ def test_results_that_reproduce_the_record_pass():
     assert set(j.reproduced.values()) == {"yes"}
 
 
+def test_a_sample_that_is_not_recorded_is_shown_and_never_fails_the_run():
+    extra = [
+        make_row("00009999_000", "sample", 1.09, kind="sample"),
+        make_row("00009999_000 cropped to 3:4", "info", 1.4, kind="sample, altered"),
+    ]
+    j = judged(result_rows() + extra)
+    assert j.passed, j.problems
+    assert j.skipped == [] and j.notes == []
+    assert "00009999_000" not in j.reproduced
+    assert "00009999_000 cropped to 3:4" not in j.reproduced
+    assert set(j.reproduced.values()) == {"yes"}
+    text = cal.format_table(result_rows() + extra, RECORD, j)
+    rows = {
+        line.split("|")[1].strip(): [c.strip() for c in line.split("|")[2:-1]]
+        for line in text.splitlines()
+        if line.startswith("| 00009999_000")
+    }
+    assert sorted(rows) == ["00009999_000", "00009999_000 cropped to 3:4"]
+    for cells in rows.values():
+        assert cells[1] == "-"  # no recorded verdict
+        assert cells[5] == "-"  # not judged, so nothing was reproduced
+    assert rows["00009999_000"][0] == "sample"
+
+
 def test_a_flagged_sample_or_a_calibration_image_with_any_reason_fails():
     flagged = result_rows(change={"s1": with_(reasons=NOT_XRAY, status="WARNING", feat_dist2=3.0)})
     assert any("s1" in p for p in cal.judge(flagged, RECORD, split()).problems)

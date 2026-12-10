@@ -34,6 +34,8 @@ class ReportComposer {
     private static final String AI = "AI";
     /** Message key prefix of the names of segmented structures ({@code structure.liver}). */
     private static final String STRUCTURE = "structure.";
+    /** Message key prefix of the names of chest X-ray labels ({@code findingLabel.Lung_Lesion}). */
+    private static final String FINDING_LABEL = "findingLabel.";
 
     private final ReportMessages messages;
 
@@ -108,15 +110,22 @@ class ReportComposer {
     }
 
     /**
-     * The label a report states. The doctor's words are kept as written: the corrected label of an EDITED finding, the
-     * label of a finding added by hand. A model's label is named in the report's language when it is a segmented
-     * structure ({@code liver} → "Gan" / "Liver"); any other (a chest X-ray finding such as "Pneumonia") is kept.
+     * The label a report states. The doctor's words are kept exactly as written, underscores included: the
+     * corrected label of an EDITED finding, the label of a finding added by hand. A model's label is named in the
+     * report's language when it is a segmented structure ({@code liver} → "Gan" / "Liver") or a chest X-ray finding
+     * ({@code Effusion} → "Tràn dịch màng phổi" / "Pleural effusion"); any other is the model's own, with
+     * underscores turned into spaces ({@code kidney_cyst} → "kidney cyst").
      */
     String label(Locale locale, FindingDto f) {
         if (f.review() != null && f.review().label() != null) {
             return f.review().label();
         }
-        return AI.equals(f.source()) ? messages.find(locale, STRUCTURE + f.label()).orElse(f.label()) : f.label();
+        if (!AI.equals(f.source())) {
+            return f.label();
+        }
+        return messages.find(locale, STRUCTURE + f.label())
+                .or(() -> messages.find(locale, FINDING_LABEL + f.label().replace(' ', '_')))
+                .orElse(f.label().replace('_', ' '));
     }
 
     String source(Locale locale, FindingDto f) {

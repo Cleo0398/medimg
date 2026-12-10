@@ -355,7 +355,8 @@ decimals. A change to a threshold, a signal or the statistics bumps `INPUT_CHECK
 
 - Test split: 1 of 600 NIH images warned.
 - The three samples: sample 25 scores 1.878 (98.3rd percentile on the threshold split), sample 45 scores 1.093,
-  sample 190 scores 0.827. All OK.
+  sample 190 scores 0.827. All OK. The fourth sample, 00018101_012 (a Mass image with an NIH box), is not part of
+  that record; the scoring job gives it 1.27, OK.
 - Calibration NIH images: 12 of 12 OK.
 - Non-NIH chest X-rays from Wikimedia Commons: 0 of 10 warned, scores 1.203 to 2.080.
 - Non-chest images: every one was warned. These are photos, CT slices, screenshots, scikit-image images and synthetic
