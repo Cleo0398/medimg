@@ -361,7 +361,12 @@ for (const lang of ['en', 'vi'] as const) {
     await mockCt(page, lang);
     await page.goto(`/studies/${CT_STUDY_ID}`);
 
-    await expect(page.getByRole('radio', { name: copy.cross })).toBeVisible();
+    // The radio input is always hidden; the visible part is its segmented item.
+    await expect(
+      page.locator('label.ant-segmented-item', {
+        has: page.getByRole('radio', { name: copy.cross }),
+      }),
+    ).toBeVisible();
     // Loaded: the crosshair readout prints its LPS position.
     await expect(page.getByTestId('mpr-crosshair')).toContainText(/LPS/, { timeout: 60_000 });
     await expectNoSidewaysScroll(page);
@@ -412,5 +417,9 @@ for (const lang of ['en', 'vi'] as const) {
     const meta = await page.locator('.study-card__meta').boundingBox();
     if (!media || !meta) throw new Error('study card not laid out');
     expect(meta.y).toBeGreaterThanOrEqual(media.y + media.height - 1);
+    // The five-column history scrolls inside its own region.
+    const region = page.locator('.study-jobs');
+    await expect(region).toBeVisible();
+    expect(await region.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   });
 }

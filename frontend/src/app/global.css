@@ -2187,4 +2187,14 @@ body {
     min-width: 24px;
     min-height: 24px;
   }
+
+  /* The case page: the AI history scrolls inside its region, the card fits the screen. */
+  .study-list,
+  .study-card,
+  .study-card__meta {
+    min-width: 0;
+  }
+  .study-jobs {
+    overflow-x: auto;
+  }
 }

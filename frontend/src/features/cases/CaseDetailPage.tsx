@@ -244,19 +244,22 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
   return (
     <>
       <PausedNote queue="ai" waiting={jobs.data?.some((j) => j.status === 'QUEUED') ?? false} />
-      <Table<PredictionDto>
-        size="small"
-        rowKey="jobId"
-        columns={columns}
-        dataSource={jobs.data ?? []}
-        loading={jobs.isPending}
-        pagination={false}
-        locale={{ emptyText: t('caseDetail.noJobs') }}
-        onRow={(r) => ({
-          onClick: () => void navigate(runPath(r.jobId)),
-          style: { cursor: 'pointer' },
-        })}
-      />
+      {/* A region that scrolls, so the five columns keep their headings on a narrow screen. */}
+      <div className="study-jobs" role="region" tabIndex={0} aria-label={t('caseDetail.aiHistory')}>
+        <Table<PredictionDto>
+          size="small"
+          rowKey="jobId"
+          columns={columns}
+          dataSource={jobs.data ?? []}
+          loading={jobs.isPending}
+          pagination={false}
+          locale={{ emptyText: t('caseDetail.noJobs') }}
+          onRow={(r) => ({
+            onClick: () => void navigate(runPath(r.jobId)),
+            style: { cursor: 'pointer' },
+          })}
+        />
+      </div>
     </>
   );
 }
