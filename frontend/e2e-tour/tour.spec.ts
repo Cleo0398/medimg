@@ -348,6 +348,19 @@ test('vi screens at 1280', async ({ browser }) => {
     });
     await shot(viPage, 'vi-xray-viewer', viProblems, {}, reviewDir);
 
+    // A dialog opened from the viewer, shot while open and closed without saving.
+    await viPage.getByTestId('manual-findings').getByRole('button').first().click();
+    const dialog = viPage.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await shot(viPage, 'vi-viewer-dialog', viProblems, {}, reviewDir);
+    await viPage.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    // The same viewer at 1440 x 900.
+    await viPage.setViewportSize({ width: 1440, height: 900 });
+    await shot(viPage, 'vi-xray-viewer-1440', viProblems, {}, reviewDir);
+    await viPage.setViewportSize({ width: 1280, height: 800 });
+
     // The CT sample in the MPR, with the crosshair on the liver.
     await openSampleByCode(viPage, CT_CODE);
     await expect(viPage.getByTestId('structure-controls')).toBeVisible({ timeout: 120_000 });
@@ -362,6 +375,8 @@ test('vi screens at 1280', async ({ browser }) => {
     await expect(viPage.getByTestId('mpr-crosshair')).toBeVisible();
     await viPage.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
     await shot(viPage, 'vi-ct-mpr', viProblems, {}, reviewDir);
+    await viPage.setViewportSize({ width: 1440, height: 900 });
+    await shot(viPage, 'vi-ct-mpr-1440', viProblems, {}, reviewDir);
     expect(viProblems).toEqual([]);
   } finally {
     await context.close();
