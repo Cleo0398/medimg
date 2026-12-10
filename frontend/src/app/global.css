@@ -2127,4 +2127,29 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  /* Structure list: a long name wraps to two lines before it is cut, and the swatch is easy to hit. */
+  .structure-row__main {
+    flex-wrap: wrap;
+  }
+  .structure-row__name {
+    flex: 1 1 9em;
+    white-space: normal;
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .structure-row__label {
+    min-width: 0;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .structure-row__color {
+    min-width: 24px;
+    min-height: 24px;
+  }
 }

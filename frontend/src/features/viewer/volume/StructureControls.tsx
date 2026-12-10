@@ -91,7 +91,9 @@ export function StructureControls({
                   onChange={(e) => onChange(s.label, { color: e.target.value })}
                 />
                 <span className="structure-row__name">
-                  {display}
+                  <Tooltip title={display}>
+                    <span className="structure-row__label">{display}</span>
+                  </Tooltip>
                   {s.value === null && (
                     <Tooltip title={t('viewer.structures.notInMpr')}>
                       <Typography.Text type="warning" className="structure-row__flag">

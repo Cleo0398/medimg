@@ -246,6 +246,21 @@ describe('VolumeStudyView', () => {
     expect(screen.getByRole('button', { name: 'Show/hide Liver' })).toBeInTheDocument();
   });
 
+  it('shows the full name of a structure in a tooltip, while the row cuts it', async () => {
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+
+    const row = await screen.findByTestId('structure-liver');
+    const label = within(row).getByText('Liver');
+    expect(label).toHaveClass('structure-row__label');
+    await user.hover(label);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Liver');
+    // The row's buttons keep their names.
+    expect(within(row).getByLabelText('Colour of Liver')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Show/hide Liver' })).toBeInTheDocument();
+  });
+
   it('shows clipping sliders over the mesh bounds and passes the planes to the scene', async () => {
     const user = userEvent.setup();
     serve();
