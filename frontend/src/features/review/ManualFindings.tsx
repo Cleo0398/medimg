@@ -15,6 +15,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorMessage } from '@/api/problem';
 import { FINDING_LABEL_MAX, FINDING_NOTE_MAX, type FindingDto, type Uuid } from '@/api/types';
+import { plainLabel } from '@/features/ai/labelNames';
 import { useCan, useCurrentUserId } from '@/features/auth/permissions';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { useAddFinding, useDeleteFinding, useStudyFindings } from './hooks';
@@ -122,14 +123,14 @@ function ManualFindingRow({
   return (
     <li className="manual-finding">
       <div className="manual-finding__main">
-        <span className="manual-finding__label">{finding.label}</span>
+        <span className="manual-finding__label">{plainLabel(finding.label)}</span>
         {annotationId && onShowAnnotation && (
           <Tooltip title={t('review.showAnnotation')}>
             <Button
               type="text"
               size="small"
               icon={<LinkOutlined />}
-              aria-label={t('review.showAnnotationNamed', { name: finding.label })}
+              aria-label={t('review.showAnnotationNamed', { name: plainLabel(finding.label) })}
               onClick={() => onShowAnnotation(annotationId)}
             />
           </Tooltip>
@@ -148,7 +149,7 @@ function ManualFindingRow({
               danger
               loading={deleting}
               icon={<DeleteOutlined />}
-              aria-label={t('review.deleteNamed', { name: finding.label })}
+              aria-label={t('review.deleteNamed', { name: plainLabel(finding.label) })}
             />
           </Popconfirm>
         )}

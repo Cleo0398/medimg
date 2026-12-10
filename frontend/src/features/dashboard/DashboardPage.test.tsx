@@ -245,6 +245,12 @@ describe('DashboardPage', () => {
 
     await i18n.changeLanguage('vi');
     expect(await within(table).findByRole('rowheader', { name: 'Thận trái' })).toBeInTheDocument();
+    // The hidden table names a label and then the model's own name.
+    expect(
+      within(table).getByRole('rowheader', {
+        name: 'Bóng tim to. Tên trong mô hình: Cardiomegaly',
+      }),
+    ).toBeInTheDocument();
   });
 
   it('shows processing times per model, the review split and the breakdowns', async () => {

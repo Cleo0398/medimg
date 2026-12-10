@@ -10,6 +10,7 @@ import {
   Skeleton,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -19,7 +20,8 @@ import { patientsApi, studiesApi } from '@/api/endpoints';
 import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import { isVolumeInput, type PredictionDto, type StudyDto } from '@/api/types';
-import { isSegmentationResult, sortFindings, topFindingText } from '@/features/ai/findings';
+import { isSegmentationResult, sortFindings, topFinding } from '@/features/ai/findings';
+import { useLabelName } from '@/features/ai/labelNames';
 import { PredictionStatusTag } from '@/features/ai/PredictionStatusTag';
 import { useCan } from '@/features/auth/permissions';
 import { StudyReportStatus } from '@/features/reports/StudyReportStatus';
@@ -213,6 +215,7 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
     queryFn: () => studiesApi.predictions(studyId),
   });
 
+  const nameOf = useLabelName();
   const runPath = (jobId: string) => `/studies/${studyId}?job=${jobId}`;
 
   const columns: ColumnsType<PredictionDto> = [
@@ -238,10 +241,18 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
     {
       title: t('caseDetail.topFinding'),
       key: 'top',
+      className: 'jobs__top-col',
       render: (_, r) => {
         const top = sortFindings(r.findings)[0];
         if (isSegmentationResult(r)) return t('ai.structures', { count: r.findings.length });
-        return top ? topFindingText(top, i18n.language, t) : t('common.none');
+        if (!top) return t('common.none');
+        const { text, model } = topFinding(top, i18n.language, t, nameOf);
+        if (!model) return text;
+        return (
+          <Tooltip title={t('labels.modelLabel', { label: model })} trigger={['hover', 'focus']}>
+            <span tabIndex={0}>{text}</span>
+          </Tooltip>
+        );
       },
     },
     {

@@ -482,7 +482,7 @@ describe('AiPanel', () => {
       expect(await screen.findByText(/Cardiomegaly · score 0\.87/)).toBeInTheDocument();
       expect(screen.queryByText(/%/)).not.toBeInTheDocument();
       await act(() => i18n.changeLanguage('vi'));
-      expect(await screen.findByText(/Cardiomegaly · điểm 0,87/)).toBeInTheDocument();
+      expect(await screen.findByText(/Bóng tim to · điểm 0,87/)).toBeInTheDocument();
     });
 
     it("shows the run's threshold in the legend", async () => {
@@ -990,6 +990,26 @@ describe('AiPanel', () => {
       expect(label).toHaveAttribute('tabindex', '0');
       act(() => label.focus());
       expect(await screen.findByRole('tooltip')).toHaveTextContent('Model label: Effusion');
+    });
+
+    it('names the top finding in the run history and opens the model line on focus', async () => {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () =>
+          HttpResponse.json([donePrediction]),
+        ),
+        mock.get(`${API}/predictions/${JOB_ID}`, () => HttpResponse.json(donePrediction)),
+      );
+      await i18n.changeLanguage('vi');
+      renderWithProviders(<Harness />);
+
+      const select = await screen.findByRole('button', { name: /Bóng tim to · điểm 0,87/ });
+      expect(select).toHaveClass('run-history__select');
+      act(() => select.focus());
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(
+        'Tên trong mô hình: Cardiomegaly',
+      );
     });
 
     it('does not make a label a tab stop when it has no model line', async () => {
