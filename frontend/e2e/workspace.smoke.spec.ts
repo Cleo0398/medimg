@@ -446,7 +446,6 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
 
         const box = await boxOf(page, area);
         const share = { w: box.width / size.width, h: box.height / size.height };
-        console.log(`${kind} ${size.width}x${size.height}: image ${JSON.stringify(share)}`);
         expect(share.w).toBeGreaterThanOrEqual(size.minW);
         expect(share.h).toBeGreaterThanOrEqual(size.minH);
       });
