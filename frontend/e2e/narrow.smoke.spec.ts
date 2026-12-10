@@ -430,4 +430,16 @@ for (const lang of ['en', 'vi'] as const) {
     await expect(region).toHaveAttribute('tabindex', '0');
     expect(await region.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   });
+
+  test(`the case page fits at 320 px without any AI history (${lang})`, async ({ page }) => {
+    await mockXray(page, lang);
+    // Registered last, so it wins over the mocked run list.
+    await page.route(`**/api/v1/studies/${STUDY_ID}/predictions`, (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await page.goto(`/cases/${PATIENT_ID}`);
+
+    await expect(page.locator('.study-card__body')).toBeVisible();
+    await expectNoSidewaysScroll(page);
+  });
 }

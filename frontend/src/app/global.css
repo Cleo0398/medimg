@@ -2193,6 +2193,10 @@ body {
   .study-card,
   .study-card__meta {
     min-width: 0;
+    align-self: stretch;
+  }
+  .study-card__title {
+    flex-wrap: wrap;
   }
   .study-jobs {
     overflow-x: auto;
