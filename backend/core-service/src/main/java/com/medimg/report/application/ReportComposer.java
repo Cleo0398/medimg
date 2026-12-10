@@ -110,21 +110,22 @@ class ReportComposer {
     }
 
     /**
-     * The label a report states. The doctor's words are kept as written, with underscores turned into spaces: the
+     * The label a report states. The doctor's words are kept exactly as written, underscores included: the
      * corrected label of an EDITED finding, the label of a finding added by hand. A model's label is named in the
      * report's language when it is a segmented structure ({@code liver} → "Gan" / "Liver") or a chest X-ray finding
-     * ({@code Effusion} → "Tràn dịch màng phổi" / "Pleural effusion"); any other is kept as the model gave it.
+     * ({@code Effusion} → "Tràn dịch màng phổi" / "Pleural effusion"); any other is the model's own, with
+     * underscores turned into spaces ({@code kidney_cyst} → "kidney cyst").
      */
     String label(Locale locale, FindingDto f) {
         if (f.review() != null && f.review().label() != null) {
-            return f.review().label().replace('_', ' ');
+            return f.review().label();
         }
         if (!AI.equals(f.source())) {
-            return f.label().replace('_', ' ');
+            return f.label();
         }
         return messages.find(locale, STRUCTURE + f.label())
                 .or(() -> messages.find(locale, FINDING_LABEL + f.label().replace(' ', '_')))
-                .orElse(f.label());
+                .orElse(f.label().replace('_', ' '));
     }
 
     String source(Locale locale, FindingDto f) {

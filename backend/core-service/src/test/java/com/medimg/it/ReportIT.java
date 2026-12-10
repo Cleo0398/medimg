@@ -139,6 +139,7 @@ class ReportIT extends IntegrationTest {
                 .contains(patient.get("code").asString())
                 .contains("1968")
                 .contains("Tràn dịch màng phổi phải lượng ít.")
+                .contains("Tràn dịch màng phổi (AI, điểm 0,81): phải")
                 .contains("Gãy xương sườn")
                 .contains("Phim thẳng")
                 .contains("(giờ Việt Nam)")

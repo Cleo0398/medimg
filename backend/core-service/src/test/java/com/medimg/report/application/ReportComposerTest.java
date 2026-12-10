@@ -149,7 +149,7 @@ class ReportComposerTest {
         assertThat(composer.label(vi, finding("AI", "Cardiomegaly", new BigDecimal("0.7"), null, "ACCEPTED", null, null)))
                 .isEqualTo("Bóng tim to");
         assertThat(composer.label(Locale.ENGLISH, finding("AI", "kidney_cyst", null, BigDecimal.ONE, "ACCEPTED", null, null)))
-                .isEqualTo("kidney_cyst");
+                .isEqualTo("kidney cyst");
     }
 
     /** The 18 labels of the chest X-ray model, as the app names them. */
@@ -182,14 +182,14 @@ class ReportComposerTest {
     }
 
     @Test
-    void aDoctorsOwnWordsAreKeptWithUnderscoresTurnedIntoSpaces() {
+    void aDoctorsOwnWordsStayExactlyAsTheyWereTyped() {
         Locale vi = ReportLanguage.VI.locale();
 
         assertThat(composer.label(vi, finding("MANUAL", "Mass", null, null, "ACCEPTED", null, null))).isEqualTo("Mass");
         assertThat(composer.label(vi, finding("MANUAL", "rib_fracture", null, null, "ACCEPTED", null, null)))
-                .isEqualTo("rib fracture");
+                .isEqualTo("rib_fracture");
         assertThat(composer.label(vi, finding("AI", "Mass", new BigDecimal("0.5"), null, "EDITED", "left_nodule", null)))
-                .isEqualTo("left nodule");
+                .isEqualTo("left_nodule");
         // reviewed without a new label: still the model's finding, so it gets the display name
         assertThat(composer.label(vi, finding("AI", "Mass", new BigDecimal("0.5"), null, "ACCEPTED", null, null)))
                 .isEqualTo("Khối mờ phổi");
