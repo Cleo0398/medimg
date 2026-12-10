@@ -353,6 +353,38 @@ describe('X-ray toolbar', () => {
     expect(within(toolbar).getByRole('button', { name: 'More tools' })).toBeInTheDocument();
   });
 
+  it('steps down after a language change that made the copy wider, with no resize', async () => {
+    size = stubToolbarSize(690, { inline: 650, more: 400 });
+    serve(study);
+    renderViewer(study);
+    const toolbar = await screen.findByRole('toolbar');
+    expect(toolbar).toHaveClass('viewer-toolbar--inline');
+
+    // The other language needs more room inline; the box does not change size.
+    size.setNeeds({ inline: 750, more: 400 });
+    await act(() => i18n.changeLanguage('vi'));
+    try {
+      expect(toolbar).toHaveClass('viewer-toolbar--more');
+    } finally {
+      await act(() => i18n.changeLanguage('en'));
+    }
+  });
+
+  it('keeps focus on the toolbar when the More menu gives way to wrapping', async () => {
+    size = stubToolbarSize(500, { inline: 700, more: 400 });
+    serve(study);
+    renderViewer(study);
+    const toolbar = await screen.findByRole('toolbar');
+    const more = within(toolbar).getByRole('button', { name: 'More tools' });
+    act(() => more.focus());
+    expect(more).toHaveFocus();
+
+    size.resize(300);
+
+    expect(toolbar).toHaveClass('viewer-toolbar--wrap');
+    expect(within(toolbar).getByRole('button', { name: 'Show annotations' })).toHaveFocus();
+  });
+
   it('measures again when the language changes, because the copy has another width', async () => {
     size = stubToolbarSize(690, { inline: 700, more: 400 });
     serve(study);

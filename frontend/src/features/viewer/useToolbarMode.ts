@@ -36,7 +36,7 @@ export function useToolbarMode(
     const active = document.activeElement;
     if (next === 'more' && previous !== 'more' && groupRef.current?.contains(active)) {
       handOff.current = 'more';
-    } else if (next === 'inline' && moreRef.current?.contains(active)) {
+    } else if (previous === 'more' && next !== 'more' && moreRef.current?.contains(active)) {
       handOff.current = 'group';
     }
     current.current = next;
@@ -49,8 +49,13 @@ export function useToolbarMode(
     if (seenKey.current !== resetKey) {
       seenKey.current = resetKey;
       needed.current = {};
-      change(ladder[0] ?? 'inline');
-      return;
+      const first = ladder[0] ?? 'inline';
+      // Another level is drawn and measured on the next render; at the first one the box and the
+      // level stay as they are, so measure now: the new copy may already overflow.
+      if (current.current !== first) {
+        change(first);
+        return;
+      }
     }
     // A change is decided but not drawn yet: the row still shows the old layout, so its overflow
     // says nothing about the new one.
@@ -69,19 +74,55 @@ export function useToolbarMode(
     measure();
   });
 
+  // The toolbar's box and its children: content that grows by itself (a child's own state) changes
+  // a child's size but not the box. Measuring is idempotent at a fixed size, so this cannot loop.
+  const observer = useRef<ResizeObserver | null>(null);
+  const watched = useRef(new Set<Element>());
+  const measureRef = useRef(measure);
+  useLayoutEffect(() => {
+    measureRef.current = measure;
+  });
   useLayoutEffect(() => {
     const el = toolbarRef.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => measure());
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [toolbarRef, measure]);
+    const created = new ResizeObserver(() => measureRef.current());
+    observer.current = created;
+    created.observe(el);
+    const known = watched.current;
+    return () => {
+      created.disconnect();
+      observer.current = null;
+      known.clear();
+    };
+  }, [toolbarRef]);
+  // After every render, follow the children that came and went.
+  useLayoutEffect(() => {
+    const el = toolbarRef.current;
+    const active = observer.current;
+    if (!el || !active) return;
+    const now = new Set(Array.from(el.children));
+    for (const child of watched.current) {
+      if (!now.has(child)) {
+        active.unobserve(child);
+        watched.current.delete(child);
+      }
+    }
+    for (const child of now) {
+      if (!watched.current.has(child)) {
+        active.observe(child);
+        watched.current.add(child);
+      }
+    }
+  });
 
   useLayoutEffect(() => {
     const target = handOff.current;
     handOff.current = null;
     if (target === 'more') moreRef.current?.focus();
-    else if (target === 'group') groupRef.current?.querySelector<HTMLElement>('button')?.focus();
+    else if (target === 'group')
+      groupRef.current
+        ?.querySelector<HTMLElement>('button, input:not([type="hidden"]), [role="combobox"]')
+        ?.focus();
   }, [level]);
 
   return {

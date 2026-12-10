@@ -262,6 +262,22 @@ describe('VolumeStudyView toolbar', () => {
     expect(screen.queryByRole('combobox', { name: 'CT window presets' })).not.toBeInTheDocument();
   });
 
+  it('keeps focus on the toolbar when the More menu gives way to the compact presets', async () => {
+    size = stubToolbarSize(500, { inline: 760, compact: 650, more: 400 });
+    serve();
+    await renderVolumeViewer();
+    const toolbar = screen.getByRole('toolbar');
+    const more = within(toolbar).getByRole('button', { name: 'More tools' });
+    act(() => more.focus());
+    expect(more).toHaveFocus();
+
+    size.resize(700);
+
+    expect(toolbar).toHaveClass('viewer-toolbar--compact');
+    expect(toolbar).toContainElement(document.activeElement as HTMLElement);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it('moves the presets and reset into a More tools menu when the row is narrow', async () => {
     const user = userEvent.setup();
     size = stubToolbarSize(500, { inline: 760, compact: 650, more: 400 });
