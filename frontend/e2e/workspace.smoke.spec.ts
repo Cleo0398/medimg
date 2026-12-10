@@ -230,10 +230,14 @@ for (const lang of ['en', 'vi'] as const) {
         .hover();
       const tip = page.getByRole('tooltip');
       await expect(tip).toContainText(copy.cases);
-      const bg = await tip
-        .locator('.ant-tooltip-container, .ant-tooltip-inner')
-        .first()
-        .evaluate((el) => getComputedStyle(el).backgroundColor);
+      // The tooltip box carries the role itself; its colour may sit on the box or on a wrapper.
+      const bg = await tip.evaluate((el) => {
+        for (let e: Element | null = el; e; e = e.parentElement) {
+          const color = getComputedStyle(e).backgroundColor;
+          if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+        }
+        return 'rgb(255, 255, 255)';
+      });
       expect(luminance(bg)).toBeLessThan(0.2);
     });
 
