@@ -671,7 +671,13 @@ test.describe('CT viewer bar', () => {
         const bar = page.locator('.viewer-bar').first();
         await expect(bar).toBeVisible();
         const reach = await bar.evaluate((el) =>
-          Array.from(el.querySelectorAll('*')).map((child) => child.getBoundingClientRect().right),
+          Array.from(el.querySelectorAll('*'))
+            .filter((child) => {
+              const box = child.getBoundingClientRect();
+              const style = getComputedStyle(child);
+              return box.width > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+            })
+            .map((child) => child.getBoundingClientRect().right),
         );
         expect(Math.max(...reach)).toBeLessThanOrEqual(right);
         // The report actions are on the MPR tab and fully inside the column.
