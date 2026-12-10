@@ -48,6 +48,9 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
   await page.getByRole('button', { name: 'Run AI' }).click();
   await expect(page).toHaveURL(/\/studies\/[0-9a-f-]{36}\?job=/);
   await expect(page.getByText('Done', { exact: true }).first()).toBeVisible({ timeout: 180_000 });
+  // The findings show a score from 0 to 1 with two decimals, not a percentage.
+  await expect(page.getByRole('columnheader', { name: /Score/ })).toBeVisible();
+  await expect(page.locator('.confidence__value').first()).toHaveText(/^[01]\.\d\d$/);
 
   // The input check: the synthetic X-ray is a drawn shape, not a chest X-ray. The real check scores
   // it far above the threshold (about 4.5 against 2.5), so the API says WARNING with this one reason.
