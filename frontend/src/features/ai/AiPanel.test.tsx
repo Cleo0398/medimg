@@ -274,7 +274,10 @@ describe('AiPanel', () => {
       ),
       mock.get(`${API}/predictions/${JOB_ID}`, () => {
         reads += 1;
-        if (reads === 1) return HttpResponse.json(prediction({ status: 'RUNNING', progress: 10 }));
+        // Reads 2 to 4 fail. Later reads succeed, so a late poll cannot show an alert.
+        if (reads === 1 || reads > 4) {
+          return HttpResponse.json(prediction({ status: 'RUNNING', progress: 10 }));
+        }
         return HttpResponse.json({ status: 500, title: 'Server error' }, { status: 500 });
       }),
     );
