@@ -1,4 +1,5 @@
-import { Skeleton } from 'antd';
+import { CheckCircleFilled } from '@ant-design/icons';
+import { Skeleton, Tooltip } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { SeriesDto, StudyDto } from '@/api/types';
 import { PresignedThumbnail } from '@/shared/components/PresignedThumbnail';
@@ -42,9 +43,18 @@ export function SeriesSidebar({
             className="series-thumb__img"
             onError={onThumbnailError}
           />
-          <span>
-            {s.modality} · {seriesSize(s)}
-          </span>
+          {s.id === selectedId && (
+            <CheckCircleFilled
+              className="series-thumb__badge"
+              data-testid="series-active-badge"
+              aria-hidden
+            />
+          )}
+          <Tooltip title={`${s.modality} · ${seriesSize(s)}`}>
+            <span className="series-thumb__caption">
+              {s.modality} · {seriesSize(s)}
+            </span>
+          </Tooltip>
         </button>
       ))}
     </aside>

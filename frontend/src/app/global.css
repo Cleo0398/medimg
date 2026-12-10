@@ -813,7 +813,7 @@ body {
 .viewer-page {
   display: grid;
   /* The AI panel fits the findings table's fixed label and score widths and the review buttons. */
-  grid-template-columns: 148px minmax(0, 1fr) 412px;
+  grid-template-columns: 96px minmax(0, 1fr) 412px;
   height: calc(100vh - var(--banner-h) - 64px);
   background: var(--viewer-bg);
   color: #d5e1ea;
@@ -821,7 +821,7 @@ body {
 }
 
 .viewer-page--panel-hidden {
-  grid-template-columns: 148px minmax(0, 1fr) 0;
+  grid-template-columns: 96px minmax(0, 1fr) 0;
 }
 
 .viewer-page__ai[hidden] {
@@ -867,10 +867,12 @@ body {
 }
 
 .viewer-page__series {
-  padding: 12px;
+  /* Scrolls on its own; the thumbnails are buttons, so the keyboard scrolls to each one. */
+  padding: 8px;
   border-right: 1px solid var(--viewer-border);
   background: var(--viewer-panel);
   overflow-y: auto;
+  min-height: 0;
 }
 
 .viewer-page__series-title {
@@ -882,6 +884,7 @@ body {
 }
 
 .series-thumb {
+  position: relative;
   display: block;
   width: 100%;
   padding: 4px;
@@ -892,6 +895,11 @@ body {
   color: #9fb3c2;
   cursor: pointer;
   font-size: 11px;
+}
+
+.series-thumb:focus-visible {
+  outline: 2px solid #5cc8cf;
+  outline-offset: 2px;
 }
 
 .series-thumb__img {
@@ -910,8 +918,27 @@ body {
   font-size: 28px;
 }
 
+.series-thumb__caption {
+  display: block;
+  overflow: hidden;
+  margin-top: 2px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .series-thumb--active {
   border-color: var(--teal-300);
+}
+
+/* The selected series is marked by more than its border colour. */
+.series-thumb__badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font-size: 16px;
+  color: #5cc8cf;
+  background: #000;
+  border-radius: 50%;
 }
 
 .viewer-page__center {
@@ -1972,8 +1999,9 @@ body {
     overflow-x: auto;
   }
   .series-thumb {
-    width: 96px;
+    width: 88px;
     flex: none;
+    margin-bottom: 0;
   }
   .viewer-page__center {
     height: 70vh;
