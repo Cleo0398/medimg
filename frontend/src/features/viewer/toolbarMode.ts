@@ -56,17 +56,21 @@ export function toolbarMode(
 }
 
 /**
- * Notes the width `level` needed. A layout never needs more than the one above it, so a wider
- * reading than that (a layout that is not really narrower) is held to the upper one's need and the
- * ladder cannot send the toolbar up and down between two rungs.
+ * Notes the width `level` needed, read as `scrollWidth` while the box was `clientWidth` wide (so
+ * it did not fit: the need is more than `clientWidth`). A layout never needs more than the one
+ * above it, so a wider reading than that is held to the upper one's need and the ladder cannot
+ * send the toolbar up and down between two rungs, but never below `clientWidth + 1`: a layout that
+ * overflowed must step down.
  */
 export function recordNeed(
   needed: NeededWidths,
   ladder: readonly ToolbarLevel[],
   level: ToolbarLevel,
-  width: number,
+  scrollWidth: number,
+  clientWidth: number,
 ): NeededWidths {
   const above = ladder[ladder.indexOf(level) - 1];
   const cap = above ? needed[above] : undefined;
-  return { ...needed, [level]: cap === undefined ? width : Math.min(width, cap) };
+  const capped = cap === undefined ? scrollWidth : Math.min(scrollWidth, cap);
+  return { ...needed, [level]: Math.max(clientWidth + 1, capped) };
 }

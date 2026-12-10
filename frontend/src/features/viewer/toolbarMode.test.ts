@@ -69,12 +69,23 @@ describe('toolbarMode', () => {
 
 describe('recordNeed', () => {
   it('remembers the width a layout needed', () => {
-    expect(recordNeed({}, PLAIN, 'inline', 800)).toEqual({ inline: 800 });
+    expect(recordNeed({}, PLAIN, 'inline', 800, 600)).toEqual({ inline: 800 });
   });
 
   it('never lets a layout need more than the one above it, so the ladder only narrows', () => {
-    expect(recordNeed({ inline: 700 }, PLAIN, 'more', 900)).toEqual({ inline: 700, more: 700 });
-    const needed = recordNeed({ inline: 760, compact: 650 }, WITH_PRESETS, 'more', 800);
+    expect(recordNeed({ inline: 700 }, PLAIN, 'more', 900, 500)).toEqual({
+      inline: 700,
+      more: 700,
+    });
+    const needed = recordNeed({ inline: 760, compact: 650 }, WITH_PRESETS, 'more', 800, 500);
     expect(needed.more).toBeLessThanOrEqual(needed.compact ?? Infinity);
+  });
+
+  it('always needs more than the width it overflowed at, so the toolbar steps down', () => {
+    // Overflowing at 705 while the layout above needs 700: held to 700 it would "fit" 705 and
+    // stay overflowing, and 705 is under 700 + HYSTERESIS so it would not step up either.
+    const needed = recordNeed({ inline: 700 }, PLAIN, 'more', 900, 705);
+    expect(needed.more).toBe(706);
+    expect(toolbarMode(705, needed, 'more', PLAIN)).toBe('wrap');
   });
 });

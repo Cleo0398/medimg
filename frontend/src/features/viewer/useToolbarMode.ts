@@ -69,7 +69,7 @@ export function useToolbarMode(
     const width = el.clientWidth;
     if (width <= 0) return;
     if (el.scrollWidth > width && current.current !== 'wrap') {
-      needed.current = recordNeed(needed.current, ladder, current.current, el.scrollWidth);
+      needed.current = recordNeed(needed.current, ladder, current.current, el.scrollWidth, width);
     }
     change(toolbarMode(width, needed.current, current.current, ladder));
   }, [toolbarRef, resetKey, ladder, change]);
