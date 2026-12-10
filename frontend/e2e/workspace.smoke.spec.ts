@@ -689,3 +689,23 @@ test.describe('CT viewer bar', () => {
     }
   }
 });
+
+for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
+  test.describe(`the bar above the image is one row, ${kind}`, () => {
+    for (const lang of ['en', 'vi'] as const) {
+      for (const size of IMAGE_SHARE) {
+        test(`at ${size.width} x ${size.height} (${lang})`, async ({ page }) => {
+          await page.setViewportSize({ width: size.width, height: size.height });
+          await OPEN_VIEWER[kind](page, lang);
+
+          const bar = page.locator('.viewer-bar').first();
+          await expect(bar).toBeVisible();
+          expect((await bar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
+          // Named by role whether the button shows its text or only its icon.
+          const add = page.getByRole('button', { name: /(Add to report|Thêm vào báo cáo)$/ });
+          await expect(add).toBeVisible();
+        });
+      }
+    }
+  });
+}
