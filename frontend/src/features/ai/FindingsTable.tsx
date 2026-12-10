@@ -97,6 +97,8 @@ export function FindingsTable({
       title: t('ai.label'),
       dataIndex: 'label',
       className: 'findings__label-col',
+      // Room for the longest word of any name ("cardiomediastinum", bold) next to the eye icon.
+      width: 152,
       render: (label: string, f) => {
         const hasHeatmap = !!heatmaps[label];
         const strong = (f.confidence ?? 0) >= threshold;
@@ -161,7 +163,8 @@ export function FindingsTable({
       ),
       dataIndex: 'confidence',
       className: 'findings__score-col',
-      width: '38%',
+      // A fixed width keeps the bar readable (at least 32 px) whatever the names take.
+      width: 104,
       render: (v: number | null) => <ConfidenceBar value={v ?? 0} threshold={threshold} />,
     },
     {

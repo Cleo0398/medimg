@@ -786,7 +786,8 @@ body {
 /* ---------- Viewer ---------- */
 .viewer-page {
   display: grid;
-  grid-template-columns: 148px minmax(0, 1fr) 380px;
+  /* The AI panel fits the findings table's fixed label and score widths and the review buttons. */
+  grid-template-columns: 148px minmax(0, 1fr) 412px;
   height: calc(100vh - var(--banner-h) - 64px);
   background: var(--viewer-bg);
   color: #d5e1ea;
@@ -1377,7 +1378,7 @@ body {
 }
 
 .confidence__value {
-  width: 48px;
+  width: 36px;
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-size: 12px;

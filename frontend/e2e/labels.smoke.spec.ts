@@ -240,6 +240,12 @@ for (const lang of ['vi', 'en'] as const) {
         els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent),
       );
       expect(cut).toEqual([]);
+      // The score bar stays readable next to the names: at least 32 px wide on every row.
+      const bars = await page
+        .locator('.findings__score-col .confidence__track')
+        .evaluateAll((els) => els.map((el) => el.clientWidth));
+      expect(bars).toHaveLength(LABELS.length);
+      expect(Math.min(...bars)).toBeGreaterThanOrEqual(32);
       // Neither the cell nor the label (AntD Typography sets its own) may allow a break inside a word.
       expect(await wrapValues(page, '.findings__label-col .finding-label')).toEqual([
         'normal normal',
