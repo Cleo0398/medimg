@@ -35,7 +35,7 @@ export function AnnotationTools({
 }) {
   const { t } = useTranslation();
   return (
-    <Space size={4} role="group" aria-label={t('annotations.tools')}>
+    <Space size={4} wrap role="group" aria-label={t('annotations.tools')}>
       {canDraw &&
         ANNOTATION_2D_KINDS.map((kind) => (
           <Tooltip key={kind} title={t(`annotations.toolHints.${kind}`)}>

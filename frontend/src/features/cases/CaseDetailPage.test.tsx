@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { http as mock, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PredictionDto } from '@/api/types';
@@ -44,6 +44,41 @@ describe('AI note on the case page', () => {
 
     expect(await screen.findByText('Running')).toBeInTheDocument();
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+});
+
+describe('AI history on the case page', () => {
+  it('scrolls sideways inside a focusable region instead of widening the page', async () => {
+    renderCase([donePrediction], false);
+
+    const region = await screen.findByRole('region', { name: 'AI analysis history' });
+    expect(region).toHaveAttribute('tabindex', '0');
+    expect(region).toHaveClass('study-jobs');
+    expect(within(region).getByRole('table')).toBeInTheDocument();
+  });
+
+  it('is not a tab stop on a wide screen', async () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: (query: string) => ({
+        matches: true,
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      }),
+    });
+    try {
+      renderCase([donePrediction], false);
+
+      const region = await screen.findByRole('region', { name: 'AI analysis history' });
+      expect(region).not.toHaveAttribute('tabindex');
+    } finally {
+      if (original) Object.defineProperty(window, 'matchMedia', original);
+    }
   });
 });
 

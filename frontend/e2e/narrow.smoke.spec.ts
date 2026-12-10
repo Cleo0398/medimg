@@ -1,0 +1,453 @@
+/**
+ * Real-browser layout check at 320 x 720 (production build, mocked API and storage): no sideways
+ * scroll, a header that fits, findings that stack and cut a very long label, tool switches that
+ * keep their names, and a case page whose study card stacks. Both languages, because the
+ * Vietnamese copy is the longest.
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { syntheticChestXray } from './fixtures/png';
+import { DIMS, generateSyntheticStudy, LABELS, SPACING } from './fixtures/synthetic';
+
+test.use({ viewport: { width: 320, height: 720 } });
+
+const PATIENT_ID = '51515151-5151-4151-8151-515151515151';
+const STUDY_ID = '52525252-5252-4252-8252-525252525252';
+const SERIES_ID = '53535353-5353-4353-8353-535353535353';
+const JOB_ID = '54545454-5454-4454-8454-545454545454';
+const CT_STUDY_ID = '55555555-5555-4555-8555-555555555555';
+const CT_SERIES_ID = '56565656-5656-4656-8656-565656565656';
+const SIGNED = 'X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=e2e';
+const SIZE = 512;
+/** One word of 40 characters, no space: the layout has to cut it. */
+const LONG_WORD = 'Cardiomegaly'.repeat(4).slice(0, 40);
+
+const user = {
+  id: 'u1',
+  username: 'doctor',
+  fullName: 'Dr. Demo Nguyen Van An',
+  roles: ['DOCTOR'],
+};
+
+type Json = Record<string, unknown>;
+type Lang = 'en' | 'vi';
+
+const finding = (id: string, label: string, confidence: number): Json => ({
+  id,
+  seriesId: SERIES_ID,
+  source: 'AI',
+  label,
+  confidence,
+  volumeMl: null,
+  bbox: null,
+  reviewStatus: 'PENDING',
+  review: null,
+  annotationId: null,
+  version: 0,
+});
+
+const patient = {
+  id: PATIENT_ID,
+  code: 'CASE-E2E',
+  birthYear: 1970,
+  sex: 'M',
+  note: null,
+  studyCount: 1,
+  createdAt: '2026-11-25T08:00:00Z',
+  sample: null,
+};
+
+const COPY = {
+  en: { account: 'Account menu', logout: 'Log out', help: 'About the score', cross: /Crosshairs$/ },
+  vi: { account: 'Menu tài khoản', logout: 'Đăng xuất', help: 'Về điểm số', cross: /Thước ngắm$/ },
+} as const;
+
+/** Serves `api` for /api/ paths and `files` for signed /medimg/ paths; the rest is not mocked. */
+async function serve(
+  page: Page,
+  lang: Lang,
+  api: Record<string, unknown>,
+  files: Map<string, Buffer>,
+) {
+  await page.route('**/*', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/')) {
+      const body = api[`${request.method()} ${url.pathname}`];
+      if (body === undefined) return route.fulfill({ status: 404, json: { status: 404 } });
+      return route.fulfill({ json: body });
+    }
+    if (url.pathname.startsWith('/medimg/')) {
+      if (url.searchParams.get('X-Amz-Signature') !== 'e2e') return route.fulfill({ status: 403 });
+      const file = files.get(url.pathname);
+      if (!file) return route.fulfill({ status: 404 });
+      const type = url.pathname.endsWith('.png') ? 'image/png' : 'application/octet-stream';
+      return route.fulfill({ body: file, contentType: type });
+    }
+    return route.fallback();
+  });
+  await page.addInitScript(
+    ([u, language]) => {
+      localStorage.setItem('medimg.lang', String(language));
+      localStorage.setItem(
+        'medimg.auth',
+        JSON.stringify({ state: { refreshToken: 'refresh', user: u }, version: 1 }),
+      );
+    },
+    [user, lang] as const,
+  );
+}
+
+const authApi = {
+  'POST /api/v1/auth/refresh': {
+    accessToken: 'access',
+    refreshToken: 'refresh',
+    expiresIn: 900,
+    user,
+  },
+  'GET /api/v1/me': user,
+};
+
+async function mockXray(page: Page, lang: Lang) {
+  const base = `/medimg/studies/${STUDY_ID}/series/${SERIES_ID}`;
+  const heatmapPath = `/medimg/predictions/${JOB_ID}/1/heatmaps/Cardiomegaly.png`;
+  const files = new Map<string, Buffer>([
+    [`${base}/image.png`, syntheticChestXray(SIZE)],
+    [`${base}/thumb.png`, syntheticChestXray(64)],
+    [heatmapPath, syntheticChestXray(SIZE)],
+  ]);
+  const study = {
+    id: STUDY_ID,
+    patientId: PATIENT_ID,
+    inputType: 'DICOM_2D',
+    modality: 'DX',
+    bodyPart: 'CHEST',
+    createdAt: '2026-11-25T08:00:00Z',
+    series: [
+      {
+        id: SERIES_ID,
+        modality: 'DX',
+        rows: SIZE,
+        cols: SIZE,
+        numImages: 1,
+        imageUrl: `${base}/image.png?${SIGNED}`,
+        thumbnailUrl: `${base}/thumb.png?${SIGNED}`,
+        volumeUrl: null,
+        dims: null,
+        spacing: null,
+        spacingAssumed: false,
+        pixelSpacing: [0.3, 0.3],
+      },
+    ],
+  };
+  const findings = [
+    finding('f1', 'Cardiomegaly', 0.87),
+    finding('f2', 'Enlarged Cardiomediastinum', 0.31),
+    finding('f3', LONG_WORD, 0.2),
+  ];
+  const prediction = {
+    jobId: JOB_ID,
+    studyId: STUDY_ID,
+    seriesId: SERIES_ID,
+    status: 'DONE',
+    progress: 100,
+    attempt: 1,
+    model: { code: 'cxr-multilabel', version: '0.1.0-xrv' },
+    inferenceMs: 812,
+    error: null,
+    queuedAt: '2026-11-25T08:10:00Z',
+    finishedAt: '2026-11-25T08:10:01Z',
+    params: { threshold: 0.5 },
+    findings,
+    artifacts: {
+      heatmaps: { Cardiomegaly: `${heatmapPath}?${SIGNED}` },
+      segmentation: null,
+      meshes: [],
+    },
+    inputCheck: null,
+  };
+  await serve(
+    page,
+    lang,
+    {
+      ...authApi,
+      [`GET /api/v1/studies/${STUDY_ID}`]: study,
+      [`GET /api/v1/studies/${STUDY_ID}/predictions`]: [prediction],
+      [`GET /api/v1/predictions/${JOB_ID}`]: prediction,
+      [`GET /api/v1/studies/${STUDY_ID}/findings`]: findings,
+      [`GET /api/v1/studies/${STUDY_ID}/annotations`]: [],
+      [`GET /api/v1/studies/${STUDY_ID}/reports`]: [],
+      [`GET /api/v1/patients/${PATIENT_ID}`]: patient,
+      [`GET /api/v1/patients/${PATIENT_ID}/studies`]: [study],
+      'GET /api/v1/models': [
+        {
+          id: 'm1',
+          code: 'cxr-multilabel',
+          version: '0.1.0-xrv',
+          name: 'Chest X-ray multilabel',
+          task: 'CLASSIFICATION_2D',
+          labels: ['Cardiomegaly', 'Enlarged Cardiomediastinum', LONG_WORD],
+        },
+      ],
+    },
+    files,
+  );
+}
+
+const CT_JOB_ID = '57575757-5757-4757-8757-575757575757';
+/** A finished run on another series: the AI tab lists it with the plain structures table. */
+const CT_OTHER_JOB_ID = '58585858-5858-4858-8858-585858585858';
+/** One word with no space and no known translation, so the table has to cut it. */
+const LONG_STRUCTURE = 'Unnamedstructurewithaverylongsinglename';
+
+async function mockCt(page: Page, lang: Lang) {
+  const synthetic = generateSyntheticStudy();
+  const base = `/medimg/studies/${CT_STUDY_ID}/series/${CT_SERIES_ID}`;
+  const files = new Map<string, Buffer>([
+    [`${base}/volume.nii.gz`, synthetic.volume],
+    [`/medimg/predictions/${CT_JOB_ID}/1/segmentation.nii.gz`, synthetic.segmentation],
+    ...synthetic.structures.map(
+      (st) => [`/medimg/predictions/${CT_JOB_ID}/1/meshes/${st.label}.glb`, st.glb] as const,
+    ),
+  ]);
+  const study = {
+    id: CT_STUDY_ID,
+    patientId: PATIENT_ID,
+    inputType: 'NIFTI',
+    modality: 'CT',
+    bodyPart: 'ABDOMEN',
+    createdAt: '2026-11-25T08:00:00Z',
+    series: [
+      {
+        id: CT_SERIES_ID,
+        modality: 'CT',
+        rows: DIMS[1],
+        cols: DIMS[0],
+        numImages: DIMS[2],
+        imageUrl: null,
+        thumbnailUrl: null,
+        volumeUrl: `${base}/volume.nii.gz?${SIGNED}`,
+        dims: DIMS,
+        spacing: SPACING,
+      },
+    ],
+  };
+  const run = (jobId: string, seriesId: string, structures: typeof synthetic.structures) => ({
+    jobId,
+    studyId: CT_STUDY_ID,
+    seriesId,
+    status: 'DONE',
+    progress: 100,
+    attempt: 1,
+    model: { code: 'ct-totalseg', version: '2.18.0-fast' },
+    inferenceMs: 61_000,
+    error: null,
+    queuedAt: '2026-11-25T08:10:00Z',
+    finishedAt: '2026-11-25T08:11:01Z',
+    params: {},
+    findings: structures.map((st, n) => ({
+      ...finding(`c${n}`, st.label, 0),
+      confidence: null,
+      volumeMl: st.volumeMl,
+    })),
+    artifacts: {
+      heatmaps: {},
+      segmentation: `/medimg/predictions/${jobId}/1/segmentation.nii.gz?${SIGNED}`,
+      meshes: structures.map((st) => ({
+        label: st.label,
+        color: st.color,
+        url: `/medimg/predictions/${jobId}/1/meshes/${st.label}.glb?${SIGNED}`,
+        triangles: 12,
+        volumeMl: st.volumeMl,
+        centroid: st.centroid,
+      })),
+    },
+    inputCheck: null,
+  });
+  const drawn = run(CT_JOB_ID, CT_SERIES_ID, synthetic.structures);
+  const [first] = synthetic.structures;
+  if (!first) throw new Error('fixture without structures');
+  const other = run(CT_OTHER_JOB_ID, 'other-series', [{ ...first, label: LONG_STRUCTURE }]);
+  await serve(
+    page,
+    lang,
+    {
+      ...authApi,
+      [`GET /api/v1/studies/${CT_STUDY_ID}`]: study,
+      [`GET /api/v1/studies/${CT_STUDY_ID}/predictions`]: [drawn, other],
+      [`GET /api/v1/predictions/${CT_JOB_ID}`]: drawn,
+      [`GET /api/v1/predictions/${CT_OTHER_JOB_ID}`]: other,
+      [`GET /api/v1/studies/${CT_STUDY_ID}/findings`]: [],
+      [`GET /api/v1/studies/${CT_STUDY_ID}/annotations`]: [],
+      [`GET /api/v1/studies/${CT_STUDY_ID}/reports`]: [],
+      'GET /api/v1/models': [
+        {
+          id: 'm1',
+          code: 'ct-totalseg',
+          version: '2.18.0-fast',
+          name: 'CT organ segmentation',
+          task: 'SEGMENTATION_3D',
+          labels: LABELS,
+        },
+      ],
+    },
+    files,
+  );
+}
+
+async function expectNoSidewaysScroll(page: Page) {
+  const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  expect(fits).toBe(true);
+}
+
+for (const lang of ['en', 'vi'] as const) {
+  const copy = COPY[lang];
+
+  test(`the findings stack, cut a long label and keep the score help (${lang})`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await mockXray(page, lang);
+    await page.goto(`/studies/${STUDY_ID}`);
+
+    const table = page.locator('.stack-table');
+    await expect(table.locator('.finding-label').first()).toBeVisible();
+    await expectNoSidewaysScroll(page);
+
+    // No label cell is wider than its box; only the 40-character word is cut.
+    const cells = table.locator('tbody tr:not(.ant-table-placeholder) > td:first-child');
+    await expect(cells).toHaveCount(3);
+    for (const cell of await cells.all()) {
+      expect(await cell.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    const long = table.locator('.finding-label', { hasText: LONG_WORD });
+    expect(await long.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    // One line: the word is cut with an ellipsis, not broken over several lines.
+    expect(await long.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(30);
+    const row = await table.locator('tbody tr').first().boundingBox();
+    const box = await table.boundingBox();
+    if (!row || !box) throw new Error('table not laid out');
+    expect(row.width).toBeGreaterThanOrEqual(box.width - 2);
+    await long.hover();
+    await expect(page.getByRole('tooltip')).toContainText(LONG_WORD);
+
+    // The heatmap toggle keeps a touch target of at least 24 px.
+    const toggle = await page.locator('.finding-toggle').first().boundingBox();
+    expect(toggle?.height ?? 0).toBeGreaterThanOrEqual(24);
+
+    // The score help stays on screen and in the tab order.
+    const help = page.getByRole('img', { name: copy.help });
+    await expect(help).toBeVisible();
+    await help.focus();
+    await expect(help).toBeFocused();
+
+    expect(errors).toEqual([]);
+  });
+
+  test(`the header fits in the viewport (${lang})`, async ({ page }) => {
+    await mockXray(page, lang);
+    await page.goto(`/studies/${STUDY_ID}`);
+
+    await expect(page.getByRole('button', { name: copy.account })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: copy.logout })).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.app-header .ant-segmented')).toBeInViewport({ ratio: 1 });
+    const tagline = await page.locator('.app-header__tagline').boundingBox();
+    if (!tagline) throw new Error('tagline not laid out');
+    expect(tagline.height).toBeLessThanOrEqual(24);
+    await expectNoSidewaysScroll(page);
+  });
+
+  test(`the CT viewer and its structure list fit at 320 px (${lang})`, async ({ page }) => {
+    await mockCt(page, lang);
+    await page.goto(`/studies/${CT_STUDY_ID}`);
+
+    // The radio input is always hidden; the visible part is its segmented item.
+    await expect(
+      page.locator('label.ant-segmented-item', {
+        has: page.getByRole('radio', { name: copy.cross }),
+      }),
+    ).toBeVisible();
+    // Loaded: the crosshair readout prints its LPS position.
+    await expect(page.getByTestId('mpr-crosshair')).toContainText(/LPS/, { timeout: 60_000 });
+    await expectNoSidewaysScroll(page);
+
+    // Both tabs stay in the bar, none is folded into the overflow menu.
+    const tablist = page.locator('.volume-tabs > .ant-tabs-nav');
+    await expect(tablist.getByRole('tab', { name: 'MPR' })).toBeVisible();
+    await expect(tablist.getByRole('tab', { name: '3D' })).toBeVisible();
+    await expect(tablist.locator('.ant-tabs-nav-operations')).toHaveClass(
+      /ant-tabs-nav-operations-hidden/,
+    );
+
+    // The views keep a usable height.
+    const viewports = page.locator('.mpr-view__viewport');
+    await expect(viewports).toHaveCount(3);
+    for (const view of await viewports.all()) {
+      const box = await view.boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThan(100);
+    }
+
+    // The structure list: names fit their rows and take at most two lines.
+    const labels = page.locator('.structure-row__label');
+    await expect(labels.first()).toBeVisible();
+    for (const label of await labels.all()) {
+      const fit = await label.evaluate((el) => {
+        const line = Number.parseFloat(getComputedStyle(el).lineHeight) || 20;
+        return {
+          fits: el.scrollWidth <= el.clientWidth,
+          lines: el.getBoundingClientRect().height / line,
+        };
+      });
+      expect(fit.fits).toBe(true);
+      expect(fit.lines).toBeLessThanOrEqual(2.2);
+    }
+  });
+
+  test(`the structures table cuts a long name at 320 px (${lang})`, async ({ page }) => {
+    await mockCt(page, lang);
+    await page.goto(`/studies/${CT_STUDY_ID}?job=${CT_OTHER_JOB_ID}`);
+
+    const cell = page.locator('td.structures__name-col').first();
+    await expect(cell).toContainText(LONG_STRUCTURE);
+    for (const name of await page.locator('td.structures__name-col').all()) {
+      expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    await expectNoSidewaysScroll(page);
+
+    // The long name is cut on one line, and the tooltip carries all of it.
+    const text = page.locator('.stack-table .structure-name').first();
+    expect(await text.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    expect(await text.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(30);
+    await text.hover();
+    await expect(page.getByRole('tooltip')).toContainText(LONG_STRUCTURE);
+  });
+
+  test(`the case page stacks the study card (${lang})`, async ({ page }) => {
+    await mockXray(page, lang);
+    await page.goto(`/cases/${PATIENT_ID}`);
+
+    await expect(page.locator('.study-card__body')).toBeVisible();
+    await expectNoSidewaysScroll(page);
+    const media = await page.locator('.study-card__media').boundingBox();
+    const meta = await page.locator('.study-card__meta').boundingBox();
+    if (!media || !meta) throw new Error('study card not laid out');
+    expect(meta.y).toBeGreaterThanOrEqual(media.y + media.height - 1);
+    // The five-column history scrolls inside its own region.
+    const region = page.locator('.study-jobs');
+    await expect(region).toBeVisible();
+    await expect(region).toHaveAttribute('tabindex', '0');
+    expect(await region.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  });
+
+  test(`the case page fits at 320 px without any AI history (${lang})`, async ({ page }) => {
+    await mockXray(page, lang);
+    // Registered last, so it wins over the mocked run list.
+    await page.route(`**/api/v1/studies/${STUDY_ID}/predictions`, (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await page.goto(`/cases/${PATIENT_ID}`);
+
+    await expect(page.locator('.study-card__body')).toBeVisible();
+    await expectNoSidewaysScroll(page);
+  });
+}

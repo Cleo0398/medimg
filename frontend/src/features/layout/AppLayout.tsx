@@ -140,7 +140,7 @@ export default function AppLayout() {
             <Typography.Text type="secondary" className="app-header__tagline">
               {t('common.appTagline')}
             </Typography.Text>
-            <Space size="middle">
+            <Space size="middle" wrap className="app-header__actions">
               <LanguageSwitch />
               <Dropdown menu={{ items: accountItems, onClick: onAccountClick }} trigger={['click']}>
                 <Button

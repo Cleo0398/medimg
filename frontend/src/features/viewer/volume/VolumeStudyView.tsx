@@ -1,4 +1,4 @@
-import { Alert, Badge, Empty, Tabs, Tag, Tooltip } from 'antd';
+import { Alert, Badge, Empty, Grid, Tabs, Tag, Tooltip } from 'antd';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { hasHounsfieldUnits, type PredictionDto, type SeriesDto } from '@/api/types';
@@ -141,6 +141,24 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
     setSideTab('annotations');
   };
 
+  // On a narrow screen the tab bar has no room for the tags: they get a line of their own.
+  const narrow = Grid.useBreakpoint().sm === false;
+  const info = (
+    <span className="volume-tabs__info">
+      <Tag color="blue">{study.modality}</Tag>
+      <Tag>{study.bodyPart}</Tag>
+      {series?.dims && <Tag>{series.dims.join('×')}</Tag>}
+      {series?.spacing && (
+        <Tooltip title={series.spacingAssumed ? t('viewer.spacingAssumed') : undefined}>
+          <Tag color={series.spacingAssumed ? 'warning' : undefined}>
+            {series.spacing.map((v) => v.toFixed(2)).join(' × ')} mm
+            {series.spacingAssumed && ` (${t('viewer.spacingAssumedTag')})`}
+          </Tag>
+        </Tooltip>
+      )}
+    </span>
+  );
+
   const show3d = hounsfield || structures.length > 0;
   const activeTab: VolumeTab = show3d ? tab : 'mpr';
 
@@ -183,25 +201,12 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
             title={t('viewer.spacingAssumed')}
           />
         )}
+        {narrow && info}
         <Tabs
           className="volume-tabs"
           activeKey={activeTab}
           onChange={(key) => setTab(key as VolumeTab)}
-          tabBarExtraContent={
-            <span className="volume-tabs__info">
-              <Tag color="blue">{study.modality}</Tag>
-              <Tag>{study.bodyPart}</Tag>
-              {series?.dims && <Tag>{series.dims.join('×')}</Tag>}
-              {series?.spacing && (
-                <Tooltip title={series.spacingAssumed ? t('viewer.spacingAssumed') : undefined}>
-                  <Tag color={series.spacingAssumed ? 'warning' : undefined}>
-                    {series.spacing.map((v) => v.toFixed(2)).join(' × ')} mm
-                    {series.spacingAssumed && ` (${t('viewer.spacingAssumedTag')})`}
-                  </Tag>
-                </Tooltip>
-              )}
-            </span>
-          }
+          tabBarExtraContent={narrow ? undefined : info}
           items={[
             {
               key: 'mpr',

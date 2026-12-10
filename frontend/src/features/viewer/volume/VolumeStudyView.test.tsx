@@ -84,6 +84,55 @@ describe('VolumeStudyView', () => {
     expect(labelmap?.hidden).toEqual([]);
   });
 
+  it('names each tool switch with a tooltip, so a narrow screen can show only the icon', async () => {
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+
+    // The icon adds its own name in front of the label, so match the end.
+    for (const name of [/Crosshairs$/, /Window\/Level$/, /Pan$/, /Zoom$/]) {
+      expect(screen.getByRole('radio', { name })).toBeInTheDocument();
+    }
+    await user.hover(screen.getByText('Crosshairs'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Crosshairs');
+  });
+
+  it('puts the series tags on their own line above the tabs on a narrow screen', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const info = await screen.findByText('CT');
+    const tags = info.closest('.volume-tabs__info');
+    expect(tags).toBeInTheDocument();
+    expect(tags?.closest('.ant-tabs-nav')).toBeNull();
+    expect(tags?.closest('.volume-tabs')).toBeNull();
+  });
+
+  it('keeps the series tags in the tab bar on a wide screen', async () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: (query: string) => ({
+        matches: true,
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      }),
+    });
+    try {
+      serve();
+      await renderVolumeViewer();
+
+      const info = await screen.findByText('CT');
+      expect(info.closest('.volume-tabs__info')?.closest('.ant-tabs-nav')).not.toBeNull();
+    } finally {
+      if (original) Object.defineProperty(window, 'matchMedia', original);
+    }
+  });
+
   it('applies W/L presets, the tool choice and the overlay opacity', async () => {
     const user = userEvent.setup();
     serve();
@@ -231,6 +280,21 @@ describe('VolumeStudyView', () => {
     expect(loadedLabelmaps(engine)).toEqual([]);
     // Structures are still listed (and flagged as 3D only).
     expect(screen.getByRole('button', { name: 'Show/hide Liver' })).toBeInTheDocument();
+  });
+
+  it('shows the full name of a structure in a tooltip, while the row cuts it', async () => {
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+
+    const row = await screen.findByTestId('structure-liver');
+    const label = within(row).getByText('Liver');
+    expect(label).toHaveClass('structure-row__label');
+    await user.hover(label);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Liver');
+    // The row's buttons keep their names.
+    expect(within(row).getByLabelText('Colour of Liver')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Show/hide Liver' })).toBeInTheDocument();
   });
 
   it('shows clipping sliders over the mesh bounds and passes the planes to the scene', async () => {
