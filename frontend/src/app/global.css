@@ -1302,8 +1302,8 @@ body {
 }
 
 /* A label wraps between words only; a single word wider than the column is cut with an ellipsis. */
-.findings__label-col,
-.jobs__top-col {
+.ant-table-wrapper .ant-table-tbody > tr > td.findings__label-col,
+.ant-table-wrapper .ant-table-tbody > tr > td.jobs__top-col {
   overflow-wrap: normal;
   word-break: normal;
   hyphens: manual;

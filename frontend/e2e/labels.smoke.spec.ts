@@ -205,6 +205,18 @@ function brokenWords(page: Page, selector: string): Promise<string[]> {
   }, selector);
 }
 
+/** The distinct computed `overflow-wrap` values of the matched elements. */
+function wrapValues(page: Page, selector: string): Promise<string[]> {
+  return page.evaluate(
+    (css) => [
+      ...new Set(
+        [...document.querySelectorAll(css)].map((el) => getComputedStyle(el).overflowWrap),
+      ),
+    ],
+    selector,
+  );
+}
+
 const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
@@ -226,6 +238,8 @@ for (const lang of ['vi', 'en'] as const) {
         els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent),
       );
       expect(cut).toEqual([]);
+      // The table cell must not set `break-word`: the labels would inherit it.
+      expect(await wrapValues(page, '.findings__label-col .finding-label')).toEqual(['normal']);
       expect(await noSidewaysScroll(page)).toBe(true);
     });
 
@@ -238,6 +252,7 @@ for (const lang of ['vi', 'en'] as const) {
 
       await expect(page.locator('.jobs__top-col').nth(1)).toBeVisible();
       expect(await brokenWords(page, '.jobs__top-col')).toEqual([]);
+      expect(await wrapValues(page, 'td.jobs__top-col')).toEqual(['normal']);
       expect(await noSidewaysScroll(page)).toBe(true);
     });
   }
