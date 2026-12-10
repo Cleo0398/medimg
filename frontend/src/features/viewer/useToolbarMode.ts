@@ -121,7 +121,9 @@ export function useToolbarMode(
     if (target === 'more') moreRef.current?.focus();
     else if (target === 'group')
       groupRef.current
-        ?.querySelector<HTMLElement>('button, input:not([type="hidden"]), [role="combobox"]')
+        ?.querySelector<HTMLElement>(
+          'button:not([disabled]), input:not([type="hidden"]):not([disabled]), [role="combobox"]',
+        )
         ?.focus();
   }, [level]);
 
