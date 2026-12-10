@@ -54,3 +54,19 @@ export function toolbarMode(
   }
   return ladder[index] ?? first;
 }
+
+/**
+ * Notes the width `level` needed. A layout never needs more than the one above it, so a wider
+ * reading than that (a layout that is not really narrower) is held to the upper one's need and the
+ * ladder cannot send the toolbar up and down between two rungs.
+ */
+export function recordNeed(
+  needed: NeededWidths,
+  ladder: readonly ToolbarLevel[],
+  level: ToolbarLevel,
+  width: number,
+): NeededWidths {
+  const above = ladder[ladder.indexOf(level) - 1];
+  const cap = above ? needed[above] : undefined;
+  return { ...needed, [level]: cap === undefined ? width : Math.min(width, cap) };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HYSTERESIS, ladderFor, toolbarMode, type ToolbarLevel } from './toolbarMode';
+import { HYSTERESIS, ladderFor, recordNeed, toolbarMode, type ToolbarLevel } from './toolbarMode';
 
 const PLAIN = ladderFor(false);
 const WITH_PRESETS = ladderFor(true);
@@ -64,5 +64,17 @@ describe('toolbarMode', () => {
 
   it('stays put when a layout above has never been measured', () => {
     expect(toolbarMode(1200, { more: 480 }, 'more', PLAIN)).toBe('more');
+  });
+});
+
+describe('recordNeed', () => {
+  it('remembers the width a layout needed', () => {
+    expect(recordNeed({}, PLAIN, 'inline', 800)).toEqual({ inline: 800 });
+  });
+
+  it('never lets a layout need more than the one above it, so the ladder only narrows', () => {
+    expect(recordNeed({ inline: 700 }, PLAIN, 'more', 900)).toEqual({ inline: 700, more: 700 });
+    const needed = recordNeed({ inline: 760, compact: 650 }, WITH_PRESETS, 'more', 800);
+    expect(needed.more).toBeLessThanOrEqual(needed.compact ?? Infinity);
   });
 });

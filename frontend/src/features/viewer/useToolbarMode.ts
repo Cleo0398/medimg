@@ -1,5 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { ladderFor, toolbarMode, type NeededWidths, type ToolbarLevel } from './toolbarMode';
+import {
+  ladderFor,
+  recordNeed,
+  toolbarMode,
+  type NeededWidths,
+  type ToolbarLevel,
+} from './toolbarMode';
 
 /**
  * Layout of a toolbar from what fits (see `toolbarMode`). After every render, before the browser
@@ -63,7 +69,7 @@ export function useToolbarMode(
     const width = el.clientWidth;
     if (width <= 0) return;
     if (el.scrollWidth > width && current.current !== 'wrap') {
-      needed.current = { ...needed.current, [current.current]: el.scrollWidth };
+      needed.current = recordNeed(needed.current, ladder, current.current, el.scrollWidth);
     }
     change(toolbarMode(width, needed.current, current.current, ladder));
   }, [toolbarRef, resetKey, ladder, change]);
@@ -130,7 +136,8 @@ export function useToolbarMode(
   return {
     mode: level === 'compact' ? ('inline' as const) : level,
     level,
-    presetsSelect: level === 'compact',
+    // The wide switch is only for the widest layout; every narrower one has the Select.
+    presetsSelect: hasPresets && level !== 'inline',
     groupRef,
     moreRef,
   };

@@ -278,6 +278,17 @@ describe('VolumeStudyView toolbar', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('keeps the presets in the Select when the toolbar wraps, never the wide switch', async () => {
+    size = stubToolbarSize(300, { inline: 760, compact: 650, more: 400 });
+    serve();
+    await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(toolbar).toHaveClass('viewer-toolbar--wrap');
+    expect(within(toolbar).getByRole('combobox', { name: 'CT window presets' })).toBeVisible();
+    expect(within(toolbar).queryByRole('radio', { name: 'Bone' })).not.toBeInTheDocument();
+  });
+
   it('moves the presets and reset into a More tools menu when the row is narrow', async () => {
     const user = userEvent.setup();
     size = stubToolbarSize(500, { inline: 760, compact: 650, more: 400 });
