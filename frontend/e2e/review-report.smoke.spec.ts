@@ -213,7 +213,7 @@ async function mockBackend(page: Page): Promise<Recorded> {
           language: body.language,
           clinicalInfo: '',
           technique: `DX chest, ${SIZE}×${SIZE}, pixel spacing ${SPACING} mm.`,
-          findingsText: '- Cardiomegaly (AI, 87%), accepted.',
+          findingsText: '- Cardiomegaly (AI, score 0.87), accepted.',
           impression: '',
           author: userRef,
           signedBy: null,
@@ -468,7 +468,9 @@ test('annotate a DICOM X-ray, review a finding, report it with a key image and s
   await page.getByRole('button', { name: 'Open report' }).click();
   await expect(page).toHaveURL(new RegExp(`/studies/${STUDY_ID}/report$`));
   await expect(page.getByText('Draft, version 1')).toBeVisible();
-  await expect(page.getByLabel('Findings')).toHaveValue('- Cardiomegaly (AI, 87%), accepted.');
+  await expect(page.getByLabel('Findings')).toHaveValue(
+    '- Cardiomegaly (AI, score 0.87), accepted.',
+  );
   const keyImg = page.getByRole('img', { name: 'DX CHEST – Length 2' });
   await expect
     .poll(() => keyImg.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0))

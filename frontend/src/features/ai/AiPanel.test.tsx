@@ -396,6 +396,20 @@ describe('AiPanel', () => {
       expect(help).toHaveAttribute('aria-describedby', tip.id);
     });
 
+    it('words the Score column and its help in Vietnamese', async () => {
+      serveDone();
+      await i18n.changeLanguage('vi');
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const header = await screen.findByRole('columnheader', { name: /Điểm/ });
+      expect(header).toHaveAccessibleName('Điểm Về điểm số');
+      const help = screen.getByRole('img', { name: 'Về điểm số' });
+      act(() => help.focus());
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(
+        'Điểm của mô hình, từ 0 đến 1. Khoảng 0,5 là ngưỡng vận hành của mô hình với từng phát hiện. Điểm số không phải là khả năng phát hiện đó có thật.',
+      );
+    });
+
     it('shows scores with two decimals, cut off, in the UI language', async () => {
       const [first] = donePrediction.findings;
       if (!first) throw new Error('fixture without findings');
