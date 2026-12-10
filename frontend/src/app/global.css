@@ -2034,4 +2034,33 @@ body {
     white-space: nowrap;
     border: 0;
   }
+
+  /* Toolbars wrap, the viewer grows with its content, pages lose some padding. */
+  .viewer-toolbar__opacity {
+    margin-left: 0;
+    flex: 1 1 100%;
+  }
+  .viewer-toolbar__info {
+    margin-left: 0;
+    min-width: 0;
+  }
+  .viewer-page__center {
+    height: auto;
+    min-height: 70vh;
+  }
+  .viewer-page__canvas {
+    min-height: 280px;
+  }
+  .mpr-view__grid {
+    min-height: 320px;
+  }
+  .viewer-page--loading {
+    padding: 12px;
+  }
+  .page {
+    padding: 12px;
+  }
+  .study-card__body {
+    flex-direction: column;
+  }
 }

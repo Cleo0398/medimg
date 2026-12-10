@@ -331,7 +331,7 @@ export function MprView({
           options={toolOptions}
         />
         {canAnnotate && (
-          <Space size={4} role="group" aria-label={t('annotations.tools')}>
+          <Space size={4} wrap role="group" aria-label={t('annotations.tools')}>
             {MPR_ANNOTATION_TOOLS.map((id) => (
               <Tooltip key={id} title={t(`viewer.mpr.measureHints.${id}`)}>
                 <Button
