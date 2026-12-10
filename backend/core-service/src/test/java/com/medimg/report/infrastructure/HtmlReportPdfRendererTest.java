@@ -89,7 +89,7 @@ class HtmlReportPdfRendererTest {
 
     private String text(ReportDocument document) throws IOException {
         try (PDDocument doc = Loader.loadPDF(renderer.render(document))) {
-            return new PDFTextStripper().getText(doc).replaceAll("\s+", " ");
+            return new PDFTextStripper().getText(doc).replaceAll("\\s+", " ");
         }
     }
 
