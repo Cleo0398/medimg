@@ -1,10 +1,141 @@
-import { screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { theme } from 'antd';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { AppProviders } from '@/app/AppProviders';
+import { createTestQueryClient } from '@/test/render';
+import { createMemoryRouter, Link, RouterProvider, useLocation } from 'react-router';
 import { useAuthStore } from '@/features/auth/authStore';
 import { admin, doctor, researcher, technician, tokens } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 import AppLayout from './AppLayout';
+import { useWorkspaceStore } from './workspaceStore';
+
+/** Records the path and the container colour of every render, to catch a frame in the wrong theme. */
+function makeProbe(seen: Array<[string, string]>) {
+  return function Probe({ to }: { to?: string }) {
+    const { pathname } = useLocation();
+    const { token } = theme.useToken();
+    seen.push([pathname, token.colorBgContainer]);
+    return (
+      <div data-testid="probe" data-bg={token.colorBgContainer}>
+        {to && <Link to={to}>go</Link>}
+      </div>
+    );
+  };
+}
+
+const DARK_BG = '#0d1620';
+const LIGHT_BG = '#ffffff';
+
+function renderRoutes(route: string, seen: Array<[string, string]> = []) {
+  const Probe = makeProbe(seen);
+  const router = createMemoryRouter(
+    [
+      {
+        element: <AppLayout />,
+        children: [
+          { path: 'studies/:studyId', element: <Probe to="/cases" /> },
+          { path: 'cases', element: <Probe to="/studies/s1" /> },
+        ],
+      },
+    ],
+    { initialEntries: [route] },
+  );
+  const result = render(
+    <AppProviders queryClient={createTestQueryClient()}>
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  return { ...result, router };
+}
+
+function sider() {
+  const el = document.querySelector('.ant-layout-sider');
+  if (!el) throw new Error('no sider');
+  return el;
+}
+
+describe('AppLayout viewer workspace', () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+
+  it('is dark on the viewer route and light elsewhere', async () => {
+    const user = userEvent.setup();
+    renderRoutes('/studies/s1');
+
+    expect(screen.getByTestId('probe')).toHaveAttribute('data-bg', DARK_BG);
+    expect(document.querySelector('.app-main--viewer')).toBeInTheDocument();
+    // The header sits inside the dark layout.
+    expect(document.querySelector('.app-header')?.closest('.app-main--viewer')).not.toBeNull();
+
+    await user.click(screen.getByRole('link', { name: 'go' }));
+    expect(screen.getByTestId('probe')).toHaveAttribute('data-bg', LIGHT_BG);
+    expect(document.querySelector('.app-main--viewer')).not.toBeInTheDocument();
+  });
+
+  it('never renders the cases page in the dark theme when leaving the viewer', async () => {
+    const user = userEvent.setup();
+    const seen: Array<[string, string]> = [];
+    renderRoutes('/studies/s1', seen);
+
+    await user.click(screen.getByRole('link', { name: 'go' }));
+
+    expect(seen.some(([path]) => path === '/cases')).toBe(true);
+    expect(seen.filter(([path, bg]) => path === '/cases' && bg === DARK_BG)).toEqual([]);
+  });
+
+  it('folds the navigation on the viewer, opens it from its trigger and folds it again after a visit elsewhere', async () => {
+    const user = userEvent.setup();
+    renderRoutes('/studies/s1');
+
+    expect(sider()).toHaveClass('ant-layout-sider-collapsed');
+    const expand = screen.getByRole('button', { name: 'Expand menu' });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(expand);
+    expect(sider()).not.toHaveClass('ant-layout-sider-collapsed');
+    const collapse = screen.getByRole('button', { name: 'Collapse menu' });
+    expect(collapse).toHaveAttribute('aria-expanded', 'true');
+
+    // Outside the viewer the navigation is open and has no trigger.
+    await user.click(screen.getByRole('link', { name: 'go' }));
+    expect(sider()).not.toHaveClass('ant-layout-sider-collapsed');
+    expect(
+      screen.queryByRole('button', { name: /(Expand|Collapse) menu/ }),
+    ).not.toBeInTheDocument();
+
+    // Back on the viewer it is folded again: the open state was reset.
+    await user.click(screen.getByRole('link', { name: 'go' }));
+    expect(sider()).toHaveClass('ant-layout-sider-collapsed');
+    expect(screen.getByRole('button', { name: 'Expand menu' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
+  it('keeps the navigation open on a page that is not the viewer', () => {
+    renderRoutes('/cases');
+
+    expect(sider()).not.toHaveClass('ant-layout-sider-collapsed');
+    expect(
+      screen.queryByRole('button', { name: /(Expand|Collapse) menu/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('probe')).toHaveAttribute('data-bg', LIGHT_BG);
+  });
+
+  it('names a folded item in a tooltip', async () => {
+    const user = userEvent.setup();
+    renderRoutes('/studies/s1');
+
+    const [, cases] = screen.getAllByRole('menuitem');
+    if (!cases) throw new Error('no menu item');
+    await user.hover(cases);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Cases');
+  });
+});
 
 describe('AppLayout', () => {
   it("keeps the user's name in the account button", () => {

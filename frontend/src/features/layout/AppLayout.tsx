@@ -3,6 +3,8 @@ import {
   AuditOutlined,
   CloudUploadOutlined,
   DashboardOutlined,
+  DoubleLeftOutlined,
+  DoubleRightOutlined,
   DownOutlined,
   ExperimentOutlined,
   FundProjectionScreenOutlined,
@@ -15,7 +17,9 @@ import {
 } from '@ant-design/icons';
 import {
   Avatar,
+  App as AntApp,
   Button,
+  ConfigProvider,
   Dropdown,
   Layout,
   Menu,
@@ -25,16 +29,18 @@ import {
   Typography,
   type MenuProps,
 } from 'antd';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, Outlet, useLocation, useNavigate } from 'react-router';
+import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router';
 import { primaryRole, selectPasswordChangeRequired, useAuthStore } from '@/features/auth/authStore';
 import { useCan, type Permission } from '@/features/auth/permissions';
 import { CHANGE_PASSWORD_PATH, HOME_PATH } from '@/features/auth/redirects';
 import { useLogout } from '@/features/auth/session';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import type { Messages } from '@/i18n/locales/vi';
+import { NO_OVERRIDE, viewerTheme } from '@/app/viewerTheme';
 import { LanguageSwitch } from './LanguageSwitch';
+import { useWorkspaceStore } from './workspaceStore';
 
 interface NavItem {
   path: string;
@@ -79,6 +85,17 @@ export default function AppLayout() {
   const can = useCan();
   const role = primaryRole(user);
 
+  // The viewer is one dark workspace with its navigation folded; the report page is not part of it.
+  const isViewer = useMatch('/studies/:studyId') !== null;
+  const viewerNavOpen = useWorkspaceStore((s) => s.viewerNavOpen);
+  const setViewerNavOpen = useWorkspaceStore((s) => s.setViewerNavOpen);
+  const resetWorkspace = useWorkspaceStore((s) => s.resetWorkspace);
+  const [belowLg, setBelowLg] = useState(false);
+  const collapsed = belowLg || (isViewer && !viewerNavOpen);
+  useEffect(() => {
+    if (!isViewer) resetWorkspace();
+  }, [isViewer, resetWorkspace]);
+
   const navItems = mustChangePassword
     ? []
     : NAV_ITEMS.filter((i) => !i.permission || can(i.permission));
@@ -111,7 +128,15 @@ export default function AppLayout() {
     <Layout className="app-shell">
       <DemoBanner />
       <Layout className="app-shell__main">
-        <Layout.Sider className="app-sider" width={208} breakpoint="lg" collapsedWidth={64}>
+        <Layout.Sider
+          className="app-sider"
+          width={208}
+          breakpoint="lg"
+          collapsedWidth={64}
+          collapsed={collapsed}
+          onBreakpoint={setBelowLg}
+          trigger={null}
+        >
           <Link to={HOME_PATH} className="app-sider__brand">
             <span className="brand-mark brand-mark--small" aria-hidden>
               <svg viewBox="0 0 32 32" width="22" height="22">
@@ -134,44 +159,64 @@ export default function AppLayout() {
             items={menuItems}
             onClick={({ key }) => void navigate(key)}
           />
+          {isViewer && !belowLg && (
+            <button
+              type="button"
+              className="app-sider__trigger"
+              aria-label={t(collapsed ? 'nav.expand' : 'nav.collapse')}
+              aria-expanded={!collapsed}
+              onClick={() => setViewerNavOpen(collapsed)}
+            >
+              {collapsed ? <DoubleRightOutlined /> : <DoubleLeftOutlined />}
+            </button>
+          )}
         </Layout.Sider>
-        <Layout>
-          <Layout.Header className="app-header">
-            <Typography.Text type="secondary" className="app-header__tagline">
-              {t('common.appTagline')}
-            </Typography.Text>
-            <Space size="middle" wrap className="app-header__actions">
-              <LanguageSwitch />
-              <Dropdown menu={{ items: accountItems, onClick: onAccountClick }} trigger={['click']}>
-                <Button
-                  type="text"
-                  className="app-header__account"
-                  aria-label={t('header.account')}
-                  title={t('header.account')}
-                >
-                  <Space size={8}>
-                    <Avatar size="small" icon={<UserOutlined />} />
-                    <span className="app-header__user">{user?.fullName ?? user?.username}</span>
-                    {role && <Tag color="cyan">{t(`roles.${role}`)}</Tag>}
-                    <DownOutlined />
-                  </Space>
-                </Button>
-              </Dropdown>
-              <Tooltip title={t('header.logout')}>
-                <Button
-                  icon={<LogoutOutlined />}
-                  aria-label={t('header.logout')}
-                  onClick={() => void logout()}
-                />
-              </Tooltip>
-            </Space>
-          </Layout.Header>
-          <Layout.Content className="app-content">
-            <ErrorBoundary resetKey={location.pathname}>
-              <Outlet />
-            </ErrorBoundary>
-          </Layout.Content>
-        </Layout>
+        {/* Same tree on every route: only the theme changes, so leaving the viewer never shows a
+            frame in the wrong theme, and nothing is remounted. */}
+        <ConfigProvider theme={isViewer ? viewerTheme : NO_OVERRIDE}>
+          <AntApp component={false}>
+            <Layout className={isViewer ? 'app-main app-main--viewer' : 'app-main'}>
+              <Layout.Header className="app-header">
+                <Typography.Text type="secondary" className="app-header__tagline">
+                  {t('common.appTagline')}
+                </Typography.Text>
+                <Space size="middle" wrap className="app-header__actions">
+                  <LanguageSwitch />
+                  <Dropdown
+                    menu={{ items: accountItems, onClick: onAccountClick }}
+                    trigger={['click']}
+                  >
+                    <Button
+                      type="text"
+                      className="app-header__account"
+                      aria-label={t('header.account')}
+                      title={t('header.account')}
+                    >
+                      <Space size={8}>
+                        <Avatar size="small" icon={<UserOutlined />} />
+                        <span className="app-header__user">{user?.fullName ?? user?.username}</span>
+                        {role && <Tag color="cyan">{t(`roles.${role}`)}</Tag>}
+                        <DownOutlined />
+                      </Space>
+                    </Button>
+                  </Dropdown>
+                  <Tooltip title={t('header.logout')}>
+                    <Button
+                      icon={<LogoutOutlined />}
+                      aria-label={t('header.logout')}
+                      onClick={() => void logout()}
+                    />
+                  </Tooltip>
+                </Space>
+              </Layout.Header>
+              <Layout.Content className="app-content">
+                <ErrorBoundary resetKey={location.pathname}>
+                  <Outlet />
+                </ErrorBoundary>
+              </Layout.Content>
+            </Layout>
+          </AntApp>
+        </ConfigProvider>
       </Layout>
     </Layout>
   );

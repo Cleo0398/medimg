@@ -145,6 +145,8 @@ export const en: Messages = {
     models: 'AI models',
     audit: 'Audit log',
     resources: 'Resources',
+    collapse: 'Collapse menu',
+    expand: 'Expand menu',
   },
   header: {
     language: 'Language',
