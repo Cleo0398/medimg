@@ -276,7 +276,9 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
                         disabled={!ready}
                         iconOnly={barLevel === 'compact'}
                         defaultCaption={[
-                          `${study.modality} ${study.bodyPart}`,
+                          [study.modality, hasText(study.bodyPart) ? study.bodyPart : '']
+                            .filter(Boolean)
+                            .join(' '),
                           t(`viewer.mpr.views.${active}`),
                           notes.selected?.name ?? '',
                         ]

@@ -116,7 +116,7 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
   };
 
   const keyImageCaption = [
-    `${study.modality} ${study.bodyPart}`,
+    [study.modality, hasText(study.bodyPart) ? study.bodyPart : ''].filter(Boolean).join(' '),
     visibleHeatmaps.length > 0
       ? t('reports.addImage.heatmaps', { labels: visibleHeatmaps.join(', ') })
       : '',
