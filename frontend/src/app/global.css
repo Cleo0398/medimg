@@ -2135,6 +2135,7 @@ body {
   .stack-table .finding-toggle.ant-btn {
     white-space: normal;
     height: auto;
+    min-height: 24px;
     max-width: 100%;
     min-width: 0;
     text-align: left;
@@ -2169,6 +2170,18 @@ body {
     -webkit-box-orient: vertical;
     overflow-wrap: normal;
     word-break: normal;
+  }
+  .structure-row__label {
+    text-overflow: ellipsis;
+  }
+  .stack-table .structure-name {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .stack-table .structure-name__text {
+    display: inline;
   }
   .structure-row__color {
     min-width: 24px;

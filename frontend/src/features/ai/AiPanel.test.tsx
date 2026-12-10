@@ -902,6 +902,25 @@ describe('AiPanel', () => {
       expect(details.querySelector('td.structures__volume-col')).toBeInTheDocument();
       expectTableRoles(within(details).getByRole('table'));
     });
+
+    it('shows the full name of a structure in a tooltip', async () => {
+      const user = userEvent.setup();
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([segModel])),
+        mock.get(`${API}/studies/${ctStudy.id}/predictions`, () =>
+          HttpResponse.json([segPrediction]),
+        ),
+        mock.get(`${API}/predictions/${SEG_JOB_ID}`, () => HttpResponse.json(segPrediction)),
+      );
+      renderWithProviders(<CtHarness initialJobId={SEG_JOB_ID} />);
+
+      const details = await screen.findByTestId('run-details');
+      const name = await within(details).findByText('Liver');
+      expect(name).toHaveClass('structure-name__text');
+      await user.hover(name);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Liver');
+    });
   });
 
   describe('model card link', () => {

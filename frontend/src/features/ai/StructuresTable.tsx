@@ -1,4 +1,4 @@
-import { Table } from 'antd';
+import { Table, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
@@ -53,7 +53,9 @@ export function StructuresTable({ studyId, findings, meshes }: StructuresTablePr
           {row.color && (
             <span className="structure-swatch" style={{ background: row.color }} aria-hidden />
           )}
-          {name(label)}
+          <Tooltip title={name(label)}>
+            <span className="structure-name__text">{name(label)}</span>
+          </Tooltip>
         </span>
       ),
     },

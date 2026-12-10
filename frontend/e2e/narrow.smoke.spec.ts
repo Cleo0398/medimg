@@ -6,7 +6,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { syntheticChestXray } from './fixtures/png';
-import { DIMS, generateSyntheticStudy, SPACING } from './fixtures/synthetic';
+import { DIMS, generateSyntheticStudy, LABELS, SPACING } from './fixtures/synthetic';
 
 test.use({ viewport: { width: 320, height: 720 } });
 
@@ -193,10 +193,22 @@ async function mockXray(page: Page, lang: Lang) {
   );
 }
 
+const CT_JOB_ID = '57575757-5757-4757-8757-575757575757';
+/** A finished run on another series: the AI tab lists it with the plain structures table. */
+const CT_OTHER_JOB_ID = '58585858-5858-4858-8858-585858585858';
+/** One word with no space and no known translation, so the table has to cut it. */
+const LONG_STRUCTURE = 'Unnamedstructurewithaverylongsinglename';
+
 async function mockCt(page: Page, lang: Lang) {
   const synthetic = generateSyntheticStudy();
   const base = `/medimg/studies/${CT_STUDY_ID}/series/${CT_SERIES_ID}`;
-  const files = new Map<string, Buffer>([[`${base}/volume.nii.gz`, synthetic.volume]]);
+  const files = new Map<string, Buffer>([
+    [`${base}/volume.nii.gz`, synthetic.volume],
+    [`/medimg/predictions/${CT_JOB_ID}/1/segmentation.nii.gz`, synthetic.segmentation],
+    ...synthetic.structures.map(
+      (st) => [`/medimg/predictions/${CT_JOB_ID}/1/meshes/${st.label}.glb`, st.glb] as const,
+    ),
+  ]);
   const study = {
     id: CT_STUDY_ID,
     patientId: PATIENT_ID,
@@ -219,17 +231,64 @@ async function mockCt(page: Page, lang: Lang) {
       },
     ],
   };
+  const run = (jobId: string, seriesId: string, structures: typeof synthetic.structures) => ({
+    jobId,
+    studyId: CT_STUDY_ID,
+    seriesId,
+    status: 'DONE',
+    progress: 100,
+    attempt: 1,
+    model: { code: 'ct-totalseg', version: '2.18.0-fast' },
+    inferenceMs: 61_000,
+    error: null,
+    queuedAt: '2026-11-25T08:10:00Z',
+    finishedAt: '2026-11-25T08:11:01Z',
+    params: {},
+    findings: structures.map((st, n) => ({
+      ...finding(`c${n}`, st.label, 0),
+      confidence: null,
+      volumeMl: st.volumeMl,
+    })),
+    artifacts: {
+      heatmaps: {},
+      segmentation: `/medimg/predictions/${jobId}/1/segmentation.nii.gz?${SIGNED}`,
+      meshes: structures.map((st) => ({
+        label: st.label,
+        color: st.color,
+        url: `/medimg/predictions/${jobId}/1/meshes/${st.label}.glb?${SIGNED}`,
+        triangles: 12,
+        volumeMl: st.volumeMl,
+        centroid: st.centroid,
+      })),
+    },
+    inputCheck: null,
+  });
+  const drawn = run(CT_JOB_ID, CT_SERIES_ID, synthetic.structures);
+  const [first] = synthetic.structures;
+  if (!first) throw new Error('fixture without structures');
+  const other = run(CT_OTHER_JOB_ID, 'other-series', [{ ...first, label: LONG_STRUCTURE }]);
   await serve(
     page,
     lang,
     {
       ...authApi,
       [`GET /api/v1/studies/${CT_STUDY_ID}`]: study,
-      [`GET /api/v1/studies/${CT_STUDY_ID}/predictions`]: [],
+      [`GET /api/v1/studies/${CT_STUDY_ID}/predictions`]: [drawn, other],
+      [`GET /api/v1/predictions/${CT_JOB_ID}`]: drawn,
+      [`GET /api/v1/predictions/${CT_OTHER_JOB_ID}`]: other,
       [`GET /api/v1/studies/${CT_STUDY_ID}/findings`]: [],
       [`GET /api/v1/studies/${CT_STUDY_ID}/annotations`]: [],
       [`GET /api/v1/studies/${CT_STUDY_ID}/reports`]: [],
-      'GET /api/v1/models': [],
+      'GET /api/v1/models': [
+        {
+          id: 'm1',
+          code: 'ct-totalseg',
+          version: '2.18.0-fast',
+          name: 'CT organ segmentation',
+          task: 'SEGMENTATION_3D',
+          labels: LABELS,
+        },
+      ],
     },
     files,
   );
@@ -272,6 +331,10 @@ for (const lang of ['en', 'vi'] as const) {
     await long.hover();
     await expect(page.getByRole('tooltip')).toContainText(LONG_WORD);
 
+    // The heatmap toggle keeps a touch target of at least 24 px.
+    const toggle = await page.locator('.finding-toggle').first().boundingBox();
+    expect(toggle?.height ?? 0).toBeGreaterThanOrEqual(24);
+
     // The score help stays on screen and in the tab order.
     const help = page.getByRole('img', { name: copy.help });
     await expect(help).toBeVisible();
@@ -294,11 +357,48 @@ for (const lang of ['en', 'vi'] as const) {
     await expectNoSidewaysScroll(page);
   });
 
-  test(`the CT viewer keeps its tool switch and no sideways scroll (${lang})`, async ({ page }) => {
+  test(`the CT viewer and its structure list fit at 320 px (${lang})`, async ({ page }) => {
     await mockCt(page, lang);
     await page.goto(`/studies/${CT_STUDY_ID}`);
 
     await expect(page.getByRole('radio', { name: copy.cross })).toBeVisible();
+    // Loaded: the crosshair readout prints its LPS position.
+    await expect(page.getByTestId('mpr-crosshair')).toContainText(/LPS/, { timeout: 60_000 });
+    await expectNoSidewaysScroll(page);
+
+    // The views keep a usable height.
+    const viewports = page.locator('.mpr-view__viewport');
+    await expect(viewports).toHaveCount(3);
+    for (const view of await viewports.all()) {
+      const box = await view.boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThan(100);
+    }
+
+    // The structure list: names fit their rows and take at most two lines.
+    const labels = page.locator('.structure-row__label');
+    await expect(labels.first()).toBeVisible();
+    for (const label of await labels.all()) {
+      const fit = await label.evaluate((el) => {
+        const line = Number.parseFloat(getComputedStyle(el).lineHeight) || 20;
+        return {
+          fits: el.scrollWidth <= el.clientWidth,
+          lines: el.getBoundingClientRect().height / line,
+        };
+      });
+      expect(fit.fits).toBe(true);
+      expect(fit.lines).toBeLessThanOrEqual(2.2);
+    }
+  });
+
+  test(`the structures table cuts a long name at 320 px (${lang})`, async ({ page }) => {
+    await mockCt(page, lang);
+    await page.goto(`/studies/${CT_STUDY_ID}?job=${CT_OTHER_JOB_ID}`);
+
+    const cell = page.locator('td.structures__name-col').first();
+    await expect(cell).toContainText(LONG_STRUCTURE);
+    for (const name of await page.locator('td.structures__name-col').all()) {
+      expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
     await expectNoSidewaysScroll(page);
   });
 
