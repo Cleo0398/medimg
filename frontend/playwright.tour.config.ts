@@ -5,7 +5,9 @@ import { defineConfig, devices } from '@playwright/test';
  * sample cases, and saves the README pictures and the clip of the 3D view to `TOUR_OUT`. It runs
  * only in its own CI workflow, never with `npm run e2e` or `npm run e2e:stack`.
  *
- * Needs `E2E_DEMO_PASSWORD` (the demo users' password) and `TOUR_OUT` (an absolute folder);
+ * Needs `E2E_DEMO_PASSWORD` (the demo users' password), `TOUR_OUT` (an absolute folder) and
+ * `TOUR_REVIEW_OUT` (an absolute folder for the Vietnamese review screens, kept apart from the
+ * README set);
  * `E2E_BASE_URL` points at the web container (default http://localhost:8088).
  *
  * Everything that changes how a page looks is fixed here: size, language, time zone (the
