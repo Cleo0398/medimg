@@ -316,7 +316,7 @@ test.describe.serial('README screenshot tour', () => {
   });
 });
 
-test('vi screens at 1280', async ({ browser }) => {
+test('vi screens at 1440 and 1280', async ({ browser }) => {
   test.setTimeout(300_000);
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 },
@@ -346,19 +346,27 @@ test('vi screens at 1280', async ({ browser }) => {
     await expect(viPage.locator('.findings__label-col .finding-label').first()).toBeVisible({
       timeout: 60_000,
     });
-    await shot(viPage, 'vi-xray-viewer', viProblems, {}, reviewDir);
+    await shot(viPage, 'vi-xray-viewer-1280', viProblems, {}, reviewDir);
+
+    await viPage.setViewportSize({ width: 1440, height: 900 });
+    await shot(viPage, 'vi-xray-viewer-1440', viProblems, {}, reviewDir);
 
     // A dialog opened from the viewer, shot while open and closed without saving.
     await viPage.getByTestId('manual-findings').getByRole('button').first().click();
     const dialog = viPage.getByRole('dialog');
     await expect(dialog).toBeVisible();
-    await shot(viPage, 'vi-viewer-dialog', viProblems, {}, reviewDir);
+    await shot(viPage, 'vi-dark-modal', viProblems, {}, reviewDir);
     await viPage.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
 
-    // The same viewer at 1440 x 900.
-    await viPage.setViewportSize({ width: 1440, height: 900 });
-    await shot(viPage, 'vi-xray-viewer-1440', viProblems, {}, reviewDir);
+    // The toolbar at 1150: the view actions are in the More tools menu.
+    await viPage.setViewportSize({ width: 1150, height: 800 });
+    const more = viPage.getByRole('button', { name: 'Thêm công cụ' });
+    await more.click();
+    await expect(viPage.getByRole('menu')).toBeVisible();
+    await shot(viPage, 'vi-more-tools-1150', viProblems, {}, reviewDir);
+    await viPage.keyboard.press('Escape');
+    await expect(viPage.getByRole('menu')).toBeHidden();
     await viPage.setViewportSize({ width: 1280, height: 800 });
 
     // The CT sample in the MPR, with the crosshair on the liver.
@@ -374,7 +382,7 @@ test('vi screens at 1280', async ({ browser }) => {
       .click();
     await expect(viPage.getByTestId('mpr-crosshair')).toBeVisible();
     await viPage.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
-    await shot(viPage, 'vi-ct-mpr', viProblems, {}, reviewDir);
+    await shot(viPage, 'vi-ct-mpr-1280', viProblems, {}, reviewDir);
     await viPage.setViewportSize({ width: 1440, height: 900 });
     await shot(viPage, 'vi-ct-mpr-1440', viProblems, {}, reviewDir);
     expect(viProblems).toEqual([]);
