@@ -27,6 +27,7 @@ import {
   study,
   tokens,
 } from '@/test/fixtures';
+import { vi as viMessages } from '@/i18n/locales/vi';
 import { API, server } from '@/test/server';
 import { AiPanel } from './AiPanel';
 import { PREDICTION_POLL_MS, PREDICTION_REREAD_MS } from './usePredictionLive';
@@ -166,7 +167,7 @@ describe('AiPanel', () => {
     // done event
     act(() => handlers?.onDone(donePrediction));
     expect(await screen.findByText('Findings')).toBeInTheDocument();
-    expect(rowLabels()).toEqual(['Cardiomegaly', 'Effusion', 'Atelectasis']);
+    expect(rowLabels()).toEqual(['Cardiomegaly', 'Pleural effusion', 'Atelectasis']);
     expect(screen.getByText('Vertical line = threshold 0.50')).toBeInTheDocument();
     expect(screen.getAllByTestId('threshold-line')[0]).toHaveStyle({ left: '50%' });
     expect(screen.getByText('0.87')).toBeInTheDocument();
@@ -175,7 +176,9 @@ describe('AiPanel', () => {
     // Only labels with a heatmap are toggles.
     const toggle = screen.getByRole('button', { name: /^eye.* Cardiomegaly$/ });
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.queryByRole('button', { name: /^eye.* Effusion$/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /^eye.* Pleural effusion$/ }),
+    ).not.toBeInTheDocument();
     await user.click(toggle);
     expect(screen.getByTestId('visible-heatmaps')).toHaveTextContent('Cardiomegaly');
     expect(screen.getByRole('button', { name: /^eye.* Cardiomegaly$/ })).toHaveAttribute(
@@ -362,7 +365,7 @@ describe('AiPanel', () => {
     expect(await screen.findByText('Vertical line = threshold 0.30')).toBeInTheDocument();
     expect(screen.getAllByTestId('threshold-line')[0]).toHaveStyle({ left: '30%' });
 
-    await user.hover(screen.getByText('Effusion'));
+    await user.hover(screen.getByText('Pleural effusion'));
     expect(
       await screen.findByText('No heatmap (only generated for findings at or above the threshold)'),
     ).toBeInTheDocument();
@@ -793,7 +796,7 @@ describe('AiPanel', () => {
       renderWithProviders(<Harness initialJobId={JOB_ID} />);
 
       const details = await screen.findByTestId('run-details');
-      await within(details).findByText('Effusion');
+      await within(details).findByText('Pleural effusion');
       expect(details.querySelector('.ant-table-wrapper.stack-table')).toBeInTheDocument();
       const header = screen.getByRole('columnheader', { name: /Score/ });
       expect(header).toHaveClass('findings__score-col');
@@ -807,7 +810,7 @@ describe('AiPanel', () => {
       const toggle = await screen.findByRole('button', { name: /^eye.* Cardiomegaly$/ });
       expect(toggle).toHaveAttribute('aria-pressed', 'false');
       expect(within(toggle).getByText('Cardiomegaly')).toHaveClass('finding-label');
-      expect(screen.getByText('Effusion')).toHaveClass('finding-label');
+      expect(screen.getByText('Pleural effusion')).toHaveClass('finding-label');
     });
 
     it('shows the full label above the hint in the tooltip', async () => {
@@ -822,9 +825,9 @@ describe('AiPanel', () => {
       await user.unhover(screen.getByRole('button', { name: /^eye.* Cardiomegaly$/ }));
       await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
 
-      await user.hover(screen.getByText('Effusion'));
+      await user.hover(screen.getByText('Pleural effusion'));
       tip = await screen.findByRole('tooltip');
-      expect(tip.querySelector('.finding-tip__label')).toHaveTextContent('Effusion');
+      expect(tip.querySelector('.finding-tip__label')).toHaveTextContent('Pleural effusion');
       expect(tip).toHaveTextContent('No heatmap');
     });
 
@@ -833,7 +836,7 @@ describe('AiPanel', () => {
       renderWithProviders(<Harness initialJobId={JOB_ID} />);
 
       const table = await screen.findByRole('table');
-      await within(table).findByText('Effusion');
+      await within(table).findByText('Pleural effusion');
       expectTableRoles(table);
       expect(table.querySelectorAll('th')).toHaveLength(3);
       expect(table.querySelectorAll('tbody tr')).toHaveLength(3);
@@ -858,7 +861,7 @@ describe('AiPanel', () => {
       );
       renderWithProviders(<Harness initialJobId={JOB_ID} />);
 
-      await screen.findByText('Effusion');
+      await screen.findByText('Pleural effusion');
       await user.click(screen.getByRole('checkbox', { name: 'Unreviewed only' }));
       const empty = await screen.findByText('Everything has been reviewed');
       expect(empty.closest('tr')).toHaveClass('ant-table-placeholder');
@@ -920,6 +923,80 @@ describe('AiPanel', () => {
       expect(name).toHaveClass('structure-name__text');
       await user.hover(name);
       expect(await screen.findByRole('tooltip')).toHaveTextContent('Liver');
+    });
+  });
+
+  describe('label names', () => {
+    function serveDone() {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+        mock.get(`${API}/predictions/${JOB_ID}`, () => HttpResponse.json(donePrediction)),
+      );
+    }
+
+    afterEach(async () => {
+      await i18n.changeLanguage('en');
+    });
+
+    it('shows the Vietnamese name, with the model label and the hint in the tooltip', async () => {
+      const user = userEvent.setup();
+      serveDone();
+      await i18n.changeLanguage('vi');
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const toggle = await screen.findByRole('button', { name: /^eye.* Bóng tim to$/ });
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      expect(toggle.closest('td')).toHaveClass('findings__label-col');
+      await user.hover(toggle);
+      const tip = await screen.findByRole('tooltip');
+      const first = tip.querySelector('.finding-tip__label');
+      const lines = Array.from(first?.parentElement?.children ?? []).map((d) => d.textContent);
+      expect(lines).toEqual([
+        'Bóng tim to',
+        'Tên trong mô hình: Cardiomegaly',
+        viMessages.ai.toggleHeatmap,
+      ]);
+    });
+
+    it('names the review buttons with the display name', async () => {
+      serveDone();
+      await i18n.changeLanguage('vi');
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(
+        await screen.findByRole('button', { name: 'Chấp nhận Bóng tim to' }),
+      ).toBeInTheDocument();
+    });
+
+    it('adds no model line when the English name is the model label', async () => {
+      const user = userEvent.setup();
+      serveDone();
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      await user.hover(await screen.findByRole('button', { name: /^eye.* Cardiomegaly$/ }));
+      const tip = await screen.findByRole('tooltip');
+      expect(tip.querySelector('.finding-tip__model')).toBeNull();
+      expect(tip).toHaveTextContent('Toggle heatmap');
+    });
+
+    it('names Effusion "Pleural effusion" and opens the model line on keyboard focus', async () => {
+      serveDone();
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const label = await screen.findByText('Pleural effusion');
+      expect(label).toHaveClass('finding-label');
+      expect(label).toHaveAttribute('tabindex', '0');
+      act(() => label.focus());
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Model label: Effusion');
+    });
+
+    it('does not make a label a tab stop when it has no model line', async () => {
+      serveDone();
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByText('Atelectasis')).not.toHaveAttribute('tabindex');
     });
   });
 
@@ -1047,7 +1124,7 @@ describe('AiPanel', () => {
       const table = within(details).getByRole('table');
       expect(box.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(box.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(rowLabels()).toEqual(['Cardiomegaly', 'Effusion', 'Atelectasis']);
+      expect(rowLabels()).toEqual(['Cardiomegaly', 'Pleural effusion', 'Atelectasis']);
       expect(screen.getByText('AI output is for research reference only.')).toBeInTheDocument();
 
       // A heatmap toggle does not remove or replace the box.
