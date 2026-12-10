@@ -379,6 +379,9 @@ export const en: Messages = {
     },
   },
   viewer: {
+    panel: { hide: 'Hide AI panel', show: 'Show AI panel' },
+    moreTools: 'More tools',
+    groups: { navigate: 'Navigate', view: 'View' },
     series: 'Series',
     noSeries: 'This study has no images',
     tools: {
@@ -420,6 +423,11 @@ export const en: Messages = {
         axial: 'Axial view',
         coronal: 'Coronal view',
         sagittal: 'Sagittal view',
+      },
+      viewsShort: {
+        axial: 'Axial',
+        coronal: 'Coronal',
+        sagittal: 'Sagittal',
       },
       loading: 'Loading CT volume…',
       loadError: 'Could not load the CT volume',

@@ -348,7 +348,11 @@ async function boxOf(locator: Locator) {
 /** Picks a tool in the MPR toolbar: the measurement tools are icon buttons, the others a choice list. */
 async function selectTool(page: Page, name: string) {
   if (name === 'Length') await page.getByRole('button', { name, exact: true }).click();
-  else await page.getByText(name, { exact: true }).click();
+  else {
+    // The choice list shows icons; the name stays on its radio and in a tooltip.
+    const choice = page.getByRole('radio', { name: new RegExp(`${name}$`) });
+    await page.locator('label.ant-segmented-item', { has: choice }).click();
+  }
 }
 
 async function openMpr(page: Page) {

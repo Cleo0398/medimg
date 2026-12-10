@@ -2,6 +2,7 @@ import {
   AimOutlined,
   BorderOutlined,
   BulbOutlined,
+  CheckOutlined,
   ColumnWidthOutlined,
   DragOutlined,
   ExpandOutlined,
@@ -9,7 +10,7 @@ import {
   WarningOutlined,
   ZoomInOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Segmented, Slider, Space, Spin, Tooltip, Typography } from 'antd';
+import { Alert, Button, Segmented, Select, Spin, Tooltip, Typography } from 'antd';
 import {
   useEffect,
   useEffectEvent,
@@ -18,6 +19,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { Vec3 } from '@/api/types';
 import { formatPoint } from '@/shared/lib/format';
@@ -29,7 +31,11 @@ import {
   type CtPresetId,
   type CtWindow,
 } from '../../lib/ctWindow';
+import { MoreToolsButton } from '../../components/MoreToolsButton';
+import { OpacityControl } from '../../components/OpacityControl';
+import { ToolbarGroup } from '../../components/ToolbarGroup';
 import { toolOption } from '../../lib/toolOption';
+import { useToolbarMode } from '../../useToolbarMode';
 import { useVolumeBackends } from '../backends';
 import { artifactKey } from '../structures';
 import {
@@ -76,8 +82,13 @@ export interface MprViewProps {
   onAnnotationSelect?: (uid: string | null) => void;
   /** Delete / Backspace in a view: delete the highlighted measurement (when allowed). */
   onDeleteSelected?: () => void;
-  /** More toolbar buttons (e.g. "Add to report"), given a capture of the active view. */
-  toolbarExtra?: (context: MprToolbarContext) => ReactNode;
+  /**
+   * Report actions (e.g. "Add to report"), given a capture of the active view. They are drawn
+   * into `reportSlot`, an element of the viewer bar outside this component, so they need the
+   * engine's capture but not the toolbar's room.
+   */
+  reportActions?: (context: MprToolbarContext) => ReactNode;
+  reportSlot?: HTMLElement | null;
 }
 
 export interface MprToolbarContext {
@@ -130,7 +141,8 @@ export function MprView({
   onAnnotationRemove,
   onAnnotationSelect,
   onDeleteSelected,
-  toolbarExtra,
+  reportActions,
+  reportSlot = null,
 }: MprViewProps) {
   const { t, i18n } = useTranslation();
   const toolOptions = [
@@ -159,6 +171,11 @@ export function MprView({
   const [opacity, setOpacity] = useState(0.5);
   const [crosshair, setCrosshair] = useState<Vec3 | null>(null);
   const [active, setActive] = useState<MprOrientation>('axial');
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const { level, mode, presetsSelect, groupRef, moreRef } = useToolbarMode(toolbarRef, {
+    hasPresets: hounsfield,
+    resetKey: i18n.language,
+  });
 
   const ready = status === 'ready';
   const labelmapKey = labelmap ? artifactKey(labelmap.url) : null;
@@ -315,6 +332,14 @@ export function MprView({
   const overlayFailed =
     labelmapKey !== null && overlay.key === labelmapKey && overlay.state === 'error';
   const preset: CtPresetId | 'custom' = (ctWindow && matchPreset(ctWindow)) ?? 'custom';
+  const applyPreset = (id: CtPresetId | 'custom') => {
+    const next = CT_WINDOW_PRESETS.find((p) => p.id === id);
+    if (next) setCtWindow({ width: next.width, center: next.center });
+  };
+  const reset = () => {
+    if (defaultWindow) setCtWindow(defaultWindow);
+    engine?.reset();
+  };
   const refs: Record<MprOrientation, typeof axialRef> = {
     axial: axialRef,
     coronal: coronalRef,
@@ -323,15 +348,22 @@ export function MprView({
 
   return (
     <div className="mpr-view">
-      <div className="viewer-toolbar" role="toolbar" aria-label={t('viewer.mpr.toolbar')}>
-        <Segmented<MprTool>
-          className="viewer-tools"
-          value={effectiveTool}
-          onChange={setTool}
-          options={toolOptions}
-        />
+      <div
+        ref={toolbarRef}
+        className={`viewer-toolbar viewer-toolbar--${level}`}
+        role="toolbar"
+        aria-label={t('viewer.mpr.toolbar')}
+      >
+        <ToolbarGroup label={t('viewer.groups.navigate')}>
+          <Segmented<MprTool>
+            className="viewer-tools"
+            value={effectiveTool}
+            onChange={setTool}
+            options={toolOptions}
+          />
+        </ToolbarGroup>
         {canAnnotate && (
-          <Space size={4} wrap role="group" aria-label={t('annotations.tools')}>
+          <ToolbarGroup label={t('annotations.tools')}>
             {MPR_ANNOTATION_TOOLS.map((id) => (
               <Tooltip key={id} title={t(`viewer.mpr.measureHints.${id}`)}>
                 <Button
@@ -343,66 +375,99 @@ export function MprView({
                 />
               </Tooltip>
             ))}
-          </Space>
+          </ToolbarGroup>
         )}
-        {hounsfield && (
-          <Segmented<CtPresetId | 'custom'>
-            aria-label={t('viewer.mpr.presets')}
-            value={preset}
-            onChange={(id) => {
-              const next = CT_WINDOW_PRESETS.find((p) => p.id === id);
-              if (next) setCtWindow({ width: next.width, center: next.center });
-            }}
-            options={CT_WINDOW_PRESETS.map((p) => ({
-              value: p.id,
-              label: t(`viewer.mpr.preset.${p.id}`),
-            }))}
+        {mode === 'more' ? (
+          <MoreToolsButton
+            buttonRef={moreRef}
+            items={[
+              ...(hounsfield
+                ? [
+                    {
+                      type: 'group' as const,
+                      key: 'presets',
+                      label: t('viewer.mpr.presets'),
+                      children: CT_WINDOW_PRESETS.map((p) => ({
+                        key: `preset-${p.id}`,
+                        icon: preset === p.id ? <CheckOutlined /> : undefined,
+                        label: t(`viewer.mpr.preset.${p.id}`),
+                        onClick: () => applyPreset(p.id),
+                      })),
+                    },
+                  ]
+                : []),
+              {
+                key: 'reset',
+                icon: <ExpandOutlined />,
+                label: t('viewer.reset'),
+                disabled: !ready,
+                onClick: reset,
+              },
+            ]}
           />
+        ) : (
+          <ToolbarGroup label={t('viewer.groups.view')} groupRef={groupRef}>
+            {hounsfield &&
+              (presetsSelect ? (
+                <Select<CtPresetId>
+                  aria-label={t('viewer.mpr.presets')}
+                  className="viewer-toolbar__presets"
+                  value={preset === 'custom' ? undefined : preset}
+                  placeholder={
+                    ctWindow
+                      ? t('viewer.mpr.window', {
+                          width: Math.round(ctWindow.width),
+                          center: Math.round(ctWindow.center),
+                        })
+                      : undefined
+                  }
+                  onChange={applyPreset}
+                  options={CT_WINDOW_PRESETS.map((p) => ({
+                    value: p.id,
+                    label: t(`viewer.mpr.preset.${p.id}`),
+                  }))}
+                />
+              ) : (
+                <Segmented<CtPresetId | 'custom'>
+                  aria-label={t('viewer.mpr.presets')}
+                  value={preset}
+                  onChange={applyPreset}
+                  options={CT_WINDOW_PRESETS.map((p) => ({
+                    value: p.id,
+                    label: t(`viewer.mpr.preset.${p.id}`),
+                  }))}
+                />
+              ))}
+            <Tooltip title={t('viewer.reset')}>
+              <Button
+                icon={<ExpandOutlined />}
+                aria-label={t('viewer.reset')}
+                disabled={!ready}
+                onClick={reset}
+              />
+            </Tooltip>
+          </ToolbarGroup>
         )}
-        <span className="viewer-toolbar__value" data-testid="mpr-window">
-          {ctWindow &&
-            t('viewer.mpr.window', {
-              width: Math.round(ctWindow.width),
-              center: Math.round(ctWindow.center),
-            })}
-        </span>
-        <Tooltip title={t('viewer.reset')}>
-          <Button
-            icon={<ExpandOutlined />}
-            aria-label={t('viewer.reset')}
-            disabled={!ready}
-            onClick={() => {
-              if (defaultWindow) setCtWindow(defaultWindow);
-              engine?.reset();
-            }}
-          />
-        </Tooltip>
         {labelmap && (
-          <div className="viewer-toolbar__opacity">
-            <span id="mpr-opacity-label">{t('viewer.mpr.overlayOpacity')}</span>
-            <Slider
-              min={0}
-              max={1}
-              step={0.05}
-              value={opacity}
-              onChange={setOpacity}
-              style={{ width: 110 }}
-              ariaLabelledByForHandle="mpr-opacity-label"
-              tooltip={{ formatter: (v) => `${Math.round((v ?? 0) * 100)}%` }}
-            />
-          </div>
+          <OpacityControl
+            label={t('viewer.mpr.overlayOpacity')}
+            value={opacity}
+            onChange={setOpacity}
+            showLabel={false}
+          />
         )}
-        {toolbarExtra?.({
-          active,
-          ready,
-          capture: () => engine?.capture(active) ?? Promise.resolve(null),
-        })}
-        <span className="viewer-toolbar__info" data-testid="mpr-crosshair" aria-live="polite">
-          {ready &&
-            crosshair &&
-            t('viewer.mpr.crosshairAt', { point: formatPoint(crosshair, i18n.language) })}
-        </span>
       </div>
+
+      {reportSlot &&
+        reportActions &&
+        createPortal(
+          reportActions({
+            active,
+            ready,
+            capture: () => engine?.capture(active) ?? Promise.resolve(null),
+          }),
+          reportSlot,
+        )}
 
       {notice && <Alert className="mpr-view__notice" type="warning" showIcon title={notice} />}
       {overlayFailed && (
@@ -434,8 +499,27 @@ export function MprView({
               onContextMenu={(e) => e.preventDefault()}
             />
             <span className={`mpr-view__label mpr-view__label--${o}`} aria-hidden>
-              {t(`viewer.mpr.views.${o}`)}
+              <span className="mpr-view__label-long">{t(`viewer.mpr.views.${o}`)}</span>
+              <span className="mpr-view__label-short">{t(`viewer.mpr.viewsShort.${o}`)}</span>
             </span>
+            {o === 'axial' && (
+              <div className="mpr-view__hud">
+                <span className="mpr-view__hud-line" data-testid="mpr-window">
+                  {ctWindow &&
+                    t('viewer.mpr.window', {
+                      width: Math.round(ctWindow.width),
+                      center: Math.round(ctWindow.center),
+                    })}
+                </span>
+                <span className="mpr-view__hud-line" data-testid="mpr-crosshair" aria-live="polite">
+                  {ready &&
+                    crosshair &&
+                    t('viewer.mpr.crosshairAt', {
+                      point: formatPoint(crosshair, i18n.language),
+                    })}
+                </span>
+              </div>
+            )}
           </div>
         ))}
 

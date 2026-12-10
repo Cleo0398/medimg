@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ModelDto, PredictionDto } from '@/api/types';
 import { queryKeys } from '@/api/queryKeys';
 import { useAuthStore } from '@/features/auth/authStore';
+import { useWorkspaceStore } from '@/features/layout/workspaceStore';
 import { createFakeBackends, type FakeMprEngine } from '@/test/fakeVolumeBackends';
 import { ctStudy, SEG_JOB_ID, SEG_LABELS, segModel, segPrediction, tokens } from '@/test/fixtures';
 import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/render';
+import { stubToolbarSize } from '@/test/toolbarSize';
 import { API, server } from '@/test/server';
 import ViewerPage from '../ViewerPage';
 import { VolumeBackendsContext } from './backends';
@@ -57,9 +59,301 @@ function renderWith(fake: ReturnType<typeof createFakeBackends>) {
   );
 }
 
+/** Makes every media query match, so the viewer lays out as on a wide screen. */
+function useWideScreen() {
+  const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    }),
+  });
+  return () => {
+    if (original) Object.defineProperty(window, 'matchMedia', original);
+  };
+}
+
+describe('VolumeStudyView viewer bar', () => {
+  let restore: () => void = () => undefined;
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+    restore = useWideScreen();
+  });
+  afterEach(() => {
+    restore();
+  });
+
+  const follows = (a: Element, b: Element) =>
+    Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('puts the back link and the tags before the tabs and the report actions after them', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const back = within(bar).getByRole('link', { name: /Back to case/ });
+    const tags = within(bar).getByText('CT');
+    const mpr = within(bar).getByRole('tab', { name: 'MPR' });
+    const mesh = within(bar).getByRole('tab', { name: '3D' });
+    const add = await within(bar).findByRole('button', { name: /Add to report/ });
+    const open = within(bar).getByRole('button', { name: 'Open report' });
+
+    expect(follows(back, tags)).toBe(true);
+    expect(follows(tags, mpr)).toBe(true);
+    expect(follows(mpr, mesh)).toBe(true);
+    expect(follows(mesh, add)).toBe(true);
+    expect(follows(add, open)).toBe(true);
+    // The tab bar is sized to its two tabs inside the wrapping bar, so it never folds them into
+    // its own overflow menu.
+    expect(
+      bar.querySelector('.ant-tabs-nav-operations:not(.ant-tabs-nav-operations-hidden)'),
+    ).toBeNull();
+  });
+
+  it('turns the report actions into icons before the bar wraps', async () => {
+    const size = stubToolbarSize(600, {}, { inline: 700, compact: 500 });
+    try {
+      serve();
+      await renderVolumeViewer();
+
+      const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+      const add = await within(bar).findByRole('button', { name: 'Add to report' });
+      expect(bar).toHaveClass('viewer-bar--compact');
+      expect(add).toHaveTextContent('');
+    } finally {
+      size.restore();
+    }
+  });
+
+  it('shows no empty tag for a study without a body part', async () => {
+    const bare = { ...ctStudy, bodyPart: '' };
+    serve();
+    server.use(mock.get(`${API}/studies/${ctStudy.id}`, () => HttpResponse.json(bare)));
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    for (const tag of Array.from(bar.querySelectorAll('.ant-tag'))) {
+      expect(tag.textContent?.trim()).not.toBe('');
+    }
+  });
+
+  it('shows the report actions on the MPR tab only, and keeps the back link and tags on 3D', async () => {
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+
+    await screen.findByRole('button', { name: /Add to report/ });
+    await user.click(screen.getByRole('tab', { name: '3D' }));
+
+    expect(screen.queryByRole('button', { name: /Add to report/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open report' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Back to case/ })).toBeInTheDocument();
+    expect(screen.getByText('CT')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'MPR' }));
+    expect(await screen.findByRole('button', { name: /Add to report/ })).toBeInTheDocument();
+  });
+
+  it('keeps the report actions out of the MPR toolbar', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(within(toolbar).queryByRole('button', { name: /Add to report/ })).toBeNull();
+    expect(within(toolbar).queryByRole('button', { name: 'Open report' })).toBeNull();
+  });
+
+  it('keeps the actions with the back link and tags above the tabs on a narrow screen', async () => {
+    restore();
+    restore = () => undefined;
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.viewer-bar')!;
+    expect(bar.closest('.volume-tabs')).toBeNull();
+    expect(within(bar).getByRole('link', { name: /Back to case/ })).toBeInTheDocument();
+    expect(await within(bar).findByRole('button', { name: /Add to report/ })).toBeInTheDocument();
+  });
+});
+
+describe('VolumeStudyView readouts and pane names', () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('shows the window and crosshair readouts in a corner of the axial pane, not the toolbar', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const axialCell = screen.getByTestId('mpr-axial').closest('.mpr-view__cell');
+    expect(axialCell).not.toBeNull();
+    const window = screen.getByTestId('mpr-window');
+    const crosshair = screen.getByTestId('mpr-crosshair');
+    expect(axialCell).toContainElement(window);
+    expect(axialCell).toContainElement(crosshair);
+    const toolbar = screen.getByRole('toolbar');
+    expect(toolbar).not.toContainElement(window);
+    expect(toolbar).not.toContainElement(crosshair);
+    expect(crosshair).toHaveAttribute('aria-live', 'polite');
+    // Clicks and drags go through the readouts to the pane under them.
+    expect(window.closest('.mpr-view__hud')).toBe(crosshair.closest('.mpr-view__hud'));
+  });
+
+  it('gives each pane chip a full name and a short one for a narrow pane', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    for (const [orientation, long, short] of [
+      ['axial', 'Axial view', 'Axial'],
+      ['coronal', 'Coronal view', 'Coronal'],
+      ['sagittal', 'Sagittal view', 'Sagittal'],
+    ] as const) {
+      const chip = screen
+        .getByTestId(`mpr-${orientation}`)
+        .closest('.mpr-view__cell')
+        ?.querySelector('.mpr-view__label');
+      expect(chip).toHaveAttribute('aria-hidden', 'true');
+      expect(chip?.querySelector('.mpr-view__label-long')).toHaveTextContent(long);
+      expect(chip?.querySelector('.mpr-view__label-short')).toHaveTextContent(short);
+    }
+  });
+
+  it('keeps the plane term first in the short Vietnamese names', async () => {
+    await i18n.changeLanguage('vi');
+    serve();
+    await renderVolumeViewer();
+
+    const short = (orientation: string) =>
+      screen
+        .getByTestId(`mpr-${orientation}`)
+        .closest('.mpr-view__cell')
+        ?.querySelector('.mpr-view__label-short');
+    expect(short('axial')).toHaveTextContent('Axial – ngang');
+    expect(short('coronal')).toHaveTextContent('Coronal – đứng ngang');
+    expect(short('sagittal')).toHaveTextContent('Sagittal – đứng dọc');
+  });
+});
+
+describe('VolumeStudyView toolbar', () => {
+  let size: ReturnType<typeof stubToolbarSize> | null = null;
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+  afterEach(() => {
+    size?.restore();
+    size = null;
+  });
+
+  it('groups the controls: navigate, measure and view', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(within(toolbar).getByRole('group', { name: 'Navigate' })).toBeInTheDocument();
+    expect(within(toolbar).getByRole('group', { name: 'Annotation tools' })).toBeInTheDocument();
+    const view = within(toolbar).getByRole('group', { name: 'View' });
+    expect(within(view).getByRole('radio', { name: 'Bone' })).toBeInTheDocument();
+    expect(within(view).getByRole('button', { name: 'Reset' })).toBeInTheDocument();
+  });
+
+  it('shows the window presets as a compact Select when the switch does not fit', async () => {
+    const user = userEvent.setup();
+    size = stubToolbarSize(700, { inline: 760, compact: 650, more: 400 });
+    serve();
+    const { engine } = await renderVolumeViewer();
+
+    expect(screen.queryByRole('radio', { name: 'Bone' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'CT window presets' }));
+    await user.click(await screen.findByTitle('Bone'));
+
+    expect(engine.windows.at(-1)).toEqual({ width: 1800, center: 400 });
+    expect(screen.getByTestId('mpr-window')).toHaveTextContent('W 1800 / L 400');
+  });
+
+  it('shows the window presets as a segmented switch where it fits', async () => {
+    size = stubToolbarSize(900, { inline: 760, compact: 650, more: 400 });
+    serve();
+    await renderVolumeViewer();
+
+    expect(screen.getByRole('radio', { name: 'Bone' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'CT window presets' })).not.toBeInTheDocument();
+  });
+
+  it('keeps focus on the toolbar when the More menu gives way to the compact presets', async () => {
+    size = stubToolbarSize(500, { inline: 760, compact: 650, more: 400 });
+    serve();
+    await renderVolumeViewer();
+    const toolbar = screen.getByRole('toolbar');
+    const more = within(toolbar).getByRole('button', { name: 'More tools' });
+    act(() => more.focus());
+    expect(more).toHaveFocus();
+
+    size.resize(700);
+
+    expect(toolbar).toHaveClass('viewer-toolbar--compact');
+    expect(toolbar).toContainElement(document.activeElement as HTMLElement);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('keeps the presets in the Select when the toolbar wraps, never the wide switch', async () => {
+    size = stubToolbarSize(300, { inline: 760, compact: 650, more: 400 });
+    serve();
+    await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(toolbar).toHaveClass('viewer-toolbar--wrap');
+    expect(within(toolbar).getByRole('combobox', { name: 'CT window presets' })).toBeVisible();
+    expect(within(toolbar).queryByRole('radio', { name: 'Bone' })).not.toBeInTheDocument();
+  });
+
+  it('moves the presets and reset into a More tools menu when the row is narrow', async () => {
+    const user = userEvent.setup();
+    size = stubToolbarSize(500, { inline: 760, compact: 650, more: 400 });
+    serve();
+    const { engine } = await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(within(toolbar).queryByRole('group', { name: 'View' })).not.toBeInTheDocument();
+    // The overlay opacity stays on the row, named.
+    expect(
+      within(toolbar).getByRole('slider', { name: 'Segmentation opacity' }),
+    ).toBeInTheDocument();
+
+    await user.click(within(toolbar).getByRole('button', { name: 'More tools' }));
+    const menu = await screen.findByRole('menu');
+    await user.click(within(menu).getByRole('menuitem', { name: /Lung$/ }));
+    expect(engine.windows.at(-1)).toEqual({ width: 1500, center: -600 });
+
+    await user.click(within(toolbar).getByRole('button', { name: 'More tools' }));
+    const again = await screen.findByRole('menu');
+    // The active preset is marked with a check, not only by colour.
+    expect(
+      within(within(again).getByRole('menuitem', { name: /Lung$/ })).getByRole('img', {
+        name: 'check',
+      }),
+    ).toBeInTheDocument();
+    await user.click(within(again).getByRole('menuitem', { name: /Reset$/ }));
+    expect(engine.resets).toBe(1);
+  });
+});
+
 describe('VolumeStudyView', () => {
   beforeEach(() => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
   });
 
   afterEach(async () => {
@@ -82,6 +376,22 @@ describe('VolumeStudyView', () => {
     expect(lut[3]).toEqual([0xb4, 0xa0, 0x3c, 255]); // kidney_left
     expect(lut[4]?.[3]).toBe(0);
     expect(labelmap?.hidden).toEqual([]);
+  });
+
+  it('hides and shows the AI panel from its handle', async () => {
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+
+    const hide = await screen.findByRole('button', { name: 'Hide AI panel' });
+    const aside = document.querySelector('.viewer-page__ai');
+    expect(hide).toHaveAttribute('aria-controls', aside?.id);
+
+    await user.click(hide);
+
+    expect(aside).toHaveAttribute('hidden');
+    await user.click(screen.getByRole('button', { name: 'Show AI panel' }));
+    expect(aside).not.toHaveAttribute('hidden');
   });
 
   it('names each tool switch with a tooltip, so a narrow screen can show only the icon', async () => {
@@ -127,7 +437,7 @@ describe('VolumeStudyView', () => {
       await renderVolumeViewer();
 
       const info = await screen.findByText('CT');
-      expect(info.closest('.volume-tabs__info')?.closest('.ant-tabs-nav')).not.toBeNull();
+      expect(info.closest('.volume-tabs__info')?.closest('.viewer-bar')).not.toBeNull();
     } finally {
       if (original) Object.defineProperty(window, 'matchMedia', original);
     }

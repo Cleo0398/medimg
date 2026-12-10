@@ -299,4 +299,17 @@ describe('MPR annotations', () => {
     const dialog = await findModal('Add a key image to the report');
     expect(within(dialog).getByLabelText('Caption')).toHaveValue('CT ABDOMEN – Coronal view');
   });
+
+  it('leaves a missing body part out of the suggested caption', async () => {
+    const user = userEvent.setup();
+    const bare = { ...ctStudy, bodyPart: '' };
+    serve(bare, []);
+    const engine = await open(bare);
+    await waitFor(() => expect(engine.loads).toHaveLength(1));
+
+    await user.click(await screen.findByRole('button', { name: /Add to report/ }));
+    const dialog = await findModal('Add a key image to the report');
+
+    expect(within(dialog).getByLabelText('Caption')).toHaveValue('CT – Axial view');
+  });
 });

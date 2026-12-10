@@ -13,7 +13,7 @@ import { KeyImageTooLargeError, reloadReport, storeReport, useAddKeyImage } from
 import { currentDraft, defaultLanguage, keyImageSlotsLeft, latestReport } from './reportModel';
 
 /** Link to the study's report page (every role may open it). */
-export function ReportLink({ studyId }: { studyId: Uuid }) {
+export function ReportLink({ studyId, iconOnly = false }: { studyId: Uuid; iconOnly?: boolean }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   return (
@@ -23,7 +23,7 @@ export function ReportLink({ studyId }: { studyId: Uuid }) {
         aria-label={t('reports.open')}
         onClick={() => void navigate(`/studies/${studyId}/report`)}
       >
-        {t('reports.short')}
+        {iconOnly ? null : t('reports.short')}
       </Button>
     </Tooltip>
   );
@@ -41,6 +41,8 @@ export interface AddToReportButtonProps {
   /** Suggested caption (e.g. the view and slice). */
   defaultCaption: string;
   disabled?: boolean;
+  /** Only the icon shows; the name stays as the accessible name and the tooltip. */
+  iconOnly?: boolean;
 }
 
 /**
@@ -53,6 +55,7 @@ export function AddToReportButton({
   capture,
   defaultCaption,
   disabled,
+  iconOnly = false,
 }: AddToReportButtonProps) {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
@@ -127,14 +130,15 @@ export function AddToReportButton({
 
   return (
     <>
-      <Tooltip title={t('reports.addImage.tooltip')}>
+      <Tooltip title={t(iconOnly ? 'reports.addImage.button' : 'reports.addImage.tooltip')}>
         <Button
           icon={<FileImageOutlined />}
+          aria-label={iconOnly ? t('reports.addImage.button') : undefined}
           loading={capturing}
           disabled={disabled}
           onClick={() => void start()}
         >
-          {t('reports.addImage.button')}
+          {iconOnly ? null : t('reports.addImage.button')}
         </Button>
       </Tooltip>
       {captured && (

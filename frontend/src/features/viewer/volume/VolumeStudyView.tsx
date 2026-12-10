@@ -1,5 +1,5 @@
 import { Alert, Badge, Empty, Grid, Tabs, Tag, Tooltip } from 'antd';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { hasHounsfieldUnits, type PredictionDto, type SeriesDto } from '@/api/types';
 import { AiPanel } from '@/features/ai/AiPanel';
@@ -12,12 +12,18 @@ import {
   type VolumeAnnotation,
 } from '@/features/annotations/useVolumeAnnotations';
 import { useCan } from '@/features/auth/permissions';
+import { useWorkspaceStore } from '@/features/layout/workspaceStore';
 import { AddToReportButton, ReportLink } from '@/features/reports/AddToReport';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatPoint } from '@/shared/lib/format';
+import { AiPanelAside } from '../components/PanelHandle';
 import { SeriesSidebar } from '../components/SeriesSidebar';
+import { ViewerBarLead } from '../components/ViewerBar';
 import type { StudyViewProps } from '../ImageStudyView';
+import { hasText } from '../lib/hasText';
+import { BAR_LADDER } from '../toolbarMode';
 import { useStudyRun } from '../useStudyRun';
+import { useToolbarMode } from '../useToolbarMode';
 import { MeshView } from './mesh/MeshView';
 import type { MprLabelmap } from './mpr/MprEngine';
 import { MprView, type FocusRequest } from './mpr/MprView';
@@ -59,9 +65,11 @@ function segmentationOf(run: PredictionDto | undefined, series: SeriesDto | unde
 export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyViewProps) {
   const { t, i18n } = useTranslation();
   const can = useCan();
+  const panelHidden = useWorkspaceStore((s) => s.aiPanelHidden);
   const [seriesId, setSeriesId] = useState<string | null>(null);
   const [tab, setTab] = useState<VolumeTab>('mpr');
   const [sideTab, setSideTab] = useState<SideTab>('ai');
+  const [reportSlot, setReportSlot] = useState<HTMLElement | null>(null);
   const [focus, setFocus] = useState<FocusRequest | null>(null);
   const [styleState, setStyleState] = useState<StyleState>({ jobId: null, styles: {} });
   const { jobId, selectJob, prediction } = useStudyRun(study.id);
@@ -143,10 +151,13 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
 
   // On a narrow screen the tab bar has no room for the tags: they get a line of their own.
   const narrow = Grid.useBreakpoint().sm === false;
+  const barRef = useRef<HTMLDivElement>(null);
+  const bar = useToolbarMode(barRef, { resetKey: i18n.language, ladder: BAR_LADDER });
+  const barLevel = narrow ? 'wrap' : bar.level;
   const info = (
     <span className="volume-tabs__info">
       <Tag color="blue">{study.modality}</Tag>
-      <Tag>{study.bodyPart}</Tag>
+      {hasText(study.bodyPart) && <Tag>{study.bodyPart}</Tag>}
       {series?.dims && <Tag>{series.dims.join('×')}</Tag>}
       {series?.spacing && (
         <Tooltip title={series.spacingAssumed ? t('viewer.spacingAssumed') : undefined}>
@@ -182,7 +193,9 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
     );
 
   return (
-    <div className="viewer-page viewer-page--volume">
+    <div
+      className={`viewer-page viewer-page--volume${panelHidden ? ' viewer-page--panel-hidden' : ''}`}
+    >
       <SeriesSidebar
         study={study}
         loading={false}
@@ -201,12 +214,32 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
             title={t('viewer.spacingAssumed')}
           />
         )}
-        {narrow && info}
+        {narrow && (
+          <div ref={barRef} className="viewer-bar viewer-bar--stacked viewer-bar--wrap">
+            <ViewerBarLead patientId={study.patientId} tags={info} />
+            <span className="viewer-bar__actions" ref={setReportSlot} />
+          </div>
+        )}
         <Tabs
           className="volume-tabs"
           activeKey={activeTab}
           onChange={(key) => setTab(key as VolumeTab)}
-          tabBarExtraContent={narrow ? undefined : info}
+          renderTabBar={
+            narrow
+              ? undefined
+              : (props, DefaultTabBar) => (
+                  // One row that wraps, the tab bar sized to its two tabs: the tabs are never
+                  // folded into the tab bar's own overflow menu, whatever the width.
+                  <div
+                    ref={barRef}
+                    className={`viewer-bar viewer-bar--tabs viewer-bar--${barLevel}`}
+                  >
+                    <ViewerBarLead patientId={study.patientId} tags={info} />
+                    <DefaultTabBar {...props} />
+                    <span className="viewer-bar__actions" ref={setReportSlot} />
+                  </div>
+                )
+          }
           items={[
             {
               key: 'mpr',
@@ -234,21 +267,25 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
                       notes.remove(notes.selected.dto.id);
                     }
                   }}
-                  toolbarExtra={({ active, capture, ready }) => (
+                  reportSlot={activeTab === 'mpr' ? reportSlot : null}
+                  reportActions={({ active, capture, ready }) => (
                     <>
                       <AddToReportButton
                         studyId={study.id}
                         capture={capture}
                         disabled={!ready}
+                        iconOnly={barLevel === 'compact'}
                         defaultCaption={[
-                          `${study.modality} ${study.bodyPart}`,
+                          [study.modality, hasText(study.bodyPart) ? study.bodyPart : '']
+                            .filter(Boolean)
+                            .join(' '),
                           t(`viewer.mpr.views.${active}`),
                           notes.selected?.name ?? '',
                         ]
                           .filter(Boolean)
                           .join(' – ')}
                       />
-                      <ReportLink studyId={study.id} />
+                      <ReportLink studyId={study.id} iconOnly={barLevel === 'compact'} />
                     </>
                   )}
                 />
@@ -279,7 +316,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
         />
       </section>
 
-      <aside className="viewer-page__ai">
+      <AiPanelAside>
         <Tabs
           className="side-tabs"
           activeKey={sideTab}
@@ -351,7 +388,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
             },
           ]}
         />
-      </aside>
+      </AiPanelAside>
     </div>
   );
 }

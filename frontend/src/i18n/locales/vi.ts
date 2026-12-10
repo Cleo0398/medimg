@@ -377,6 +377,9 @@ export const vi = {
     },
   },
   viewer: {
+    panel: { hide: 'Ẩn bảng AI', show: 'Hiện bảng AI' },
+    moreTools: 'Thêm công cụ',
+    groups: { navigate: 'Điều hướng ảnh', view: 'Hiển thị' },
     series: 'Series',
     noSeries: 'Ca chụp chưa có ảnh',
     tools: {
@@ -418,6 +421,11 @@ export const vi = {
         axial: 'Mặt cắt ngang (axial)',
         coronal: 'Mặt cắt đứng ngang (coronal)',
         sagittal: 'Mặt cắt đứng dọc (sagittal)',
+      },
+      viewsShort: {
+        axial: 'Axial – ngang',
+        coronal: 'Coronal – đứng ngang',
+        sagittal: 'Sagittal – đứng dọc',
       },
       loading: 'Đang tải khối ảnh CT…',
       loadError: 'Không tải được khối ảnh CT',

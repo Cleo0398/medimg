@@ -813,17 +813,66 @@ body {
 .viewer-page {
   display: grid;
   /* The AI panel fits the findings table's fixed label and score widths and the review buttons. */
-  grid-template-columns: 148px minmax(0, 1fr) 412px;
+  grid-template-columns: 96px minmax(0, 1fr) 412px;
   height: calc(100vh - var(--banner-h) - 64px);
   background: var(--viewer-bg);
   color: #d5e1ea;
+  position: relative;
+}
+
+.viewer-page--panel-hidden {
+  grid-template-columns: 96px minmax(0, 1fr) 0;
+}
+
+.viewer-page__ai[hidden] {
+  display: none;
+}
+
+/* The button that hides the AI panel, straddling its edge in the middle of the image column. */
+.panel-handle {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  right: 412px;
+  width: 24px;
+  height: 56px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translateY(-50%) translateX(50%);
+  border: 1px solid var(--viewer-border);
+  border-radius: 6px;
+  background: #142231;
+  color: #d5e1ea;
+  cursor: pointer;
+}
+
+.viewer-page--panel-hidden .panel-handle {
+  right: 0;
+  transform: translateY(-50%);
+}
+
+.panel-handle:hover {
+  background: #1b3042;
+}
+
+.panel-handle:focus-visible {
+  outline: 2px solid #5cc8cf;
+  outline-offset: 2px;
+}
+
+.panel-handle__label {
+  display: none;
 }
 
 .viewer-page__series {
-  padding: 12px;
+  /* Scrolls on its own; the thumbnails are buttons, so the keyboard scrolls to each one. */
+  padding: 8px;
   border-right: 1px solid var(--viewer-border);
   background: var(--viewer-panel);
   overflow-y: auto;
+  min-height: 0;
 }
 
 .viewer-page__series-title {
@@ -835,6 +884,7 @@ body {
 }
 
 .series-thumb {
+  position: relative;
   display: block;
   width: 100%;
   padding: 4px;
@@ -845,6 +895,11 @@ body {
   color: #9fb3c2;
   cursor: pointer;
   font-size: 11px;
+}
+
+.series-thumb:focus-visible {
+  outline: 2px solid #5cc8cf;
+  outline-offset: 2px;
 }
 
 .series-thumb__img {
@@ -863,8 +918,27 @@ body {
   font-size: 28px;
 }
 
+.series-thumb__caption {
+  display: block;
+  overflow: hidden;
+  margin-top: 2px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .series-thumb--active {
   border-color: var(--teal-300);
+}
+
+/* The selected series is marked by more than its border colour. */
+.series-thumb__badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font-size: 16px;
+  color: #5cc8cf;
+  background: #000;
+  border-radius: 50%;
 }
 
 .viewer-page__center {
@@ -874,14 +948,133 @@ body {
   min-height: 0;
 }
 
+.viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--viewer-border);
+  background: var(--viewer-panel);
+}
+
+.viewer-bar .back-link--dark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.viewer-bar__divider {
+  flex: none;
+  width: 1px;
+  height: 24px;
+  background: var(--viewer-border);
+}
+
+/* One row while it fits (see the bar's layout): the tags keep their width so an overflow shows. */
+.viewer-bar--inline,
+.viewer-bar--compact {
+  flex-wrap: nowrap;
+}
+
+.viewer-bar--inline .viewer-bar__tags,
+.viewer-bar--compact .viewer-bar__tags,
+.viewer-bar--inline .volume-tabs__info,
+.viewer-bar--compact .volume-tabs__info {
+  flex: none;
+}
+
+.viewer-bar--wrap {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.viewer-bar__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.viewer-bar__tags .ant-tag {
+  margin: 0;
+}
+
+.viewer-bar__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .viewer-toolbar {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
-  padding: 8px 12px;
+  /* One row; only a phone-width toolbar (see the toolbar mode) lets its groups wrap. */
+  flex-wrap: nowrap;
+  min-width: 0;
+  min-height: 48px;
+  padding: 7px 12px;
+  /* Nothing may stick out of the row: what does not fit moves to the next layout. */
+  overflow: hidden;
   border-bottom: 1px solid var(--viewer-border);
   background: var(--viewer-panel);
+}
+
+/* Tool switches: icon only, the name stays for screen readers and in the tooltip. */
+.viewer-tools .ant-segmented-item-label > span:not(.ant-segmented-item-icon) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.viewer-toolbar--wrap {
+  flex-wrap: wrap;
+}
+
+.toolbar-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+/* A divider between neighbouring groups. */
+.toolbar-group:not(:first-child)::before {
+  content: '';
+  width: 1px;
+  height: 24px;
+  margin-right: 4px;
+  background: var(--viewer-border);
+}
+
+.viewer-toolbar__presets {
+  width: 128px;
+}
+
+/* The active tool is not shown by colour alone: a filled background and a bar under it. */
+.viewer-toolbar .ant-segmented-thumb {
+  background: #0e7c86;
+}
+
+.viewer-toolbar .ant-segmented-item-selected {
+  color: #fff;
+  box-shadow: inset 0 -2px 0 #5cc8cf;
+}
+
+.viewer-toolbar .ant-btn[aria-pressed='true'] {
+  box-shadow: inset 0 -2px 0 #5cc8cf;
 }
 
 .viewer-toolbar .ant-btn:disabled {
@@ -892,21 +1085,44 @@ body {
 
 .viewer-toolbar__opacity {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
+  height: 32px;
   margin-left: 8px;
   font-size: 12px;
   color: #9fb3c2;
 }
 
+.viewer-toolbar__opacity .ant-slider {
+  margin-block: 0;
+}
+
+.viewer-toolbar__opacity-icon {
+  color: #9fb3c2;
+  font-size: 16px;
+}
+
 .viewer-toolbar__info {
   margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .viewer-page__canvas {
   position: relative;
   flex: 1;
   min-height: 0;
+}
+
+@media (min-width: 768px) {
+  .viewer-page__hint {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .viewer-page__hint {
@@ -983,15 +1199,6 @@ body {
   padding: 24px;
 }
 
-.viewer-toolbar__value {
-  font:
-    12px/1.4 ui-monospace,
-    'Cascadia Code',
-    Menlo,
-    monospace;
-  color: #9fd8dc;
-}
-
 .volume-tabs {
   display: flex;
   flex-direction: column;
@@ -1000,6 +1207,38 @@ body {
   color: inherit;
 }
 
+.volume-tabs > .viewer-bar--tabs {
+  padding-block: 0;
+}
+
+.volume-tabs > .viewer-bar--tabs.viewer-bar--wrap {
+  row-gap: 0;
+}
+
+/* The tab bar is the viewer bar of a volume: back link and tags, the two tabs, report actions. */
+.volume-tabs .viewer-bar--tabs .ant-tabs-nav {
+  flex: none;
+  margin: 0;
+}
+
+.volume-tabs .viewer-bar--tabs .ant-tabs-nav::before {
+  display: none;
+}
+
+.volume-tabs .viewer-bar--tabs .ant-tabs-tab {
+  padding: 10px 0;
+}
+
+.volume-tabs .viewer-bar--tabs .viewer-bar__actions {
+  padding-block: 6px;
+}
+
+.volume-tabs .viewer-bar--tabs .viewer-bar__tags,
+.volume-tabs .viewer-bar--tabs .volume-tabs__info {
+  padding-block: 6px;
+}
+
+/* Narrow: the plain tab bar under the stacked viewer bar. */
 .volume-tabs > .ant-tabs-nav {
   margin: 0 !important;
   padding: 0 12px;
@@ -1027,8 +1266,15 @@ body {
   min-height: 0;
 }
 
+.volume-tabs__info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
 .volume-tabs__info .ant-tag {
-  margin-inline-end: 4px;
+  margin: 0;
 }
 
 .volume-tabs__empty {
@@ -1064,6 +1310,55 @@ body {
   min-width: 0;
   min-height: 0;
   background: #000;
+  /* The pane chip picks its long or short name from the width of its own pane. */
+  container-type: inline-size;
+}
+
+.mpr-view__label-short {
+  display: none;
+}
+
+@container (max-width: 239px) {
+  .mpr-view__label-long {
+    display: none;
+  }
+  .mpr-view__label-short {
+    display: inline;
+  }
+}
+
+/* W/L and crosshair readouts in the bottom-left corner of the axial pane. Clicks go through. */
+.mpr-view__hud {
+  position: absolute;
+  z-index: 1;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: calc(100% - 16px);
+  pointer-events: none;
+  font:
+    11px/1.4 ui-monospace,
+    'Cascadia Code',
+    Menlo,
+    monospace;
+}
+
+.mpr-view__hud-line {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(8, 14, 20, 0.88);
+  color: #9fd8dc;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mpr-view__hud-line:empty {
+  display: none;
 }
 
 .mpr-view__cell--axial {
@@ -1305,8 +1600,10 @@ body {
 
 .ai-panel__run {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-top: 12px;
 }
 
@@ -1826,9 +2123,28 @@ body {
   .report-page__body {
     grid-template-columns: 1fr;
   }
-  .viewer-page {
-    grid-template-columns: 1fr;
+  .viewer-page,
+  .viewer-page--panel-hidden {
+    grid-template-columns: minmax(0, 1fr);
     height: auto;
+  }
+  /* Stacked: the handle is a full-width bar above the panel, its icon turned down or up. */
+  .panel-handle,
+  .viewer-page--panel-hidden .panel-handle {
+    position: static;
+    width: 100%;
+    height: 40px;
+    gap: 8px;
+    transform: none;
+    border-width: 1px 0;
+    border-radius: 0;
+  }
+  .panel-handle .anticon {
+    transform: rotate(90deg);
+  }
+  .panel-handle__label {
+    display: inline;
+    font-size: 13px;
   }
   .viewer-page__series {
     display: flex;
@@ -1836,8 +2152,9 @@ body {
     overflow-x: auto;
   }
   .series-thumb {
-    width: 96px;
+    width: 88px;
     flex: none;
+    margin-bottom: 0;
   }
   .viewer-page__center {
     height: 70vh;
@@ -2124,19 +2441,6 @@ body {
     white-space: nowrap;
     vertical-align: bottom;
   }
-  /* Tool switches: icon only, the name stays for screen readers and in the tooltip. */
-  .viewer-tools .ant-segmented-item-label > span:not(.ant-segmented-item-icon) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
   /* Toolbars wrap, the viewer grows with its content, pages lose some padding. */
   .viewer-toolbar__opacity {
     margin-left: 0;
@@ -2292,13 +2596,23 @@ body {
   }
 
   /* MPR | 3D tabs: the series tags sit on their own line above the tab bar. */
-  .volume-tabs__info {
-    display: flex;
+  .viewer-bar--stacked {
     flex-wrap: wrap;
-    gap: 4px;
-    max-width: 100%;
-    padding: 4px 12px;
-    background: var(--viewer-panel);
+    row-gap: 6px;
+  }
+  .viewer-bar--stacked .viewer-bar__actions {
+    flex-wrap: wrap;
+    margin-left: 0;
+  }
+  .viewer-bar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .viewer-bar__actions {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    min-width: 0;
+    margin-left: 0;
   }
 }
 
