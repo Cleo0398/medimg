@@ -33,15 +33,15 @@ describe('toolbarMode', () => {
 });
 
 describe('presetsAsSelect', () => {
-  it('uses the compact Select below 760 px', () => {
-    expect(presetsAsSelect(759)).toBe(true);
-    expect(presetsAsSelect(760)).toBe(false);
+  it('uses the compact Select below 700 px', () => {
+    expect(presetsAsSelect(699)).toBe(true);
+    expect(presetsAsSelect(700)).toBe(false);
   });
 
   it('does not flip back at the boundary it just crossed', () => {
-    expect(presetsAsSelect(750, false)).toBe(false);
-    expect(presetsAsSelect(740, false)).toBe(true);
-    expect(presetsAsSelect(770, true)).toBe(true);
-    expect(presetsAsSelect(776, true)).toBe(false);
+    expect(presetsAsSelect(690, false)).toBe(false);
+    expect(presetsAsSelect(680, false)).toBe(true);
+    expect(presetsAsSelect(710, true)).toBe(true);
+    expect(presetsAsSelect(716, true)).toBe(false);
   });
 });

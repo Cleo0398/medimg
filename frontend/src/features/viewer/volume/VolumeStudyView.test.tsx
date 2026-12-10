@@ -260,7 +260,7 @@ describe('VolumeStudyView toolbar', () => {
 
   it('shows the window presets as a compact Select where the switch would not fit', async () => {
     const user = userEvent.setup();
-    stubToolbarWidth(700);
+    stubToolbarWidth(680);
     serve();
     const { engine } = await renderVolumeViewer();
 

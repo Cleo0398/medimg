@@ -14,7 +14,7 @@ export const INLINE_MIN = 660;
 /** At this width and above the More menu is enough; below it the toolbar wraps. */
 export const MORE_MIN = 420;
 /** At this width and above the CT window presets fit as a segmented switch. */
-export const CT_PRESET_SEGMENTED_MIN = 760;
+export const CT_PRESET_SEGMENTED_MIN = 700;
 /**
  * A boundary already crossed is held until the width is this far back past it, so a row sitting
  * on a boundary does not flip between two layouts on every pixel.
