@@ -26,6 +26,7 @@ import {
   type ViewerTool,
 } from './components/ImageViewer2D';
 import { SeriesSidebar } from './components/SeriesSidebar';
+import { toolOption } from './lib/toolOption';
 import type { RefreshBudget } from './lib/useRefreshBudget';
 import { useStudyRun } from './useStudyRun';
 
@@ -45,6 +46,11 @@ type SideTab = 'ai' | 'annotations';
  */
 export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyViewProps) {
   const { t } = useTranslation();
+  const toolOptions = [
+    toolOption<ViewerTool>('pan', <DragOutlined />, t('viewer.tools.pan')),
+    toolOption<ViewerTool>('zoom', <ZoomInOutlined />, t('viewer.tools.zoom')),
+    toolOption<ViewerTool>('windowLevel', <BulbOutlined />, t('viewer.tools.windowLevel')),
+  ];
   const can = useCan();
   const viewerRef = useRef<ImageViewerHandle>(null);
   const [tool, setTool] = useState<ViewerTool>('pan');
@@ -116,20 +122,13 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
       <section className="viewer-page__center">
         <div className="viewer-toolbar" role="toolbar" aria-label={t('viewer.toolbar')}>
           <Segmented<ViewerTool>
+            className="viewer-tools"
             value={tool}
             onChange={(next) => {
               setTool(next);
               setDrawTool(null);
             }}
-            options={[
-              { value: 'pan', icon: <DragOutlined />, label: t('viewer.tools.pan') },
-              { value: 'zoom', icon: <ZoomInOutlined />, label: t('viewer.tools.zoom') },
-              {
-                value: 'windowLevel',
-                icon: <BulbOutlined />,
-                label: t('viewer.tools.windowLevel'),
-              },
-            ]}
+            options={toolOptions}
           />
           <AnnotationTools
             tool={drawTool}

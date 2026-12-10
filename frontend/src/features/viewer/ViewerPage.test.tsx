@@ -1,4 +1,5 @@
 import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { InputType, StudyDto } from '@/api/types';
@@ -58,6 +59,20 @@ describe('ViewerPage routing by input type', () => {
     expect(fake.engines).toHaveLength(0);
     await screen.findByRole('button', { name: /Run AI/ });
     expect(models).toEqual(['IMAGE_2D']);
+  });
+
+  it('names each tool switch with a tooltip, so a narrow screen can show only the icon', async () => {
+    const user = userEvent.setup();
+    serve(study);
+    renderViewer(study);
+
+    await screen.findByRole('img', { name: 'CR CHEST' });
+    // The icon adds its own name in front of the label, so match the end.
+    for (const name of [/Pan$/, /Zoom$/, /Window\/Level$/]) {
+      expect(screen.getByRole('radio', { name })).toBeInTheDocument();
+    }
+    await user.hover(screen.getByText('Pan'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Pan');
   });
 
   it.each<InputType>(['NIFTI', 'DICOM_SERIES'])(

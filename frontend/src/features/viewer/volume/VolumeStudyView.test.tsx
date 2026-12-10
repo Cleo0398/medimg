@@ -84,6 +84,19 @@ describe('VolumeStudyView', () => {
     expect(labelmap?.hidden).toEqual([]);
   });
 
+  it('names each tool switch with a tooltip, so a narrow screen can show only the icon', async () => {
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+
+    // The icon adds its own name in front of the label, so match the end.
+    for (const name of [/Crosshairs$/, /Window\/Level$/, /Pan$/, /Zoom$/]) {
+      expect(screen.getByRole('radio', { name })).toBeInTheDocument();
+    }
+    await user.hover(screen.getByText('Crosshairs'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Crosshairs');
+  });
+
   it('applies W/L presets, the tool choice and the overlay opacity', async () => {
     const user = userEvent.setup();
     serve();

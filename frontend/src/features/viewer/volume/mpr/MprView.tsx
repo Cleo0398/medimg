@@ -29,6 +29,7 @@ import {
   type CtPresetId,
   type CtWindow,
 } from '../../lib/ctWindow';
+import { toolOption } from '../../lib/toolOption';
 import { useVolumeBackends } from '../backends';
 import { artifactKey } from '../structures';
 import {
@@ -132,6 +133,12 @@ export function MprView({
   toolbarExtra,
 }: MprViewProps) {
   const { t, i18n } = useTranslation();
+  const toolOptions = [
+    toolOption<MprTool>('crosshairs', <AimOutlined />, t('viewer.mpr.crosshairs')),
+    toolOption<MprTool>('windowLevel', <BulbOutlined />, t('viewer.tools.windowLevel')),
+    toolOption<MprTool>('pan', <DragOutlined />, t('viewer.tools.pan')),
+    toolOption<MprTool>('zoom', <ZoomInOutlined />, t('viewer.tools.zoom')),
+  ];
   const { loadMprEngine } = useVolumeBackends();
   const containerRef = useRef<HTMLDivElement>(null);
   const axialRef = useRef<HTMLDivElement>(null);
@@ -318,14 +325,10 @@ export function MprView({
     <div className="mpr-view">
       <div className="viewer-toolbar" role="toolbar" aria-label={t('viewer.mpr.toolbar')}>
         <Segmented<MprTool>
+          className="viewer-tools"
           value={effectiveTool}
           onChange={setTool}
-          options={[
-            { value: 'crosshairs', icon: <AimOutlined />, label: t('viewer.mpr.crosshairs') },
-            { value: 'windowLevel', icon: <BulbOutlined />, label: t('viewer.tools.windowLevel') },
-            { value: 'pan', icon: <DragOutlined />, label: t('viewer.tools.pan') },
-            { value: 'zoom', icon: <ZoomInOutlined />, label: t('viewer.tools.zoom') },
-          ]}
+          options={toolOptions}
         />
         {canAnnotate && (
           <Space size={4} role="group" aria-label={t('annotations.tools')}>
