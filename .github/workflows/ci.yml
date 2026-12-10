@@ -76,6 +76,8 @@ jobs:
               - "**/Dockerfile"
             samples:
               - tools/fetch_samples.py
+              - tools/lesion_candidates.py
+              - tools/lesion-round.txt
               - ai/inference/worker/pipelines/**
               - ai/inference/scripts/**
               - ai/inference/pyproject.toml
@@ -245,6 +247,8 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -281,6 +285,36 @@ jobs:
           name: sample-heatmaps
           path: ${{ runner.temp }}/heatmaps
           if-no-files-found: warn
+      # A search for a new lesion sample: runs only on a push that changed the round file
+      # (tools/lesion-round.txt holds 1 for Mass or 2 for Nodule). It fetches the round's images
+      # from the pinned mirror, scores them with the same pipeline and lists every candidate in the
+      # job summary. A candidate that fails does not fail the step.
+      - name: Lesion candidates
+        if: github.event_name == 'push'
+        run: |
+          BEFORE="${{ github.event.before }}"
+          if [ ! -f tools/lesion-round.txt ]; then echo "no search round in this push"; exit 0; fi
+          if [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git diff --quiet "$BEFORE" "${{ github.sha }}" -- tools/lesion-round.txt; then
+            echo "no search round in this push"; exit 0
+          fi
+          python tools/lesion_candidates.py --round-file tools/lesion-round.txt --dest "$RUNNER_TEMP/candidates"
+          { echo "### Lesion candidates"; echo; cat "$RUNNER_TEMP/candidates/fetched.md"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/candidate-out" && chmod 777 "$RUNNER_TEMP/candidate-out"
+          if compgen -G "$RUNNER_TEMP/candidates/cxr-*/xray.png" > /dev/null; then
+            docker run --rm -v "$RUNNER_TEMP/candidates:/candidates:ro" -v "$RUNNER_TEMP/candidate-out:/out" \
+              medimg-ai-worker:test sh -c 'python -m scripts.score_samples --candidates --out /out /candidates/cxr-*/xray.png'
+            cat "$RUNNER_TEMP/candidate-out/candidates.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No candidate was fetched, so nothing was scored." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: lesion-candidates
+          path: |
+            ${{ runner.temp }}/candidate-out
+            ${{ runner.temp }}/candidates/fetched.md
+          if-no-files-found: ignore
 
   # The chest X-ray input check against real images, with the statistics committed in the worker
   # (nothing is fitted here). It enforces: it fails when a result differs from the recorded one
