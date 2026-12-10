@@ -42,21 +42,22 @@ export function stubToolbarSize(
   });
 
   const original = globalThis.ResizeObserver;
-  const watching = new Set<() => void>();
+  const observers = new Set<{ targets: Set<Element>; callback: ResizeObserverCallback }>();
   globalThis.ResizeObserver = class {
-    private readonly callback: ResizeObserverCallback;
-    private notify: (() => void) | null = null;
+    private readonly entry: { targets: Set<Element>; callback: ResizeObserverCallback };
     constructor(callback: ResizeObserverCallback) {
-      this.callback = callback;
+      this.entry = { targets: new Set(), callback };
     }
     observe(target: Element): void {
       if (!isToolbar(target)) return;
-      this.notify = () => this.callback([], this);
-      watching.add(this.notify);
+      this.entry.targets.add(target);
+      observers.add(this.entry);
     }
-    unobserve(): void {}
+    unobserve(target: Element): void {
+      this.entry.targets.delete(target);
+    }
     disconnect(): void {
-      if (this.notify) watching.delete(this.notify);
+      observers.delete(this.entry);
     }
   };
 
@@ -65,7 +66,14 @@ export function stubToolbarSize(
     resize(next: number, times = 1) {
       current = next;
       act(() => {
-        for (let i = 0; i < times; i += 1) for (const notify of watching) notify();
+        for (let i = 0; i < times; i += 1) {
+          for (const { targets, callback } of observers) {
+            // A browser reports only boxes that are still in the page.
+            if (Array.from(targets).some((target) => target.isConnected)) {
+              callback([], {} as ResizeObserver);
+            }
+          }
+        }
       });
     },
     /** Changes what each layout needs, as another language's copy would. */

@@ -93,25 +93,23 @@ export function useToolbarMode(
     measureRef.current = measure;
   });
   useLayoutEffect(() => {
-    const el = toolbarRef.current;
-    if (!el) return;
+    // Made even when the element mounts later; the sync below follows it and its children.
     const created = new ResizeObserver(() => measureRef.current());
     observer.current = created;
-    created.observe(el);
     const known = watched.current;
     return () => {
       created.disconnect();
       observer.current = null;
       known.clear();
     };
-  }, [toolbarRef]);
-  // After every render, follow the children that came and went.
+  }, []);
+  // After every render, follow the box (which may be another element now) and its children.
   useLayoutEffect(() => {
     const el = toolbarRef.current;
     const active = observer.current;
     if (!el || !active) return;
-    const now = new Set(Array.from(el.children));
-    for (const child of watched.current) {
+    const now = new Set<Element>([el, ...Array.from(el.children)]);
+    for (const child of Array.from(watched.current)) {
       if (!now.has(child)) {
         active.unobserve(child);
         watched.current.delete(child);
