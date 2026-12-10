@@ -98,8 +98,8 @@ class ReportComposerTest {
                 annotation("ARROW", null, null, null));
 
         assertThat(composer.findings(ReportLanguage.VI, findings, annotations)).isEqualTo("""
-                - Effusion (AI, độ tin cậy 87%): bên phải
-                - Nốt mờ (AI, độ tin cậy 61%)
+                - Effusion (AI, điểm 0,87): bên phải
+                - Nốt mờ (AI, điểm 0,61)
                 - Gãy xương sườn (bác sĩ thêm): sườn 5 trái
 
                 Đánh dấu trên ảnh:
@@ -197,13 +197,35 @@ class ReportComposerTest {
         assertThat(composer.date(ReportLanguage.VI, SIGNED)).isEqualTo("26/11/2026");
     }
 
+    @ParameterizedTest
+    @CsvSource({"0,0.00,'0,00'", "0.4999,0.49,'0,49'", "0.5,0.50,'0,50'", "0.87,0.87,'0,87'", "1,1.00,'1,00'",
+            "0.29,0.29,'0,29'", "0.57,0.57,'0,57'", "0.8734,0.87,'0,87'"})
+    void scoresAreCutToTwoDecimalsInBothLanguages(String score, String en, String vi) {
+        FindingDto f = finding("AI", "Mass", new BigDecimal(score), null, "ACCEPTED", null, null);
+        FindingDto fromDouble = finding("AI", "Mass", BigDecimal.valueOf(Double.parseDouble(score)), null, "ACCEPTED",
+                null, null);
+
+        assertThat(composer.tableValue(Locale.ENGLISH, f)).isEqualTo(en);
+        assertThat(composer.tableValue(ReportLanguage.VI.locale(), f)).isEqualTo(vi);
+        assertThat(composer.tableValue(Locale.ENGLISH, fromDouble)).isEqualTo(en);
+        assertThat(composer.tableValue(ReportLanguage.VI.locale(), fromDouble)).isEqualTo(vi);
+    }
+
+    @Test
+    void findingsTextSaysScoreInBothLanguages() {
+        List<FindingDto> findings = List.of(finding("AI", "Effusion", new BigDecimal("0.87"), null, "ACCEPTED", null, null));
+
+        assertThat(composer.findings(ReportLanguage.EN, findings, List.of())).isEqualTo("- Effusion (AI, score 0.87)");
+        assertThat(composer.findings(ReportLanguage.VI, findings, List.of())).isEqualTo("- Effusion (AI, điểm 0,87)");
+    }
+
     @Test
     void tableValuesAndSources() {
         Locale vi = ReportLanguage.VI.locale();
         FindingDto edited = finding("AI", "Mass", new BigDecimal("0.5"), null, "EDITED", "Nodule", null);
         FindingDto manual = finding("MANUAL", "Fracture", null, null, "ACCEPTED", null, null);
 
-        assertThat(composer.tableValue(vi, edited)).isEqualTo("50%");
+        assertThat(composer.tableValue(vi, edited)).isEqualTo("0,50");
         assertThat(composer.tableValue(vi, manual)).isEmpty();
         assertThat(composer.source(vi, edited)).isEqualTo("AI, bác sĩ sửa nhãn");
         assertThat(composer.source(Locale.ENGLISH, manual)).isEqualTo("Doctor");
