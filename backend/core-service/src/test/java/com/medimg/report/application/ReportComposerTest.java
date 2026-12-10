@@ -98,7 +98,7 @@ class ReportComposerTest {
                 annotation("ARROW", null, null, null));
 
         assertThat(composer.findings(ReportLanguage.VI, findings, annotations)).isEqualTo("""
-                - Effusion (AI, điểm 0,87): bên phải
+                - Tràn dịch màng phổi (AI, điểm 0,87): bên phải
                 - Nốt mờ (AI, điểm 0,61)
                 - Gãy xương sườn (bác sĩ thêm): sườn 5 trái
 
@@ -141,15 +141,58 @@ class ReportComposerTest {
     }
 
     @Test
-    void labelsThatAreNotSegmentedStructuresAreLeftAsTheModelGaveThem() {
+    void chestXrayLabelsAreNamedAndUnknownLabelsAreKept() {
         Locale vi = ReportLanguage.VI.locale();
 
         assertThat(composer.label(vi, finding("AI", "Pneumonia", new BigDecimal("0.7"), null, "ACCEPTED", null, null)))
-                .isEqualTo("Pneumonia");
+                .isEqualTo("Viêm phổi");
         assertThat(composer.label(vi, finding("AI", "Cardiomegaly", new BigDecimal("0.7"), null, "ACCEPTED", null, null)))
-                .isEqualTo("Cardiomegaly");
+                .isEqualTo("Bóng tim to");
         assertThat(composer.label(Locale.ENGLISH, finding("AI", "kidney_cyst", null, BigDecimal.ONE, "ACCEPTED", null, null)))
                 .isEqualTo("kidney_cyst");
+    }
+
+    /** The 18 labels of the chest X-ray model, as the app names them. */
+    @ParameterizedTest(name = "{0}: {1} / {2}")
+    @CsvSource(delimiter = '|', textBlock = """
+            Atelectasis                | Xẹp phổi               | Atelectasis
+            Consolidation              | Đông đặc phổi          | Consolidation
+            Infiltration               | Thâm nhiễm phổi        | Infiltration
+            Pneumothorax               | Tràn khí màng phổi     | Pneumothorax
+            Edema                      | Phù phổi               | Edema
+            Emphysema                  | Khí phế thũng          | Emphysema
+            Fibrosis                   | Xơ hoá phổi            | Fibrosis
+            Effusion                   | Tràn dịch màng phổi    | Pleural effusion
+            Pneumonia                  | Viêm phổi              | Pneumonia
+            Pleural_Thickening         | Dày màng phổi          | Pleural thickening
+            Cardiomegaly               | Bóng tim to            | Cardiomegaly
+            Nodule                     | Nốt mờ phổi            | Nodule
+            Mass                       | Khối mờ phổi           | Mass
+            Hernia                     | Thoát vị hoành         | Hernia
+            Lung Lesion                | Tổn thương phổi        | Lung lesion
+            Fracture                   | Gãy xương              | Fracture
+            Lung Opacity               | Vùng mờ phổi           | Lung opacity
+            Enlarged Cardiomediastinum | Trung thất giãn rộng   | Enlarged cardiomediastinum
+            """)
+    void everyChestXrayLabelHasAVietnameseAndAnEnglishName(String label, String vi, String en) {
+        FindingDto finding = finding("AI", label, new BigDecimal("0.7"), null, "ACCEPTED", null, null);
+
+        assertThat(composer.label(ReportLanguage.VI.locale(), finding)).isEqualTo(vi);
+        assertThat(composer.label(ReportLanguage.EN.locale(), finding)).isEqualTo(en);
+    }
+
+    @Test
+    void aDoctorsOwnWordsAreKeptWithUnderscoresTurnedIntoSpaces() {
+        Locale vi = ReportLanguage.VI.locale();
+
+        assertThat(composer.label(vi, finding("MANUAL", "Mass", null, null, "ACCEPTED", null, null))).isEqualTo("Mass");
+        assertThat(composer.label(vi, finding("MANUAL", "rib_fracture", null, null, "ACCEPTED", null, null)))
+                .isEqualTo("rib fracture");
+        assertThat(composer.label(vi, finding("AI", "Mass", new BigDecimal("0.5"), null, "EDITED", "left_nodule", null)))
+                .isEqualTo("left nodule");
+        // reviewed without a new label: still the model's finding, so it gets the display name
+        assertThat(composer.label(vi, finding("AI", "Mass", new BigDecimal("0.5"), null, "ACCEPTED", null, null)))
+                .isEqualTo("Khối mờ phổi");
     }
 
     /** The 21 labels of {@code ct-totalseg}, named as in the viewer ({@code frontend/src/i18n/locales/*.ts}). */
@@ -227,8 +270,8 @@ class ReportComposerTest {
     void findingsTextSaysScoreInBothLanguages() {
         List<FindingDto> findings = List.of(finding("AI", "Effusion", new BigDecimal("0.87"), null, "ACCEPTED", null, null));
 
-        assertThat(composer.findings(ReportLanguage.EN, findings, List.of())).isEqualTo("- Effusion (AI, score 0.87)");
-        assertThat(composer.findings(ReportLanguage.VI, findings, List.of())).isEqualTo("- Effusion (AI, điểm 0,87)");
+        assertThat(composer.findings(ReportLanguage.EN, findings, List.of())).isEqualTo("- Pleural effusion (AI, score 0.87)");
+        assertThat(composer.findings(ReportLanguage.VI, findings, List.of())).isEqualTo("- Tràn dịch màng phổi (AI, điểm 0,87)");
     }
 
     @Test
