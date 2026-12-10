@@ -3,16 +3,22 @@ import {
   CameraOutlined,
   DragOutlined,
   ExpandOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
   ZoomInOutlined,
 } from '@ant-design/icons';
-import { Badge, Button, Empty, Segmented, Slider, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { Badge, Button, Empty, Segmented, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SeriesDto, StudyDto } from '@/api/types';
 import { AiPanel } from '@/features/ai/AiPanel';
 import { AnnotationLayer2D, type DrawTool } from '@/features/annotations/AnnotationLayer2D';
 import { AnnotationsPanel } from '@/features/annotations/AnnotationsPanel';
-import { AnnotationTools, ArrowTextDialog } from '@/features/annotations/AnnotationTools';
+import {
+  AnnotationTools,
+  AnnotationVisibilityToggle,
+  ArrowTextDialog,
+} from '@/features/annotations/AnnotationTools';
 import type { Shape2D } from '@/features/annotations/geometry2d';
 import { useImageAnnotations } from '@/features/annotations/useImageAnnotations';
 import { useCan } from '@/features/auth/permissions';
@@ -26,12 +32,16 @@ import {
   type ViewerOverlay,
   type ViewerTool,
 } from './components/ImageViewer2D';
+import { MoreToolsButton } from './components/MoreToolsButton';
+import { OpacityControl } from './components/OpacityControl';
 import { AiPanelAside } from './components/PanelHandle';
 import { SeriesSidebar } from './components/SeriesSidebar';
+import { ToolbarGroup } from './components/ToolbarGroup';
 import { ViewerBar } from './components/ViewerBar';
 import { toolOption } from './lib/toolOption';
 import type { RefreshBudget } from './lib/useRefreshBudget';
 import { useStudyRun } from './useStudyRun';
+import { useToolbarMode } from './useToolbarMode';
 
 export interface StudyViewProps {
   study: StudyDto;
@@ -57,6 +67,8 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
   const can = useCan();
   const panelHidden = useWorkspaceStore((s) => s.aiPanelHidden);
   const viewerRef = useRef<ImageViewerHandle>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const { mode, groupRef, moreRef } = useToolbarMode(toolbarRef);
   const [tool, setTool] = useState<ViewerTool>('pan');
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null);
   const [pendingArrow, setPendingArrow] = useState<Shape2D | null>(null);
@@ -83,6 +95,11 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
       ? visibleHeatmaps.filter((l) => l !== label)
       : [...visibleHeatmaps, label];
     setHeatmapSel({ jobId, labels });
+  };
+
+  const toggleAnnotations = () => {
+    if (notes.visible) setDrawTool(null);
+    notes.setVisible(!notes.visible);
   };
 
   const capture = async () => (await viewerRef.current?.toBlob()) ?? null;
@@ -156,49 +173,77 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
             </>
           }
         />
-        <div className="viewer-toolbar" role="toolbar" aria-label={t('viewer.toolbar')}>
-          <Segmented<ViewerTool>
-            className="viewer-tools"
-            value={tool}
-            onChange={(next) => {
-              setTool(next);
-              setDrawTool(null);
-            }}
-            options={toolOptions}
+        <div
+          ref={toolbarRef}
+          className={`viewer-toolbar viewer-toolbar--${mode}`}
+          role="toolbar"
+          aria-label={t('viewer.toolbar')}
+        >
+          <ToolbarGroup label={t('viewer.groups.navigate')}>
+            <Segmented<ViewerTool>
+              className="viewer-tools"
+              value={tool}
+              onChange={(next) => {
+                setTool(next);
+                setDrawTool(null);
+              }}
+              options={toolOptions}
+            />
+          </ToolbarGroup>
+          {can('annotate') && !!series && (
+            <ToolbarGroup label={t('annotations.tools')}>
+              <AnnotationTools tool={drawTool} onTool={setDrawTool} visible={notes.visible} />
+            </ToolbarGroup>
+          )}
+          {mode === 'more' ? (
+            <MoreToolsButton
+              buttonRef={moreRef}
+              items={[
+                {
+                  key: 'visible',
+                  icon: notes.visible ? <EyeOutlined /> : <EyeInvisibleOutlined />,
+                  label: t(notes.visible ? 'annotations.hide' : 'annotations.show'),
+                  onClick: toggleAnnotations,
+                },
+                {
+                  key: 'reset',
+                  icon: <ExpandOutlined />,
+                  label: t('viewer.reset'),
+                  onClick: () => viewerRef.current?.reset(),
+                },
+                {
+                  key: 'screenshot',
+                  icon: <CameraOutlined />,
+                  label: t('viewer.screenshot'),
+                  onClick: () => void screenshot(),
+                },
+              ]}
+            />
+          ) : (
+            <ToolbarGroup label={t('viewer.groups.view')} groupRef={groupRef}>
+              <AnnotationVisibilityToggle visible={notes.visible} onToggle={toggleAnnotations} />
+              <Tooltip title={t('viewer.reset')}>
+                <Button
+                  icon={<ExpandOutlined />}
+                  aria-label={t('viewer.reset')}
+                  onClick={() => viewerRef.current?.reset()}
+                />
+              </Tooltip>
+              <Tooltip title={t('viewer.screenshot')}>
+                <Button
+                  icon={<CameraOutlined />}
+                  aria-label={t('viewer.screenshot')}
+                  onClick={() => void screenshot()}
+                />
+              </Tooltip>
+            </ToolbarGroup>
+          )}
+          <OpacityControl
+            label={t('viewer.overlayOpacity')}
+            value={opacity}
+            onChange={setOpacity}
+            showLabel={mode === 'inline'}
           />
-          <AnnotationTools
-            tool={drawTool}
-            onTool={setDrawTool}
-            visible={notes.visible}
-            onVisible={notes.setVisible}
-            canDraw={can('annotate') && !!series}
-          />
-          <Tooltip title={t('viewer.reset')}>
-            <Button
-              icon={<ExpandOutlined />}
-              aria-label={t('viewer.reset')}
-              onClick={() => viewerRef.current?.reset()}
-            />
-          </Tooltip>
-          <Tooltip title={t('viewer.screenshot')}>
-            <Button
-              icon={<CameraOutlined />}
-              aria-label={t('viewer.screenshot')}
-              onClick={() => void screenshot()}
-            />
-          </Tooltip>
-          <div className="viewer-toolbar__opacity">
-            <span>{t('viewer.overlayOpacity')}</span>
-            <Slider
-              min={0}
-              max={1}
-              step={0.05}
-              value={opacity}
-              onChange={setOpacity}
-              style={{ width: 120 }}
-              tooltip={{ formatter: (v) => `${Math.round((v ?? 0) * 100)}%` }}
-            />
-          </div>
         </div>
 
         <div className="viewer-page__canvas">

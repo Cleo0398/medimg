@@ -6,7 +6,7 @@ import {
   EyeOutlined,
   StarOutlined,
 } from '@ant-design/icons';
-import { Button, Input, Modal, Space, Tooltip } from 'antd';
+import { Button, Input, Modal, Tooltip } from 'antd';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DrawTool } from './AnnotationLayer2D';
@@ -19,48 +19,53 @@ const TOOL_ICONS: Record<DrawTool, ReactNode> = {
   LENGTH: <ColumnWidthOutlined />,
 };
 
-/** Drawing tools (toggle buttons) and the show / hide switch of the annotations. */
+/** The drawing tools, as toggle buttons. They are disabled while annotations are hidden. */
 export function AnnotationTools({
   tool,
   onTool,
   visible,
-  onVisible,
-  canDraw,
 }: {
   tool: DrawTool | null;
   onTool: (tool: DrawTool | null) => void;
   visible: boolean;
-  onVisible: (visible: boolean) => void;
-  canDraw: boolean;
 }) {
   const { t } = useTranslation();
   return (
-    <Space size={4} wrap role="group" aria-label={t('annotations.tools')}>
-      {canDraw &&
-        ANNOTATION_2D_KINDS.map((kind) => (
-          <Tooltip key={kind} title={t(`annotations.toolHints.${kind}`)}>
-            <Button
-              icon={TOOL_ICONS[kind]}
-              type={tool === kind ? 'primary' : 'default'}
-              aria-pressed={tool === kind}
-              aria-label={t(`annotations.draw.${kind}`)}
-              disabled={!visible}
-              onClick={() => onTool(tool === kind ? null : kind)}
-            />
-          </Tooltip>
-        ))}
-      <Tooltip title={t(visible ? 'annotations.hide' : 'annotations.show')}>
-        <Button
-          icon={visible ? <EyeOutlined /> : <EyeInvisibleOutlined />}
-          aria-pressed={visible}
-          aria-label={t('annotations.toggleVisible')}
-          onClick={() => {
-            if (visible) onTool(null);
-            onVisible(!visible);
-          }}
-        />
-      </Tooltip>
-    </Space>
+    <>
+      {ANNOTATION_2D_KINDS.map((kind) => (
+        <Tooltip key={kind} title={t(`annotations.toolHints.${kind}`)}>
+          <Button
+            icon={TOOL_ICONS[kind]}
+            type={tool === kind ? 'primary' : 'default'}
+            aria-pressed={tool === kind}
+            aria-label={t(`annotations.draw.${kind}`)}
+            disabled={!visible}
+            onClick={() => onTool(tool === kind ? null : kind)}
+          />
+        </Tooltip>
+      ))}
+    </>
+  );
+}
+
+/** The show / hide switch of the annotations, as a toggle button. */
+export function AnnotationVisibilityToggle({
+  visible,
+  onToggle,
+}: {
+  visible: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Tooltip title={t(visible ? 'annotations.hide' : 'annotations.show')}>
+      <Button
+        icon={visible ? <EyeOutlined /> : <EyeInvisibleOutlined />}
+        aria-pressed={visible}
+        aria-label={t('annotations.toggleVisible')}
+        onClick={onToggle}
+      />
+    </Tooltip>
   );
 }
 

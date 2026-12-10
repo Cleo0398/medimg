@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelDto, PredictionDto } from '@/api/types';
 import { queryKeys } from '@/api/queryKeys';
 import { useAuthStore } from '@/features/auth/authStore';
@@ -149,6 +149,103 @@ describe('VolumeStudyView viewer bar', () => {
     expect(bar.closest('.volume-tabs')).toBeNull();
     expect(within(bar).getByRole('link', { name: /Back to case/ })).toBeInTheDocument();
     expect(await within(bar).findByRole('button', { name: /Add to report/ })).toBeInTheDocument();
+  });
+});
+
+/** Reports `width` for the toolbar and a plain size for everything else it observes. */
+function stubToolbarWidth(width: number) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element): void {
+        const w = target.getAttribute('role') === 'toolbar' ? width : 900;
+        this.callback(
+          [{ target, contentRect: { width: w, height: 40 } } as unknown as ResizeObserverEntry],
+          this,
+        );
+      }
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
+}
+
+describe('VolumeStudyView toolbar', () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('groups the controls: navigate, measure and view', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(within(toolbar).getByRole('group', { name: 'Navigate' })).toBeInTheDocument();
+    expect(within(toolbar).getByRole('group', { name: 'Annotation tools' })).toBeInTheDocument();
+    const view = within(toolbar).getByRole('group', { name: 'View' });
+    expect(within(view).getByRole('radio', { name: 'Bone' })).toBeInTheDocument();
+    expect(within(view).getByRole('button', { name: 'Reset' })).toBeInTheDocument();
+  });
+
+  it('shows the window presets as a compact Select where the switch would not fit', async () => {
+    const user = userEvent.setup();
+    stubToolbarWidth(700);
+    serve();
+    const { engine } = await renderVolumeViewer();
+
+    expect(screen.queryByRole('radio', { name: 'Bone' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'CT window presets' }));
+    await user.click(await screen.findByTitle('Bone'));
+
+    expect(engine.windows.at(-1)).toEqual({ width: 1800, center: 400 });
+    expect(screen.getByTestId('mpr-window')).toHaveTextContent('W 1800 / L 400');
+  });
+
+  it('shows the window presets as a segmented switch where it fits', async () => {
+    stubToolbarWidth(900);
+    serve();
+    await renderVolumeViewer();
+
+    expect(screen.getByRole('radio', { name: 'Bone' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'CT window presets' })).not.toBeInTheDocument();
+  });
+
+  it('moves the presets and reset into a More tools menu when the row is narrow', async () => {
+    const user = userEvent.setup();
+    stubToolbarWidth(500);
+    serve();
+    const { engine } = await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(within(toolbar).queryByRole('group', { name: 'View' })).not.toBeInTheDocument();
+    // The overlay opacity stays on the row, named.
+    expect(
+      within(toolbar).getByRole('slider', { name: 'Segmentation opacity' }),
+    ).toBeInTheDocument();
+
+    await user.click(within(toolbar).getByRole('button', { name: 'More tools' }));
+    const menu = await screen.findByRole('menu');
+    await user.click(within(menu).getByRole('menuitem', { name: /Lung$/ }));
+    expect(engine.windows.at(-1)).toEqual({ width: 1500, center: -600 });
+
+    await user.click(within(toolbar).getByRole('button', { name: 'More tools' }));
+    const again = await screen.findByRole('menu');
+    // The active preset is marked with a check, not only by colour.
+    expect(
+      within(within(again).getByRole('menuitem', { name: /Lung$/ })).getByRole('img', {
+        name: 'check',
+      }),
+    ).toBeInTheDocument();
+    await user.click(within(again).getByRole('menuitem', { name: /Reset$/ }));
+    expect(engine.resets).toBe(1);
   });
 });
 

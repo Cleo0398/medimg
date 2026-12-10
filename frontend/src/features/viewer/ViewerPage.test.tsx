@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InputType, StudyDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import { useWorkspaceStore } from '@/features/layout/workspaceStore';
@@ -224,5 +224,139 @@ describe('X-ray viewer bar', () => {
     expect(inToolbar.queryByRole('button', { name: /Add to report/ })).not.toBeInTheDocument();
     expect(inToolbar.queryByRole('button', { name: 'Open report' })).not.toBeInTheDocument();
     expect(inToolbar.queryByTestId('pixel-spacing')).not.toBeInTheDocument();
+  });
+});
+
+/** Reports a fixed width for everything it observes, as a browser would after layout. */
+function widthObserver(width: number) {
+  return class {
+    private readonly callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+    }
+    observe(target: Element): void {
+      this.callback(
+        [{ target, contentRect: { width, height: 40 } } as unknown as ResizeObserverEntry],
+        this,
+      );
+    }
+    unobserve(): void {}
+    disconnect(): void {}
+  };
+}
+
+describe('X-ray toolbar', () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('groups the controls: navigate, annotation tools and view', async () => {
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    const navigate = within(toolbar).getByRole('group', { name: 'Navigate' });
+    expect(within(navigate).getAllByRole('radio')).toHaveLength(3);
+    const tools = within(toolbar).getByRole('group', { name: 'Annotation tools' });
+    expect(within(tools).getAllByRole('button')).toHaveLength(4);
+    const view = within(toolbar).getByRole('group', { name: 'View' });
+    for (const name of ['Show annotations', 'Reset', 'Screenshot']) {
+      expect(within(view).getByRole('button', { name })).toBeInTheDocument();
+    }
+    expect(within(toolbar).queryByRole('button', { name: 'More tools' })).not.toBeInTheDocument();
+  });
+
+  it('moves the view actions into a More tools menu when the row is narrow', async () => {
+    vi.stubGlobal('ResizeObserver', widthObserver(500));
+    const user = userEvent.setup();
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    expect(within(toolbar).queryByRole('group', { name: 'View' })).not.toBeInTheDocument();
+    const more = within(toolbar).getByRole('button', { name: 'More tools' });
+    expect(more).toHaveAttribute('aria-haspopup', 'menu');
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    // The opacity slider stays on the row, with its name.
+    expect(within(toolbar).getByRole('slider', { name: 'Heatmap opacity' })).toBeInTheDocument();
+
+    await user.click(more);
+
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    const menu = await screen.findByRole('menu');
+    // Each item's icon adds its own name in front of the label.
+    for (const name of [/Hide annotations$/, /Reset$/, /Screenshot$/]) {
+      expect(within(menu).getByRole('menuitem', { name })).toBeInTheDocument();
+    }
+
+    await user.click(within(menu).getByRole('menuitem', { name: /Hide annotations$/ }));
+
+    await waitFor(() => expect(more).toHaveAttribute('aria-expanded', 'false'));
+    await user.click(more);
+    expect(
+      await within(await screen.findByRole('menu')).findByRole('menuitem', {
+        name: /Show annotations$/,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps every control inline while the row has no measured width', async () => {
+    vi.stubGlobal('ResizeObserver', widthObserver(0));
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    expect(within(toolbar).getByRole('group', { name: 'View' })).toBeInTheDocument();
+    expect(within(toolbar).queryByRole('button', { name: 'More tools' })).not.toBeInTheDocument();
+  });
+
+  it('moves focus to the More tools button when the focused control goes into the menu', async () => {
+    let toolbarWidth = 800;
+    const live: { target: Element; callback: ResizeObserverCallback }[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly callback: ResizeObserverCallback;
+        constructor(callback: ResizeObserverCallback) {
+          this.callback = callback;
+        }
+        observe(target: Element): void {
+          live.push({ target, callback: this.callback });
+          this.callback(
+            [{ target, contentRect: { width: 800, height: 40 } } as unknown as ResizeObserverEntry],
+            this,
+          );
+        }
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    const reset = within(toolbar).getByRole('button', { name: 'Reset' });
+    act(() => reset.focus());
+    expect(reset).toHaveFocus();
+
+    toolbarWidth = 500;
+    act(() => {
+      for (const { target, callback } of live) {
+        if (target === toolbar) {
+          callback(
+            [
+              { target, contentRect: { width: toolbarWidth, height: 40 } },
+            ] as unknown as ResizeObserverEntry[],
+            {} as ResizeObserver,
+          );
+        }
+      }
+    });
+
+    expect(within(toolbar).getByRole('button', { name: 'More tools' })).toHaveFocus();
   });
 });
