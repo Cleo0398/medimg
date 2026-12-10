@@ -15,6 +15,12 @@ A sample whose `meta.json` carries an NIH box (`"box": [x, y, w, h]` in pixels) 
 the lesion rule: the score of its label is at least 0.60, the label is among the top 3 findings,
 the centre of the heatmap's hot area lies inside the box, and the input check is OK. The box is
 drawn on that sample's overlay.
+
+With `--candidates` the script scores images that were never shipped (a search for a new sample):
+it writes `candidates.md` with one row per image and the ids that pass the lesion rule, and
+returns 0 even when every candidate fails. It writes no `summary.md`.
+
+    python -m scripts.score_samples --candidates --out /out /candidates/cxr-*/xray.png
 """
 
 from __future__ import annotations
@@ -28,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from worker.pipelines.base import Finding
+from worker.pipelines.base import Finding, PipelineOutput
 from worker.pipelines.cxr_multilabel import DEFAULT_THRESHOLD, MAX_HEATMAPS, parse_threshold
 from worker.pipelines.input_check import OK, InputCheck
 
@@ -251,6 +257,8 @@ class SampleMeta:
     image_id: str
     label: str
     box: Box | None = None
+    raw: dict[str, object] = field(default_factory=dict, compare=False)
+    """Every field of the meta.json (the candidates table reads age, sex, archive, size ...)."""
 
 
 def read_sample_meta(png: Path) -> SampleMeta:
@@ -264,7 +272,7 @@ def read_sample_meta(png: Path) -> SampleMeta:
         if raw_box is not None:
             x, y, w, h = (float(v) for v in raw_box)
             box = (x, y, w, h)
-        return SampleMeta(str(meta["image_id"]), str(meta["label"]), box)
+        return SampleMeta(str(meta["image_id"]), str(meta["label"]), box, dict(meta))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise SampleError(f"{png}: cannot read the NIH label from {meta_path.name}: {exc}") from exc
 
@@ -296,55 +304,169 @@ def overlay(
     return out.getvalue(), np.asarray(heat)[..., 3]
 
 
+@dataclass
+class Scored:
+    """One image through the pipeline."""
+
+    meta: SampleMeta
+    expected: list[str]
+    output: PipelineOutput
+    verdict: Verdict
+    peaks: dict[str, tuple[float, float] | None]
+    sizes: dict[str, tuple[int, int]]
+    label: str
+    """The model label of a boxed sample ("" when it has none, or more than one)."""
+
+    @property
+    def peak(self) -> tuple[float, float] | None:
+        return self.peaks.get(self.label)
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return self.sizes.get(self.label, (0, 0))
+
+    def lesion(self) -> LesionVerdict | None:
+        if self.meta.box is None:
+            return None
+        return lesion_verdict(
+            self.label,
+            self.output.findings,
+            self.peak,
+            self.meta.box,
+            self.size,
+            self.output.input_check,
+        )
+
+
+def score_image(pipeline, png: Path, threshold: float, out: Path) -> Scored:
+    """Run the pipeline on one image and write the overlay of each expected label (with the NIH
+    box drawn on it, when the sample has one)."""
+    meta = read_sample_meta(png)
+    expected = expected_labels(meta.label)
+    data = png.read_bytes()
+    output = pipeline.run(data, {"threshold": threshold}, lambda _percent: None)
+    verdict = decide(expected, output.findings, threshold)
+    peaks: dict[str, tuple[float, float] | None] = {}
+    sizes: dict[str, tuple[int, int]] = {}
+    for label, heatmap in output.heatmaps.items():
+        if label not in expected:
+            continue
+        composite, alpha = overlay(data, heatmap, meta.box)
+        (out / f"{meta.image_id}-{label}.png").write_bytes(composite)
+        peaks[label] = heat_peak(alpha)
+        sizes[label] = (alpha.shape[1], alpha.shape[0])
+    label = expected[0] if len(expected) == 1 else ""
+    return Scored(meta, expected, output, verdict, peaks, sizes, label)
+
+
+def score_of(findings: list[Finding], label: str) -> float | None:
+    return next((f.confidence for f in findings if f.label == label), None)
+
+
+CANDIDATE_COLUMNS = (
+    "Image",
+    "NIH label",
+    "Age",
+    "Sex",
+    "Archive",
+    "NIH box (x, y, w, h px)",
+    "Score",
+    "Rank",
+    "Top 3",
+    "Peak (px)",
+    "In box",
+    "Input check",
+    "Result",
+    "SHA-256",
+    "Size",
+)
+
+
+def candidate_row(item: Scored) -> tuple[str, bool]:
+    """The candidates table row of one image, and whether it passes the lesion rule."""
+    meta, raw = item.meta, item.meta.raw
+    if meta.box is None:
+        raise SampleError(f"{meta.image_id}: a candidate needs an NIH box in its meta.json")
+    lesion = item.lesion()
+    assert lesion is not None
+    score = score_of(item.output.findings, item.label)
+    rank = label_rank(item.output.findings, item.label)
+    peak, (width, height) = item.peak, item.size
+    x, y, w, h = meta.box
+    cells = [
+        meta.image_id,
+        meta.label,
+        str(raw.get("age", "-")),
+        str(raw.get("sex", "-")),
+        str(raw.get("archive", "-")),
+        f"{x:.1f},{y:.1f} {w:.1f}x{h:.1f}",
+        "n/a" if score is None else f"{score:.3f}",
+        "-" if rank is None else str(rank),
+        ", ".join(f"{n} {s:.3f}" for n, s in top_findings(item.output.findings)),
+        "-" if peak is None else f"({peak[0] * width:.0f}, {peak[1] * height:.0f})",
+        "yes" if peak_in_box(peak, meta.box, item.size) else "NO",
+        input_check_cell(item.output.input_check),
+        "PASS" if lesion.ok else "FAIL: " + ", ".join(lesion.reasons),
+        str(raw.get("sha256", "-")),
+        str(raw.get("size", "-")),
+    ]
+    return "| " + " | ".join(cells) + " |", lesion.ok
+
+
+def run_candidates(args: argparse.Namespace, pipeline, threshold: float) -> int:
+    """Score every image, write `candidates.md` and return 0 whatever the results are."""
+    lines = [
+        "| " + " | ".join(CANDIDATE_COLUMNS) + " |",
+        "| " + " | ".join("---" for _ in CANDIDATE_COLUMNS) + " |",
+    ]
+    passing: list[str] = []
+    for png in args.images:
+        item = score_image(pipeline, png, threshold, args.out)
+        row, ok = candidate_row(item)
+        lines.append(row)
+        if ok:
+            passing.append(item.meta.image_id)
+    lines += ["", f"Passing: {', '.join(passing) if passing else 'none'}"]
+    text = "\n".join(lines) + "\n"
+    (args.out / "candidates.md").write_text(text, encoding="utf-8")
+    print(text)
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
     from worker.pipelines.cxr_multilabel import CxrMultilabelPipeline
 
     threshold = parse_threshold({"threshold": args.threshold})
     args.out.mkdir(parents=True, exist_ok=True)
     pipeline = CxrMultilabelPipeline()
+    if args.candidates:
+        return run_candidates(args, pipeline, threshold)
     lines = table_header(threshold)
     failed = 0
     unchecked: list[str] = []
     lesion_failed: list[str] = []
     for png in args.images:
-        meta = read_sample_meta(png)
-        image_id, nih_label = meta.image_id, meta.label
-        expected = expected_labels(nih_label)
-        data = png.read_bytes()
-        output = pipeline.run(data, {"threshold": threshold}, lambda _percent: None)
-        verdict = decide(expected, output.findings, threshold)
-        peaks: dict[str, tuple[float, float] | None] = {}
-        sizes: dict[str, tuple[int, int]] = {}
-        for label, heatmap in output.heatmaps.items():
-            if label not in expected:
-                continue
-            composite, alpha = overlay(data, heatmap, meta.box)
-            (args.out / f"{image_id}-{label}.png").write_bytes(composite)
-            peaks[label] = heat_peak(alpha)
-            sizes[label] = (alpha.shape[1], alpha.shape[0])
+        item = score_image(pipeline, png, threshold, args.out)
+        image_id, output = item.meta.image_id, item.output
         in_box = "-"
-        if meta.box is not None:
-            label = expected[0] if len(expected) == 1 else ""
-            peak, size = peaks.get(label), sizes.get(label, (0, 0))
-            in_box = in_box_cell(peak, meta.box, size)
-            lesion = lesion_verdict(
-                label, output.findings, peak, meta.box, size, output.input_check
-            )
+        lesion = item.lesion()
+        if lesion is not None and item.meta.box is not None:
+            in_box = in_box_cell(item.peak, item.meta.box, item.size)
             if not lesion.ok:
                 lesion_failed.append(f"{image_id} ({', '.join(lesion.reasons)})")
         lines.append(
             table_row(
                 image_id,
-                nih_label,
-                expected,
-                verdict,
+                item.meta.label,
+                item.expected,
+                item.verdict,
                 output.findings,
-                peaks,
+                item.peaks,
                 output.input_check,
                 in_box,
             )
         )
-        if not verdict.ok:
+        if not item.verdict.ok:
             failed += 1
         if input_check_failed(output.input_check):
             unchecked.append(f"{image_id} ({input_check_cell(output.input_check)})")
@@ -371,6 +493,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("images", nargs="+", type=Path, help="xray.png files (meta.json beside)")
     parser.add_argument("--out", type=Path, required=True, help="folder for overlays and summary")
     parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
+    parser.add_argument(
+        "--candidates",
+        action="store_true",
+        help="score images of a search (each needs an NIH box): write candidates.md, exit 0",
+    )
     args = parser.parse_args(argv)
     try:
         return run(args)

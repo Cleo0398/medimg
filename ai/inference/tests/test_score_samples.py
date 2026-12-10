@@ -440,3 +440,145 @@ def test_a_sample_without_a_box_gets_no_green_frame(tmp_path, monkeypatch, capsy
     with Image.open(tmp_path / "out" / "00000100_000-Mass.png") as img:
         assert img.convert("RGBA").getpixel((100, 40)) != (0, 255, 0, 255)
     assert "| - |" in (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------------ candidates mode
+A_ID, B_ID = "00000100_000", "00000200_000"
+LOW = [Finding("Mass", 0.40), Finding("Nodule", 0.30)]
+
+
+def make_candidate(tmp_path, image_id, shade, box, **extra):
+    folder = tmp_path / f"cxr-{image_id}"
+    folder.mkdir()
+    data = png_bytes(Image.new("L", (W, H), shade))
+    (folder / "xray.png").write_bytes(data)
+    meta = {
+        "image_id": image_id,
+        "label": "Mass",
+        "box": list(box),
+        "age": 44,
+        "sex": "F",
+        "view": "PA",
+        "archive": "images_003",
+        "sha256": "ab" * 32,
+        "size": len(data),
+    }
+    meta.update(extra)
+    (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return folder / "xray.png", data
+
+
+class ByImagePipeline:
+    """Gives the image `fail_data` a low score and an unavailable-looking check; the rest pass."""
+
+    def __init__(self, fail_data):
+        self.fail_data = fail_data
+
+    def run(self, data, params, progress):
+        failing = data == self.fail_data
+        return PipelineOutput(
+            "v",
+            LOW if failing else LESION,
+            {"Mass": heatmap_png()},
+            input_check=WARNED if failing else OK_CHECK,
+        )
+
+
+def run_candidates(tmp_path, monkeypatch, capsys):
+    import worker.pipelines.cxr_multilabel as module
+
+    a, _ = make_candidate(tmp_path, A_ID, 90, AROUND_PEAK)
+    b, b_data = make_candidate(tmp_path, B_ID, 91, ELSEWHERE)
+    monkeypatch.setattr(module, "CxrMultilabelPipeline", lambda: ByImagePipeline(b_data))
+    out = tmp_path / "out"
+    code = score_samples.main(["--candidates", "--out", str(out), str(a), str(b)])
+    return code, out, capsys.readouterr()
+
+
+def table_rows(text):
+    return [line for line in text.splitlines() if line.startswith("| 0")]
+
+
+def test_candidates_mode_returns_0_and_writes_one_row_per_image(tmp_path, monkeypatch, capsys):
+    code, out, captured = run_candidates(tmp_path, monkeypatch, capsys)
+    assert code == 0, captured.err
+    text = (out / "candidates.md").read_text(encoding="utf-8")
+    rows = table_rows(text)
+    assert [row.split("|")[1].strip() for row in rows] == [A_ID, B_ID]
+    header = next(line for line in text.splitlines() if line.startswith("| Image"))
+    assert all(row.count("|") == header.count("|") for row in rows)
+
+
+def test_candidates_rows_carry_the_columns_the_pick_needs(tmp_path, monkeypatch, capsys):
+    _, out, _ = run_candidates(tmp_path, monkeypatch, capsys)
+    text = (out / "candidates.md").read_text(encoding="utf-8")
+    first, second = ([cell.strip() for cell in row.split("|")[1:-1]] for row in table_rows(text))
+    header = [
+        cell.strip()
+        for cell in next(line for line in text.splitlines() if line.startswith("| Image")).split(
+            "|"
+        )[1:-1]
+    ]
+    named = dict(zip(header, first, strict=True))
+    assert named["Image"] == A_ID
+    assert named["NIH label"] == "Mass"
+    assert (named["Age"], named["Sex"], named["Archive"]) == ("44", "F", "images_003")
+    assert named["NIH box (x, y, w, h px)"] == "100.0,20.0 60.0x40.0"
+    assert named["Score"] == "0.850"  # at least three decimals
+    assert named["Rank"] == "1"
+    assert named["Top 3"] == "Mass 0.850, Nodule 0.300, Effusion 0.200"
+    assert named["Peak (px)"] == "(130, 40)"
+    assert named["In box"] == "yes"
+    assert named["Input check"] == "OK (1.09)"
+    assert named["Result"] == "PASS"
+    assert named["SHA-256"] == "ab" * 32
+    assert named["Size"] == str(len(png_bytes(Image.new("L", (W, H), 90))))
+    other = dict(zip(header, second, strict=True))
+    assert other["Result"].startswith("FAIL")
+    for reason in ("score < 0.60", "peak outside box", "input check not OK"):
+        assert reason in other["Result"]
+    assert other["In box"] == "NO"
+    assert other["Input check"] == "WARNING NOT_CHEST_XRAY (3.20)"
+
+
+def test_candidates_mode_lists_the_passing_ids(tmp_path, monkeypatch, capsys):
+    _, out, _ = run_candidates(tmp_path, monkeypatch, capsys)
+    lines = (out / "candidates.md").read_text(encoding="utf-8").rstrip("\n").splitlines()
+    assert lines[-1] == f"Passing: {A_ID}"
+
+
+def test_candidates_mode_with_no_pass_says_none(tmp_path, monkeypatch, capsys):
+    import worker.pipelines.cxr_multilabel as module
+
+    b, b_data = make_candidate(tmp_path, B_ID, 91, ELSEWHERE)
+    monkeypatch.setattr(module, "CxrMultilabelPipeline", lambda: ByImagePipeline(b_data))
+    out = tmp_path / "out"
+    assert score_samples.main(["--candidates", "--out", str(out), str(b)]) == 0
+    assert (out / "candidates.md").read_text(encoding="utf-8").rstrip().endswith("Passing: none")
+
+
+def test_candidates_mode_writes_no_summary_and_keeps_going_on_a_failed_check(
+    tmp_path, monkeypatch, capsys
+):
+    code, out, captured = run_candidates(tmp_path, monkeypatch, capsys)
+    assert code == 0
+    assert not (out / "summary.md").exists()
+    assert "input check is not OK" not in captured.err
+    assert (out / f"{A_ID}-Mass.png").is_file()  # the overlay with the box, for the artifact
+
+
+def test_candidates_mode_needs_a_box(tmp_path, monkeypatch, capsys):
+    import worker.pipelines.cxr_multilabel as module
+
+    folder = tmp_path / "cxr-x"
+    folder.mkdir()
+    (folder / "xray.png").write_bytes(png_bytes(Image.new("L", (W, H), 90)))
+    (folder / "meta.json").write_text(
+        json.dumps({"image_id": "x", "label": "Mass"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(module, "CxrMultilabelPipeline", lambda: BoxedPipeline(LESION))
+    code = score_samples.main(
+        ["--candidates", "--out", str(tmp_path / "out"), str(folder / "xray.png")]
+    )
+    assert code == 2
+    assert "box" in capsys.readouterr().err
