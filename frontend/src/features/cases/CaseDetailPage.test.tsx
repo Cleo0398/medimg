@@ -56,6 +56,30 @@ describe('AI history on the case page', () => {
     expect(region).toHaveClass('study-jobs');
     expect(within(region).getByRole('table')).toBeInTheDocument();
   });
+
+  it('is not a tab stop on a wide screen', async () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: (query: string) => ({
+        matches: true,
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      }),
+    });
+    try {
+      renderCase([donePrediction], false);
+
+      const region = await screen.findByRole('region', { name: 'AI analysis history' });
+      expect(region).not.toHaveAttribute('tabindex');
+    } finally {
+      if (original) Object.defineProperty(window, 'matchMedia', original);
+    }
+  });
 });
 
 describe('top finding on the case page', () => {

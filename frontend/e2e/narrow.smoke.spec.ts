@@ -405,6 +405,13 @@ for (const lang of ['en', 'vi'] as const) {
       expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
     await expectNoSidewaysScroll(page);
+
+    // The long name is cut on one line, and the tooltip carries all of it.
+    const text = page.locator('.stack-table .structure-name').first();
+    expect(await text.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    expect(await text.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(30);
+    await text.hover();
+    await expect(page.getByRole('tooltip')).toContainText(LONG_STRUCTURE);
   });
 
   test(`the case page stacks the study card (${lang})`, async ({ page }) => {
@@ -420,6 +427,7 @@ for (const lang of ['en', 'vi'] as const) {
     // The five-column history scrolls inside its own region.
     const region = page.locator('.study-jobs');
     await expect(region).toBeVisible();
+    await expect(region).toHaveAttribute('tabindex', '0');
     expect(await region.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   });
 }

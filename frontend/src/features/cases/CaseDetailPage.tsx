@@ -1,6 +1,17 @@
 import { ArrowLeftOutlined, CloudUploadOutlined, StarFilled } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Card, Descriptions, Empty, Result, Skeleton, Table, Tag, Typography } from 'antd';
+import {
+  Button,
+  Card,
+  Descriptions,
+  Empty,
+  Grid,
+  Result,
+  Skeleton,
+  Table,
+  Tag,
+  Typography,
+} from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -195,6 +206,8 @@ function StudyCard({ study, onThumbError }: { study: StudyDto; onThumbError: () 
 function StudyJobsTable({ studyId }: { studyId: string }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  // Only a narrow screen scrolls the table, so only there the region is a tab stop.
+  const narrow = Grid.useBreakpoint().sm === false;
   const jobs = useQuery({
     queryKey: queryKeys.studies.predictions(studyId),
     queryFn: () => studiesApi.predictions(studyId),
@@ -245,7 +258,12 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
     <>
       <PausedNote queue="ai" waiting={jobs.data?.some((j) => j.status === 'QUEUED') ?? false} />
       {/* A region that scrolls, so the five columns keep their headings on a narrow screen. */}
-      <div className="study-jobs" role="region" tabIndex={0} aria-label={t('caseDetail.aiHistory')}>
+      <div
+        className="study-jobs"
+        role="region"
+        tabIndex={narrow ? 0 : undefined}
+        aria-label={t('caseDetail.aiHistory')}
+      >
         <Table<PredictionDto>
           size="small"
           rowKey="jobId"
