@@ -232,6 +232,25 @@ class XrayTableTest(unittest.TestCase):
         self.assertEqual(len(set(others)), len(others))
         self.assertLess(sum(s.size for s in samples), 10_000_000)
 
+    def test_lesion_sample(self):
+        boxed = [s for s in fs.XRAY_SAMPLES if s.box is not None]
+        self.assertEqual(len(boxed), 1)
+        s = boxed[0]
+        self.assertEqual(s.image_id, "00018101_012")
+        self.assertIn(s.label, ("Mass", "Nodule"))
+        self.assertEqual(s.finding, s.label.lower())
+        self.assertIn(s.archive, fs.XRAY_ARCHIVES)
+        self.assertEqual(s.archive, "images_008")
+        x, y, w, h = s.box
+        self.assertTrue(0 <= x < x + w <= 1024 and 0 <= y < y + h <= 1024)
+        self.assertEqual(s.box, (172.3, 184.2, 259.0, 324.0))
+        self.assertEqual(
+            s.sha256, "2b28b83c4cfa9e7c811233bdc607f81655626b02bb10fa51eefec9f1a5f26c90"
+        )
+        self.assertEqual(s.size, 440_690)
+        self.assertEqual((s.age, s.sex, s.view), (34, "M", "PA"))
+        self.assertLess(sum(x.size for x in fs.XRAY_SAMPLES), 10_000_000)
+
     def test_pinned_urls(self):
         self.assertIn(fs.XRAY_REVISION, fs.XRAY_ARCHIVE_URL)
         self.assertTrue(fs.XRAY_ARCHIVE_URL.endswith("/data/images/images_001.zip"))
@@ -268,10 +287,10 @@ class XrayArchiveTableTest(unittest.TestCase):
         self.assertEqual(fs.archive_url("images_001"), fs.XRAY_ARCHIVE_URL)
         self.assertEqual(fs.archive_url("images_002"), fs.XRAY_ARCHIVE_URL_2)
 
-    def test_samples_default_to_the_first_archive_without_a_box(self):
+    def test_samples_without_a_box_are_in_the_first_archive(self):
         for s in (*fs.XRAY_SAMPLES, *fs.XRAY_CALIBRATION):
-            self.assertEqual(s.archive, "images_001")
-            self.assertIsNone(s.box)
+            if s.box is None:
+                self.assertEqual(s.archive, "images_001")
 
     def test_meta_of_a_sample_without_a_box_is_unchanged(self):
         sample = make_sample("00000001_000", b"x")

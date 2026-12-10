@@ -7,7 +7,7 @@ the chosen members, so a run transfers a few hundred MB instead of the whole arc
 subject's row of the dataset's meta.csv is saved next to its CT as `meta.json` (seed_samples.py
 describes the sample with it).
 
-Three chest X-rays come the same way from the NIH ChestX-ray14 images, read from a Hugging Face
+Four chest X-rays come the same way from the NIH ChestX-ray14 images, read from a Hugging Face
 mirror pinned at one revision (no restrictions on use, attribution required). Only the chosen PNG
 files are read (under 10 MB in all), and each one is checked against a SHA-256 pinned below.
 
@@ -547,8 +547,9 @@ class XraySample:
     box: tuple[float, float, float, float] | None = None
 
 
-# Frontal (PA) views of adults, one NIH label each, from images_001.zip. NIH labels are mined from
-# the radiology reports, so they are not confirmed diagnoses. The images carry only the usual
+# Frontal (PA) views of adults, one NIH label each. The first three are from images_001.zip; the
+# Mass sample is from images_008.zip and carries NIH's box around the finding. NIH labels are mined
+# from the radiology reports, so they are not confirmed diagnoses. The images carry only the usual
 # L or R marker, which may carry the technologist's initials: no names, dates or ID numbers.
 XRAY_SAMPLES = (
     XraySample(
@@ -580,6 +581,18 @@ XRAY_SAMPLES = (
         "PA",
         412_810,
         "0b0292a56e824b1e1b0b3fb1ad77eebf76b615e2499a4e774f212d34021e4ab5",
+    ),
+    XraySample(
+        "00018101_012",
+        "Mass",
+        "mass",
+        34,
+        "M",
+        "PA",
+        440_690,
+        "2b28b83c4cfa9e7c811233bdc607f81655626b02bb10fa51eefec9f1a5f26c90",
+        archive="images_008",
+        box=(172.3, 184.2, 259.0, 324.0),
     ),
 )
 
