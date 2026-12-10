@@ -533,15 +533,10 @@ test.describe('More tools', () => {
     await expect(more).toBeFocused();
   });
 
-  test('is not shown at 1440 and 1280', async ({ page }) => {
-    for (const size of [
-      { width: 1440, height: 900 },
-      { width: 1280, height: 800 },
-    ]) {
-      await page.setViewportSize(size);
-      await OPEN_VIEWER.xray(page, 'en');
-      await expect(page.getByRole('button', { name: 'More tools' })).toHaveCount(0);
-    }
+  test('is not shown at 1440, where the row fits', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await OPEN_VIEWER.xray(page, 'en');
+    await expect(page.getByRole('button', { name: 'More tools' })).toHaveCount(0);
   });
 });
 
@@ -596,3 +591,29 @@ test('the crosshair still follows a click on the axial pane with the readouts in
 
   await expect.poll(async () => (await crosshair.textContent()) ?? '').not.toBe(before);
 });
+
+for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
+  test.describe(`nothing sticks out of the toolbar, ${kind}`, () => {
+    for (const lang of ['en', 'vi'] as const) {
+      for (const width of [1440, 1280, 1150, 1101, 1024, 768, 320]) {
+        test(`at ${width} px (${lang})`, async ({ page }) => {
+          await page.setViewportSize({ width, height: 900 });
+          await OPEN_VIEWER[kind](page, lang);
+
+          const toolbar = page.getByRole('toolbar');
+          await expect(toolbar).toBeVisible();
+          const fits = await toolbar.evaluate((el) => ({
+            content: el.scrollWidth - el.clientWidth,
+            page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          }));
+          expect(fits.content).toBeLessThanOrEqual(0);
+          expect(fits.page).toBeLessThanOrEqual(0);
+          // On one row wherever the row is wide enough for the More layout.
+          if (width >= 768) {
+            expect((await toolbar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
+          }
+        });
+      }
+    }
+  });
+}
