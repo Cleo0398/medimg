@@ -128,6 +128,42 @@ class XrayInfoTest(unittest.TestCase):
             self.assertLessEqual(len(info["description"]), 500)
             self.assertLessEqual(len(info["source"]), 300)
 
+    def test_the_first_three_descriptions_are_unchanged(self):
+        stem = "NIH label (text-mined from the report, not a confirmed diagnosis): "
+        expected = {
+            "00000190_000": f"{stem}No Finding. Frontal PA view. 29-year-old male patient.",
+            "00000045_000": f"{stem}Cardiomegaly. Frontal PA view. 70-year-old female patient.",
+            "00000025_000": f"{stem}Effusion. Frontal PA view. 71-year-old male patient.",
+        }
+        samples = {s.image_id: s for s in fs.XRAY_SAMPLES}
+        for image_id, description in expected.items():
+            info = ss.xray_info(image_id, fs.xray_meta(samples[image_id]))
+            self.assertEqual(info["description"], description)
+
+    def test_a_boxed_sample_says_where_the_heatmap_falls_after_the_label_sentence(self):
+        sentence = (
+            "The model's heatmap for this label is centred inside the area NIH marked on the image."
+        )
+        boxed = next(s for s in fs.XRAY_SAMPLES if s.box is not None)
+        description = ss.xray_info(boxed.image_id, fs.xray_meta(boxed))["description"]
+        self.assertTrue(description.startswith("NIH label (text-mined from the report, not a "))
+        self.assertTrue(description.endswith(sentence))
+        self.assertEqual(description.count(sentence), 1)
+        self.assertNotIn("…", description)  # _clip cut nothing
+        self.assertLessEqual(len(description), ss.DESCRIPTION_MAX)
+
+    def test_the_sentence_needs_a_box_in_the_meta(self):
+        boxed = next(s for s in fs.XRAY_SAMPLES if s.box is not None)
+        meta = fs.xray_meta(boxed)
+        del meta["box"]
+        self.assertNotIn("heatmap", ss.xray_info(boxed.image_id, meta)["description"])
+        self.assertNotIn("heatmap", ss.xray_info("00000003_000", XRAY_META)["description"])
+
+    def test_the_source_of_the_boxed_sample_is_under_300_characters(self):
+        boxed = next(s for s in fs.XRAY_SAMPLES if s.box is not None)
+        info = ss.xray_info(boxed.image_id, fs.xray_meta(boxed))
+        self.assertLess(len(info["source"]), 300)
+
     def test_without_meta_still_valid(self):
         info = ss.xray_info("00000003_000", {})
         self.assertTrue(info["title"])

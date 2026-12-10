@@ -105,7 +105,8 @@ summary and the same numbers. It does not copy the tables.
   run, and `scripts/calibrate_input_check.py` fails when a result differs from the recorded one.
 - **Measured results** (the same numbers as `ai/inference/README.md`):
   - test split: 1 of 600 NIH images warned;
-  - the three samples: 1.878, 1.093 and 0.827, all OK;
+  - the three samples: 1.878, 1.093 and 0.827, all OK; the fourth sample (00018101_012, with an NIH box) is not
+    part of that record and scores 1.27, OK;
   - calibration NIH images: 12 of 12 OK;
   - non-NIH chest X-rays from Wikimedia Commons: 0 of 10 warned, scores 1.203 to 2.080;
   - non-chest images: every one warned. The lowest fresh non-chest score is 3.060, a margin of 1.22 over the

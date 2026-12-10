@@ -7,7 +7,7 @@ the chosen members, so a run transfers a few hundred MB instead of the whole arc
 subject's row of the dataset's meta.csv is saved next to its CT as `meta.json` (seed_samples.py
 describes the sample with it).
 
-Three chest X-rays come the same way from the NIH ChestX-ray14 images, read from a Hugging Face
+Four chest X-rays come the same way from the NIH ChestX-ray14 images, read from a Hugging Face
 mirror pinned at one revision (no restrictions on use, attribution required). Only the chosen PNG
 files are read (under 10 MB in all), and each one is checked against a SHA-256 pinned below.
 
@@ -66,6 +66,29 @@ XRAY_ARCHIVE_BYTES = 2_010_553_014
 # The second archive of the same revision (patients 1336 to 3923), for the input check's reference.
 XRAY_ARCHIVE_URL_2 = f"{XRAY_REPO_URL}/resolve/{XRAY_REVISION}/data/images/images_002.zip"
 XRAY_ARCHIVE_BYTES_2 = 3_952_086_082
+# All twelve archives of the revision with their byte sizes (a changed size means the revision is
+# no longer served).
+XRAY_ARCHIVES = {
+    "images_001": XRAY_ARCHIVE_BYTES,
+    "images_002": XRAY_ARCHIVE_BYTES_2,
+    "images_003": 3_933_374_676,
+    "images_004": 3_843_097_813,
+    "images_005": 3_939_677_731,
+    "images_006": 3_985_815_542,
+    "images_007": 4_015_817_466,
+    "images_008": 4_017_866_318,
+    "images_009": 4_110_841_707,
+    "images_010": 4_181_069_714,
+    "images_011": 4_186_590_070,
+    "images_012": 2_913_827_342,
+}
+
+
+def archive_url(name: str) -> str:
+    """The URL of one archive of the pinned revision (`images_001` to `images_012`)."""
+    return f"{XRAY_REPO_URL}/resolve/{XRAY_REVISION}/data/images/{name}.zip"
+
+
 NIH_URL = "https://nihcc.app.box.com/v/ChestXray-NIHCC"
 NIH_PAPER_DOI = "10.1109/CVPR.2017.369"
 
@@ -519,10 +542,14 @@ class XraySample:
     view: str
     size: int
     sha256: str
+    archive: str = "images_001"
+    # NIH's box around the finding (x, y, w, h in pixels of the 1024 x 1024 image), when it has one
+    box: tuple[float, float, float, float] | None = None
 
 
-# Frontal (PA) views of adults, one NIH label each, from images_001.zip. NIH labels are mined from
-# the radiology reports, so they are not confirmed diagnoses. The images carry only the usual
+# Frontal (PA) views of adults, one NIH label each. The first three are from images_001.zip; the
+# Mass sample is from images_008.zip and carries NIH's box around the finding. NIH labels are mined
+# from the radiology reports, so they are not confirmed diagnoses. The images carry only the usual
 # L or R marker, which may carry the technologist's initials: no names, dates or ID numbers.
 XRAY_SAMPLES = (
     XraySample(
@@ -554,6 +581,18 @@ XRAY_SAMPLES = (
         "PA",
         412_810,
         "0b0292a56e824b1e1b0b3fb1ad77eebf76b615e2499a4e774f212d34021e4ab5",
+    ),
+    XraySample(
+        "00018101_012",
+        "Mass",
+        "mass",
+        34,
+        "M",
+        "PA",
+        440_690,
+        "2b28b83c4cfa9e7c811233bdc607f81655626b02bb10fa51eefec9f1a5f26c90",
+        archive="images_008",
+        box=(172.3, 184.2, 259.0, 324.0),
     ),
 )
 
@@ -716,9 +755,10 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def xray_meta(sample: XraySample) -> dict[str, str | int]:
-    """What seed_samples.py needs to describe the sample (saved as `meta.json`)."""
-    return {
+def xray_meta(sample: XraySample) -> dict[str, str | int | list[float]]:
+    """What seed_samples.py needs to describe the sample (saved as `meta.json`). A sample with an
+    NIH box also carries the box and its archive."""
+    meta: dict[str, str | int | list[float]] = {
         "image_id": sample.image_id,
         "label": sample.label,
         "finding": sample.finding,
@@ -726,6 +766,10 @@ def xray_meta(sample: XraySample) -> dict[str, str | int]:
         "sex": sample.sex,
         "view": sample.view,
     }
+    if sample.box is not None:
+        meta["box"] = list(sample.box)
+        meta["archive"] = sample.archive
+    return meta
 
 
 def xray_path(dest: Path, sample: XraySample, calibration: bool = False) -> Path:
@@ -868,21 +912,32 @@ def fetch_xrays(
 ) -> int:
     """The X-ray part (the samples, or the calibration set). Returns 1 (after printing why) when
     the mirror, the pinned revision or a checksum fails, so the CTs fetched before it are kept."""
+    url = args.xray_url
     try:
-        source: RangeSource | None = None
+        sources: dict[str, RangeSource] = {}
         members: dict[str, ZipEntry] = {}
         pending = [s for s in samples if not xray_present(args.dest, s, calibration)]
-        if pending:  # a second run reads nothing from the network
-            source = open_source(args.xray_url)
-            if args.xray_url == XRAY_ARCHIVE_URL and source.size != xray_bytes:
+        by_archive: dict[str, list[XraySample]] = {}
+        for sample in pending:  # a second run reads nothing from the network
+            by_archive.setdefault(sample.archive, []).append(sample)
+        unknown = [name for name in by_archive if name not in XRAY_ARCHIVES]
+        if unknown:
+            raise XrayFetchError(f"{unknown[0]} is not an archive of the pinned revision")
+        for name, group in by_archive.items():
+            # --xray-url replaces the first archive only (the tests' local server)
+            url = args.xray_url if name == "images_001" else archive_url(name)
+            expected = xray_bytes if name == "images_001" else XRAY_ARCHIVES[name]
+            source = open_source(url)
+            if url == archive_url(name) and source.size != expected:
                 raise XrayFetchError(
                     f"the pinned revision is no longer served (archive is {source.size} bytes, "
-                    f"expected {xray_bytes})"
+                    f"expected {expected})"
                 )
-            print(f"reading the central directory of {args.xray_url}")
-            members = find_xray_members(read_entries(source), pending)
+            print(f"reading the central directory of {url}")
+            members.update(find_xray_members(read_entries(source), group))
+            sources[name] = source
         for sample in samples:
-            fetch_xray(source, members, sample, args.dest, calibration)
+            fetch_xray(sources.get(sample.archive), members, sample, args.dest, calibration)
         folder = args.dest / "calibration" if calibration else args.dest
         folder.mkdir(parents=True, exist_ok=True)
         if calibration:
@@ -893,7 +948,7 @@ def fetch_xrays(
         (folder / "ATTRIBUTION-xray.md").write_text(xray_attribution(samples), encoding="utf-8")
         print(f"wrote {folder / 'ATTRIBUTION-xray.md'}")
     except (OSError, ZipFormatError, XrayFetchError) as exc:  # OSError includes URLError
-        print(f"error: X-ray samples: {exc} ({args.xray_url})", file=sys.stderr)
+        print(f"error: X-ray samples: {exc} ({url})", file=sys.stderr)
         return 1
     return 0
 
