@@ -4,17 +4,24 @@ type Level = 'inline' | 'compact' | 'more' | 'wrap';
 
 /**
  * Gives every `role="toolbar"` a box in jsdom, which has no layout: `clientWidth` is `width`, and
- * `scrollWidth` is the width the toolbar's current layout needs (`needs[level]`) when that is more,
+ * `scrollWidth` is the width the toolbar's current layout needs (`needs[level]`, or `barNeeds` for
+ * a `.viewer-bar`) when that is more,
  * as a row that overflows reports. The layout is read from the `viewer-toolbar--<level>` class.
  * Returns `resize` to change the width and notify the observers, `setNeeds`, and `restore`.
  */
-export function stubToolbarSize(width: number, initialNeeds: Partial<Record<Level, number>>) {
+export function stubToolbarSize(
+  width: number,
+  initialNeeds: Partial<Record<Level, number>>,
+  initialBarNeeds: Partial<Record<Level, number>> = {},
+) {
   let current = width;
   let needs = initialNeeds;
-  const isToolbar = (el: Element) => el.getAttribute('role') === 'toolbar';
+  const barNeeds = initialBarNeeds;
+  const isBar = (el: Element) => el.classList.contains('viewer-bar');
+  const isToolbar = (el: Element) => el.getAttribute('role') === 'toolbar' || isBar(el);
   const levelOf = (el: Element) =>
     (['inline', 'compact', 'more', 'wrap'] as const).find((l) =>
-      el.classList.contains(`viewer-toolbar--${l}`),
+      el.classList.contains(`${isBar(el) ? 'viewer-bar' : 'viewer-toolbar'}--${l}`),
     );
   const proto = HTMLElement.prototype;
   const client = Object.getOwnPropertyDescriptor(proto, 'clientWidth');
@@ -30,7 +37,7 @@ export function stubToolbarSize(width: number, initialNeeds: Partial<Record<Leve
     get(this: HTMLElement) {
       if (!isToolbar(this)) return 0;
       const level = levelOf(this);
-      return Math.max(current, (level && needs[level]) || 0);
+      return Math.max(current, (level && (isBar(this) ? barNeeds : needs)[level]) || 0);
     },
   });
 

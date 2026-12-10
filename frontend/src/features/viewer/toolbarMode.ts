@@ -22,6 +22,12 @@ export const HYSTERESIS = 16;
 const PLAIN: readonly ToolbarLevel[] = ['inline', 'more', 'wrap'];
 const WITH_PRESETS: readonly ToolbarLevel[] = ['inline', 'compact', 'more', 'wrap'];
 
+/**
+ * The layouts of the bar above the image: the report actions with their names (`inline`), as icons
+ * (`compact`), then the whole bar wrapping onto a second row as the last resort.
+ */
+export const BAR_LADDER: readonly ToolbarLevel[] = ['inline', 'compact', 'wrap'];
+
 /** The layouts from the widest to the narrowest. */
 export function ladderFor(hasPresets: boolean): readonly ToolbarLevel[] {
   return hasPresets ? WITH_PRESETS : PLAIN;

@@ -22,9 +22,13 @@ import {
  */
 export function useToolbarMode(
   toolbarRef: RefObject<HTMLElement | null>,
-  { hasPresets = false, resetKey = '' }: { hasPresets?: boolean; resetKey?: string } = {},
+  {
+    hasPresets = false,
+    resetKey = '',
+    ladder: custom,
+  }: { hasPresets?: boolean; resetKey?: string; ladder?: readonly ToolbarLevel[] } = {},
 ) {
-  const ladder = ladderFor(hasPresets);
+  const ladder = custom ?? ladderFor(hasPresets);
   const [level, setLevel] = useState<ToolbarLevel>('inline');
   const current = useRef(level);
   const needed = useRef<NeededWidths>({});

@@ -117,6 +117,33 @@ describe('VolumeStudyView viewer bar', () => {
     ).toBeNull();
   });
 
+  it('turns the report actions into icons before the bar wraps', async () => {
+    const size = stubToolbarSize(600, {}, { inline: 700, compact: 500 });
+    try {
+      serve();
+      await renderVolumeViewer();
+
+      const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+      const add = await within(bar).findByRole('button', { name: 'Add to report' });
+      expect(bar).toHaveClass('viewer-bar--compact');
+      expect(add).toHaveTextContent('');
+    } finally {
+      size.restore();
+    }
+  });
+
+  it('shows no empty tag for a study without a body part', async () => {
+    const bare = { ...ctStudy, bodyPart: '' };
+    serve();
+    server.use(mock.get(`${API}/studies/${ctStudy.id}`, () => HttpResponse.json(bare)));
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    for (const tag of Array.from(bar.querySelectorAll('.ant-tag'))) {
+      expect(tag.textContent?.trim()).not.toBe('');
+    }
+  });
+
   it('shows the report actions on the MPR tab only, and keeps the back link and tags on 3D', async () => {
     const user = userEvent.setup();
     serve();

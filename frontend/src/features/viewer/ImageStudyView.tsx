@@ -38,7 +38,9 @@ import { AiPanelAside } from './components/PanelHandle';
 import { SeriesSidebar } from './components/SeriesSidebar';
 import { ToolbarGroup } from './components/ToolbarGroup';
 import { ViewerBar } from './components/ViewerBar';
+import { hasText } from './lib/hasText';
 import { toolOption } from './lib/toolOption';
+import { BAR_LADDER } from './toolbarMode';
 import type { RefreshBudget } from './lib/useRefreshBudget';
 import { useStudyRun } from './useStudyRun';
 import { useToolbarMode } from './useToolbarMode';
@@ -71,6 +73,8 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
   const { level, mode, groupRef, moreRef } = useToolbarMode(toolbarRef, {
     resetKey: i18n.language,
   });
+  const barRef = useRef<HTMLDivElement>(null);
+  const bar = useToolbarMode(barRef, { resetKey: i18n.language, ladder: BAR_LADDER });
   const [tool, setTool] = useState<ViewerTool>('pan');
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null);
   const [pendingArrow, setPendingArrow] = useState<Shape2D | null>(null);
@@ -145,10 +149,12 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
       <section className="viewer-page__center">
         <ViewerBar
           patientId={study.patientId}
+          level={bar.level}
+          barRef={barRef}
           tags={
             <span className="viewer-bar__tags">
               <Tag color="blue">{study.modality}</Tag>
-              <Tag>{study.bodyPart}</Tag>
+              {hasText(study.bodyPart) && <Tag>{study.bodyPart}</Tag>}
               <Tooltip
                 title={t(series?.pixelSpacing ? 'viewer.calibrated' : 'viewer.uncalibrated')}
               >
@@ -170,8 +176,9 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
                 capture={capture}
                 defaultCaption={keyImageCaption}
                 disabled={!series?.imageUrl}
+                iconOnly={bar.level === 'compact'}
               />
-              <ReportLink studyId={study.id} />
+              <ReportLink studyId={study.id} iconOnly={bar.level === 'compact'} />
             </>
           }
         />

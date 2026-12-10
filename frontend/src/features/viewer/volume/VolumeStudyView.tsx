@@ -1,5 +1,5 @@
 import { Alert, Badge, Empty, Grid, Tabs, Tag, Tooltip } from 'antd';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { hasHounsfieldUnits, type PredictionDto, type SeriesDto } from '@/api/types';
 import { AiPanel } from '@/features/ai/AiPanel';
@@ -20,7 +20,10 @@ import { AiPanelAside } from '../components/PanelHandle';
 import { SeriesSidebar } from '../components/SeriesSidebar';
 import { ViewerBarLead } from '../components/ViewerBar';
 import type { StudyViewProps } from '../ImageStudyView';
+import { hasText } from '../lib/hasText';
+import { BAR_LADDER } from '../toolbarMode';
 import { useStudyRun } from '../useStudyRun';
+import { useToolbarMode } from '../useToolbarMode';
 import { MeshView } from './mesh/MeshView';
 import type { MprLabelmap } from './mpr/MprEngine';
 import { MprView, type FocusRequest } from './mpr/MprView';
@@ -148,10 +151,13 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
 
   // On a narrow screen the tab bar has no room for the tags: they get a line of their own.
   const narrow = Grid.useBreakpoint().sm === false;
+  const barRef = useRef<HTMLDivElement>(null);
+  const bar = useToolbarMode(barRef, { resetKey: i18n.language, ladder: BAR_LADDER });
+  const barLevel = narrow ? 'wrap' : bar.level;
   const info = (
     <span className="volume-tabs__info">
       <Tag color="blue">{study.modality}</Tag>
-      <Tag>{study.bodyPart}</Tag>
+      {hasText(study.bodyPart) && <Tag>{study.bodyPart}</Tag>}
       {series?.dims && <Tag>{series.dims.join('×')}</Tag>}
       {series?.spacing && (
         <Tooltip title={series.spacingAssumed ? t('viewer.spacingAssumed') : undefined}>
@@ -209,7 +215,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
           />
         )}
         {narrow && (
-          <div className="viewer-bar viewer-bar--stacked">
+          <div ref={barRef} className="viewer-bar viewer-bar--stacked viewer-bar--wrap">
             <ViewerBarLead patientId={study.patientId} tags={info} />
             <span className="viewer-bar__actions" ref={setReportSlot} />
           </div>
@@ -224,7 +230,10 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
               : (props, DefaultTabBar) => (
                   // One row that wraps, the tab bar sized to its two tabs: the tabs are never
                   // folded into the tab bar's own overflow menu, whatever the width.
-                  <div className="viewer-bar viewer-bar--tabs">
+                  <div
+                    ref={barRef}
+                    className={`viewer-bar viewer-bar--tabs viewer-bar--${barLevel}`}
+                  >
                     <ViewerBarLead patientId={study.patientId} tags={info} />
                     <DefaultTabBar {...props} />
                     <span className="viewer-bar__actions" ref={setReportSlot} />
@@ -265,6 +274,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
                         studyId={study.id}
                         capture={capture}
                         disabled={!ready}
+                        iconOnly={barLevel === 'compact'}
                         defaultCaption={[
                           `${study.modality} ${study.bodyPart}`,
                           t(`viewer.mpr.views.${active}`),
@@ -273,7 +283,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
                           .filter(Boolean)
                           .join(' – ')}
                       />
-                      <ReportLink studyId={study.id} />
+                      <ReportLink studyId={study.id} iconOnly={barLevel === 'compact'} />
                     </>
                   )}
                 />

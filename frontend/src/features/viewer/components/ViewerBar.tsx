@@ -1,5 +1,6 @@
 import { ArrowLeftOutlined } from '@ant-design/icons';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
+import type { ToolbarLevel } from '../toolbarMode';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { Uuid } from '@/api/types';
@@ -26,13 +27,18 @@ export function ViewerBar({
   patientId,
   tags,
   actions,
+  level,
+  barRef,
 }: {
   patientId: Uuid;
   tags: ReactNode;
   actions: ReactNode;
+  /** Layout chosen from what fits; see `useToolbarMode`. */
+  level: ToolbarLevel;
+  barRef: Ref<HTMLDivElement>;
 }) {
   return (
-    <div className="viewer-bar">
+    <div ref={barRef} className={`viewer-bar viewer-bar--${level}`}>
       <ViewerBarLead patientId={patientId} tags={tags} />
       <div className="viewer-bar__actions">{actions}</div>
     </div>

@@ -229,6 +229,77 @@ describe('X-ray viewer bar', () => {
   });
 });
 
+describe('X-ray viewer bar fit', () => {
+  let size: ReturnType<typeof stubToolbarSize> | null = null;
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+  afterEach(() => {
+    size?.restore();
+    size = null;
+  });
+
+  const bar = () => document.querySelector<HTMLElement>('.viewer-bar')!;
+
+  it('shows the report actions with their names while the row has room', async () => {
+    size = stubToolbarSize(900, {}, { inline: 700, compact: 500 });
+    serve(study);
+    renderViewer(study);
+
+    const add = await screen.findByRole('button', { name: /Add to report/ });
+    expect(bar()).toHaveClass('viewer-bar--inline');
+    expect(add).toHaveTextContent('Add to report');
+  });
+
+  it('turns the report actions into icons, with the same names, before the bar wraps', async () => {
+    size = stubToolbarSize(600, {}, { inline: 700, compact: 500 });
+    serve(study);
+    renderViewer(study);
+
+    const add = await screen.findByRole('button', { name: 'Add to report' });
+    const open = screen.getByRole('button', { name: 'Open report' });
+    expect(bar()).toHaveClass('viewer-bar--compact');
+    expect(add).toHaveTextContent('');
+    expect(open).toHaveTextContent('');
+  });
+
+  it('wraps, with the names back, only when even the icons do not fit', async () => {
+    size = stubToolbarSize(400, {}, { inline: 700, compact: 500 });
+    serve(study);
+    renderViewer(study);
+
+    const add = await screen.findByRole('button', { name: /Add to report/ });
+    expect(bar()).toHaveClass('viewer-bar--wrap');
+    expect(add).toHaveTextContent('Add to report');
+  });
+
+  it('keeps focus on the same button when its name turns into an icon', async () => {
+    size = stubToolbarSize(900, {}, { inline: 700, compact: 500 });
+    serve(study);
+    renderViewer(study);
+    const add = await screen.findByRole('button', { name: /Add to report/ });
+    act(() => add.focus());
+
+    size.resize(600);
+
+    expect(bar()).toHaveClass('viewer-bar--compact');
+    expect(screen.getByRole('button', { name: 'Add to report' })).toBe(add);
+    expect(add).toHaveFocus();
+  });
+
+  it('shows no empty tag for a study without a body part', async () => {
+    const bare = { ...study, bodyPart: '' };
+    serve(bare);
+    renderViewer(bare);
+
+    await screen.findByRole('button', { name: /Add to report/ });
+    const tags = Array.from(bar().querySelectorAll('.ant-tag'));
+    expect(tags.length).toBeGreaterThan(0);
+    for (const tag of tags) expect(tag.textContent?.trim()).not.toBe('');
+  });
+});
+
 describe('X-ray toolbar', () => {
   let size: ReturnType<typeof stubToolbarSize> | null = null;
   beforeEach(() => {
