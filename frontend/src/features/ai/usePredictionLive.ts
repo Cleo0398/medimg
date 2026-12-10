@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { predictionsApi } from '@/api/endpoints';
 import { streamPrediction } from '@/api/predictionStream';
 import { queryKeys } from '@/api/queryKeys';
@@ -14,6 +14,9 @@ export const PREDICTION_POLL_MS = 2000;
  * late instead of never.
  */
 export const PREDICTION_REREAD_MS = 30_000;
+
+/** Failed reads in a row, while the stream is live, after which the job is polled instead. */
+export const REREAD_FAILURES_BEFORE_POLLING = 3;
 
 export type LiveTransport = 'sse' | 'polling' | 'idle';
 
@@ -101,6 +104,32 @@ export function usePredictionLive(jobId: Uuid | null) {
     return () => controller.abort();
   }, [jobId, needsLive, polling, queryClient]);
 
+  // A failed re-read is quiet while the stream is live. Three in a row, with no successful read or
+  // stream event in between, hand the job over to polling (the existing fallback).
+  const failures = useRef({ jobId, errors: 0, updates: 0, streak: 0 });
+  const { errorUpdateCount, dataUpdatedAt } = query;
+  useEffect(() => {
+    // The query result has the error count but not the data count: read both from the cache.
+    const state = queryClient.getQueryState(queryKeys.predictions.detail(jobId ?? ''));
+    const dataUpdateCount = state?.dataUpdateCount ?? 0;
+    const seen = failures.current;
+    if (seen.jobId !== jobId) {
+      failures.current = { jobId, errors: errorUpdateCount, updates: dataUpdateCount, streak: 0 };
+      return;
+    }
+    if (dataUpdateCount !== seen.updates) {
+      seen.updates = dataUpdateCount;
+      seen.streak = 0;
+    }
+    if (errorUpdateCount !== seen.errors) {
+      seen.errors = errorUpdateCount;
+      seen.streak += 1;
+      if (jobId && !polling && seen.streak >= REREAD_FAILURES_BEFORE_POLLING) {
+        setPollingJobs((prev) => new Set(prev).add(jobId));
+      }
+    }
+  }, [jobId, polling, errorUpdateCount, dataUpdatedAt, queryClient]);
+
   // When the job settles, refresh the study's run history.
   const terminal = !!status && isTerminalPrediction(status);
   useEffect(() => {
@@ -110,5 +139,8 @@ export function usePredictionLive(jobId: Uuid | null) {
   }, [terminal, studyId, queryClient]);
 
   const transport: LiveTransport = !needsLive ? 'idle' : polling ? 'polling' : 'sse';
-  return { ...query, prediction: query.data, transport };
+  // A failed re-read of a job that has data does not replace the panel with an error, unless the
+  // job is being polled: then it is the only way left to learn about the job.
+  const isError = query.isLoadingError || (query.isRefetchError && transport === 'polling');
+  return { ...query, isError, prediction: query.data, transport };
 }

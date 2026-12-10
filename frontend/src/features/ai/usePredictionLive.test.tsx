@@ -9,7 +9,12 @@ import { useAuthStore } from '@/features/auth/authStore';
 import { donePrediction, JOB_ID, prediction, tokens } from '@/test/fixtures';
 import { createTestQueryClient } from '@/test/render';
 import { API, server } from '@/test/server';
-import { PREDICTION_REREAD_MS, usePredictionLive } from './usePredictionLive';
+import {
+  PREDICTION_POLL_MS,
+  PREDICTION_REREAD_MS,
+  REREAD_FAILURES_BEFORE_POLLING,
+  usePredictionLive,
+} from './usePredictionLive';
 
 vi.mock('@/api/predictionStream', () => ({
   streamPrediction: vi.fn(),
@@ -27,10 +32,13 @@ let reply: () => PredictionDto;
 
 function setup(initial: () => PredictionDto) {
   gets = 0;
+  failing = false;
   reply = initial;
   server.use(
     mock.get(`${API}/predictions/${JOB_ID}`, () => {
       gets += 1;
+      if (failing)
+        return HttpResponse.json({ status: 500, title: 'Server error' }, { status: 500 });
       return HttpResponse.json(reply());
     }),
   );
@@ -47,6 +55,12 @@ async function loaded(hook: ReturnType<typeof setup>) {
   if (hook.result.current.transport === 'sse') await waitFor(() => expect(handlers).not.toBeNull());
   return gets;
 }
+
+/** Makes the next reads of the job fail with a server error, or succeed again. */
+let failing = false;
+const failReads = (on: boolean) => {
+  failing = on;
+};
 
 const reread = (ms = PREDICTION_REREAD_MS) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -155,5 +169,62 @@ describe('usePredictionLive re-reads', () => {
     await waitFor(() => expect(gets).toBe(base + 1));
     await waitFor(() => expect(hook.result.current.prediction?.attempt).toBe(2));
     expect(hook.result.current.prediction?.status).toBe('QUEUED');
+  });
+  it('ignores a failed re-read and keeps the stream', async () => {
+    const hook = setup(() => running(10));
+    const base = await loaded(hook);
+    failReads(true);
+    await reread();
+    await waitFor(() => expect(gets).toBe(base + 1));
+    await waitFor(() => expect(hook.result.current.errorUpdateCount).toBe(1));
+    expect(hook.result.current.isError).toBe(false);
+    expect(hook.result.current.transport).toBe('sse');
+    expect(hook.result.current.prediction?.progress).toBe(10);
+    expect(signal?.aborted).toBe(false);
+  });
+
+  it('falls back to polling after three failed re-reads in a row', async () => {
+    const hook = setup(() => running(10));
+    const base = await loaded(hook);
+    failReads(true);
+    for (let n = 1; n <= REREAD_FAILURES_BEFORE_POLLING; n += 1) {
+      await reread();
+      await waitFor(() => expect(gets).toBe(base + n));
+      await waitFor(() => expect(hook.result.current.errorUpdateCount).toBe(n));
+    }
+    await waitFor(() => expect(hook.result.current.transport).toBe('polling'));
+    expect(signal?.aborted).toBe(true);
+    // Polling is the existing mode: the next read comes within the poll interval.
+    failReads(false);
+    await reread(PREDICTION_POLL_MS);
+    await waitFor(() => expect(gets).toBeGreaterThan(base + REREAD_FAILURES_BEFORE_POLLING));
+  });
+
+  it('a successful read or a stream event resets the failure count', async () => {
+    const hook = setup(() => running(10));
+    const base = await loaded(hook);
+    failReads(true);
+    for (let n = 1; n <= 2; n += 1) {
+      await reread();
+      await waitFor(() => expect(hook.result.current.errorUpdateCount).toBe(n));
+    }
+    // A stream event shows the stream still delivers: the count starts again.
+    act(() => handlers?.onProgress({ jobId: JOB_ID, status: 'RUNNING', progress: 40 }));
+    await waitFor(() => expect(hook.result.current.prediction?.progress).toBe(40));
+    for (let n = 3; n <= 4; n += 1) {
+      await reread();
+      await waitFor(() => expect(hook.result.current.errorUpdateCount).toBe(n));
+    }
+    expect(hook.result.current.transport).toBe('sse');
+    // A successful read does the same.
+    failReads(false);
+    await reread();
+    await waitFor(() => expect(gets).toBe(base + 5));
+    failReads(true);
+    for (let n = 5; n <= 6; n += 1) {
+      await reread();
+      await waitFor(() => expect(hook.result.current.errorUpdateCount).toBe(n));
+    }
+    expect(hook.result.current.transport).toBe('sse');
   });
 });
