@@ -54,10 +54,11 @@ export function stubToolbarSize(width: number, initialNeeds: Partial<Record<Leve
   };
 
   return {
-    resize(next: number) {
+    /** `times` > 1 notifies again before React has drawn the first change. */
+    resize(next: number, times = 1) {
       current = next;
       act(() => {
-        for (const notify of watching) notify();
+        for (let i = 0; i < times; i += 1) for (const notify of watching) notify();
       });
     },
     /** Changes what each layout needs, as another language's copy would. */

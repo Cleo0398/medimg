@@ -338,6 +338,21 @@ describe('X-ray toolbar', () => {
     expect(within(toolbar).getByRole('button', { name: 'More tools' })).toHaveFocus();
   });
 
+  it('does not mistake the layout it has not drawn yet for an overflow', async () => {
+    size = stubToolbarSize(800, { inline: 700, more: 400 });
+    serve(study);
+    renderViewer(study);
+    const toolbar = await screen.findByRole('toolbar');
+    expect(toolbar).toHaveClass('viewer-toolbar--inline');
+
+    // Two notifications before the first change is drawn: the second must not read the old,
+    // still inline row as the More layout overflowing.
+    size.resize(500, 2);
+
+    expect(toolbar).toHaveClass('viewer-toolbar--more');
+    expect(within(toolbar).getByRole('button', { name: 'More tools' })).toBeInTheDocument();
+  });
+
   it('measures again when the language changes, because the copy has another width', async () => {
     size = stubToolbarSize(690, { inline: 700, more: 400 });
     serve(study);

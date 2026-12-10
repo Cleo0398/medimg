@@ -23,6 +23,8 @@ export function useToolbarMode(
   const current = useRef(level);
   const needed = useRef<NeededWidths>({});
   const seenKey = useRef(resetKey);
+  /** The layout the DOM shows; it trails `current` until React has drawn a change. */
+  const rendered = useRef(level);
   const groupRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const handOff = useRef<'more' | 'group' | null>(null);
@@ -50,6 +52,9 @@ export function useToolbarMode(
       change(ladder[0] ?? 'inline');
       return;
     }
+    // A change is decided but not drawn yet: the row still shows the old layout, so its overflow
+    // says nothing about the new one.
+    if (rendered.current !== current.current) return;
     const width = el.clientWidth;
     if (width <= 0) return;
     if (el.scrollWidth > width && current.current !== 'wrap') {
@@ -60,6 +65,7 @@ export function useToolbarMode(
 
   // After every render: a change of content can change what fits.
   useLayoutEffect(() => {
+    rendered.current = level;
     measure();
   });
 
