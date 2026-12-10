@@ -11,11 +11,6 @@ export function formatDateTime(iso: string | null | undefined, locale: string): 
   }).format(date);
 }
 
-/** 0..1 → "87.3%" */
-export function formatPercent(fraction: number, digits = 1): string {
-  return `${(fraction * 100).toFixed(digits)}%`;
-}
-
 /** RFC 4122 v4 UUID (used for Idempotency-Key). */
 export function newUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {

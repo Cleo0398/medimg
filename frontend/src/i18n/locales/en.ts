@@ -496,6 +496,7 @@ export const en: Messages = {
     noFindings: 'No findings',
     label: 'Label',
     score: 'Score',
+    topScore: '{{label}} · score {{score}}',
     scoreHelp:
       "Model score from 0 to 1. About 0.5 is the model's operating point for each finding. A score is not the chance that the finding is present.",
     scoreMeter: 'Score {{score}}, threshold {{threshold}}',

@@ -36,7 +36,7 @@ import { InputCheckNotice } from './InputCheckNotice';
 import { isInputWarning } from './inputCheck';
 import {
   DEFAULT_THRESHOLD,
-  findingValue,
+  topFindingText,
   isSegmentationModel,
   isSegmentationResult,
   runThreshold,
@@ -429,7 +429,7 @@ function RunHistory({ runs, loading, selectedJobId, onSelect }: RunHistoryProps)
         const summary = isSegmentationResult(r)
           ? t('ai.structures', { count: r.findings.length })
           : top
-            ? `${top.label} ${findingValue(top, i18n.language)}`
+            ? topFindingText(top, i18n.language, t)
             : '';
         return (
           <List.Item

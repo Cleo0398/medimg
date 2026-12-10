@@ -8,7 +8,7 @@ import { patientsApi, studiesApi } from '@/api/endpoints';
 import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import { isVolumeInput, type PredictionDto, type StudyDto } from '@/api/types';
-import { findingValue, isSegmentationResult, sortFindings } from '@/features/ai/findings';
+import { isSegmentationResult, sortFindings, topFindingText } from '@/features/ai/findings';
 import { PredictionStatusTag } from '@/features/ai/PredictionStatusTag';
 import { useCan } from '@/features/auth/permissions';
 import { StudyReportStatus } from '@/features/reports/StudyReportStatus';
@@ -228,7 +228,7 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
       render: (_, r) => {
         const top = sortFindings(r.findings)[0];
         if (isSegmentationResult(r)) return t('ai.structures', { count: r.findings.length });
-        return top ? `${top.label} · ${findingValue(top, i18n.language)}` : t('common.none');
+        return top ? topFindingText(top, i18n.language, t) : t('common.none');
       },
     },
     {

@@ -372,6 +372,23 @@ describe('AiPanel', () => {
       );
     });
 
+    it('lists each run with its top score', async () => {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () =>
+          HttpResponse.json([donePrediction]),
+        ),
+        mock.get(`${API}/predictions/${JOB_ID}`, () => HttpResponse.json(donePrediction)),
+      );
+      renderWithProviders(<Harness />);
+
+      expect(await screen.findByText(/Cardiomegaly · score 0\.87/)).toBeInTheDocument();
+      expect(screen.queryByText(/%/)).not.toBeInTheDocument();
+      await act(() => i18n.changeLanguage('vi'));
+      expect(await screen.findByText(/Cardiomegaly · điểm 0,87/)).toBeInTheDocument();
+    });
+
     it("shows the run's threshold in the legend", async () => {
       serveDone({ ...donePrediction, params: { threshold: 0.3 } });
       renderWithProviders(<Harness initialJobId={JOB_ID} />);

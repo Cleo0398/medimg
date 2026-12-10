@@ -1,9 +1,10 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { http as mock, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { PredictionDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
-import { doctor, patient, prediction, study, tokens } from '@/test/fixtures';
+import i18n from '@/i18n';
+import { donePrediction, doctor, patient, prediction, study, tokens } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import CaseDetailPage from './CaseDetailPage';
@@ -43,5 +44,19 @@ describe('AI note on the case page', () => {
 
     expect(await screen.findByText('Running')).toBeInTheDocument();
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+});
+
+describe('top finding on the case page', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('shows the top finding with its score', async () => {
+    renderCase([donePrediction], false);
+
+    expect(await screen.findByText('Cardiomegaly · score 0.87')).toBeInTheDocument();
+    await act(() => i18n.changeLanguage('vi'));
+    expect(await screen.findByText('Cardiomegaly · điểm 0,87')).toBeInTheDocument();
   });
 });
