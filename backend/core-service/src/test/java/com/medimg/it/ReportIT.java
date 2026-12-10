@@ -66,7 +66,7 @@ class ReportIT extends IntegrationTest {
         assertThat(v1.get("technique").asString()).contains("X-quang ngực").contains("300 × 300 px")
                 .contains("cxr-multilabel 0.1.0-xrv");
         assertThat(v1.get("findingsText").asString())
-                .contains("- Effusion (AI, điểm 0,81): phải")
+                .contains("- Tràn dịch màng phổi (AI, điểm 0,81): phải")
                 .contains("- Gãy xương sườn (bác sĩ thêm)")
                 .contains("- Nốt mờ thuỳ trên (hình chữ nhật, diện tích 200 px²)")
                 .doesNotContain("Mass");
