@@ -4,19 +4,30 @@ import { predictionsApi } from '@/api/endpoints';
 import { streamPrediction } from '@/api/predictionStream';
 import { queryKeys } from '@/api/queryKeys';
 import { isTerminalPrediction, type PredictionDto, type Uuid } from '@/api/types';
+import { isBehind, mergePrediction } from './predictionMerge';
 
 /** Poll interval used when the SSE stream cannot be kept open. */
 export const PREDICTION_POLL_MS = 2000;
 
 export type LiveTransport = 'sse' | 'polling' | 'idle';
 
-/** Plain (non-live) read of one prediction; shares the cache entry with `usePredictionLive`. */
-export function usePrediction(jobId: Uuid | null) {
-  return useQuery({
+/**
+ * The options of the job's detail query. Every reader of this key must spread them: the merge in
+ * `structuralSharing` is what keeps a stale read or event from moving a job's progress backwards,
+ * and it only applies to queries that carry it.
+ */
+export function predictionDetailOptions(jobId: Uuid | null) {
+  return {
     queryKey: queryKeys.predictions.detail(jobId ?? ''),
     queryFn: () => predictionsApi.get(jobId ?? ''),
     enabled: !!jobId,
-  });
+    structuralSharing: mergePrediction,
+  };
+}
+
+/** Plain (non-live) read of one prediction; shares the cache entry with `usePredictionLive`. */
+export function usePrediction(jobId: Uuid | null) {
+  return useQuery(predictionDetailOptions(jobId));
 }
 
 /**
@@ -30,9 +41,7 @@ export function usePredictionLive(jobId: Uuid | null) {
   const polling = !!jobId && pollingJobs.has(jobId);
 
   const query = useQuery({
-    queryKey: queryKeys.predictions.detail(jobId ?? ''),
-    queryFn: () => predictionsApi.get(jobId ?? ''),
-    enabled: !!jobId,
+    ...predictionDetailOptions(jobId),
     refetchInterval: (q) => {
       const data = q.state.data;
       return polling && data && !isTerminalPrediction(data.status) ? PREDICTION_POLL_MS : false;
@@ -54,10 +63,18 @@ export function usePredictionLive(jobId: Uuid | null) {
       {
         // Re-sync after (re)connecting: events emitted while disconnected are not replayed.
         onOpen: () => void queryClient.invalidateQueries({ queryKey: key }),
-        onProgress: (e) =>
+        onProgress: (e) => {
+          const cached = queryClient.getQueryData<PredictionDto>(key);
+          // An event behind the cache usually means a new attempt began (a requeue): the events carry
+          // no attempt, so read the job instead of patching.
+          if (cached && isBehind(cached, e)) {
+            void queryClient.invalidateQueries({ queryKey: key });
+            return;
+          }
           queryClient.setQueryData<PredictionDto>(key, (old) =>
             old ? { ...old, status: e.status, progress: e.progress } : old,
-          ),
+          );
+        },
         onDone: finish,
         onFailed: finish,
       },
