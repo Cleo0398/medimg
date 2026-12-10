@@ -228,6 +228,18 @@ for (const lang of ['en', 'vi'] as const) {
       expect(luminance(bg)).toBeLessThan(0.2);
     });
 
+    test('the model dropdown is dark', async ({ page }) => {
+      await mockXray(page, lang);
+      await page.goto(`/studies/${STUDY_ID}`);
+      await page.locator('#ai-model').click();
+      const dropdown = page.locator('.ant-select-dropdown:visible').first();
+      await expect(dropdown).toBeVisible();
+      const bg = await dropdown.evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(luminance(bg)).toBeLessThan(0.2);
+      await page.keyboard.press('Escape');
+      await expect(dropdown).toBeHidden();
+    });
+
     test('leaving the viewer shows no dark header on the next page', async ({ page }) => {
       await mockXray(page, lang);
       await page.goto(`/studies/${STUDY_ID}`);
