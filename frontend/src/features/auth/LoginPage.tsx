@@ -177,10 +177,11 @@ export default function LoginPage() {
                 ))}
               </div>
             </div>
+
+            <div className="login-page__about">
+              <AboutLink to="/about">{t('auth.aboutLink')}</AboutLink>
+            </div>
           </Card>
-          <div className="login-page__about">
-            <AboutLink to="/about">{t('auth.aboutLink')}</AboutLink>
-          </div>
         </section>
       </div>
     </div>

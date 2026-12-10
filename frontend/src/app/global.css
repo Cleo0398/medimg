@@ -471,7 +471,18 @@ body {
 
 .login-page__about {
   margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed #d9e2e8;
   text-align: center;
+}
+
+.login-page__about .about-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 14px;
+  text-decoration: underline;
 }
 
 /* ---------- Login ---------- */
