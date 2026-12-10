@@ -154,9 +154,9 @@ describe('AiPanel', () => {
     act(() => handlers?.onDone(donePrediction));
     expect(await screen.findByText('Findings')).toBeInTheDocument();
     expect(rowLabels()).toEqual(['Cardiomegaly', 'Effusion', 'Atelectasis']);
-    expect(screen.getByText('Vertical line = 50% threshold')).toBeInTheDocument();
+    expect(screen.getByText('Vertical line = threshold 0.50')).toBeInTheDocument();
     expect(screen.getAllByTestId('threshold-line')[0]).toHaveStyle({ left: '50%' });
-    expect(screen.getByText('87.0%')).toBeInTheDocument();
+    expect(screen.getByText('0.87')).toBeInTheDocument();
     expect(screen.queryByTestId('transport')).not.toBeInTheDocument();
 
     // Only labels with a heatmap are toggles.
@@ -286,13 +286,100 @@ describe('AiPanel', () => {
 
     renderWithProviders(<Harness initialJobId={JOB_ID} />);
 
-    expect(await screen.findByText('Vertical line = 30% threshold')).toBeInTheDocument();
+    expect(await screen.findByText('Vertical line = threshold 0.30')).toBeInTheDocument();
     expect(screen.getAllByTestId('threshold-line')[0]).toHaveStyle({ left: '30%' });
 
     await user.hover(screen.getByText('Effusion'));
     expect(
       await screen.findByText('No heatmap (only generated for findings at or above the threshold)'),
     ).toBeInTheDocument();
+  });
+
+  describe('scores', () => {
+    function serveDone(run: PredictionDto = donePrediction) {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+        mock.get(`${API}/predictions/${JOB_ID}`, () => HttpResponse.json(run)),
+      );
+    }
+
+    afterEach(async () => {
+      await i18n.changeLanguage('en');
+    });
+
+    it('labels the findings column Score with a help tooltip on hover and focus', async () => {
+      const user = userEvent.setup();
+      serveDone();
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByRole('columnheader', { name: /Score/ })).toBeInTheDocument();
+      expect(screen.queryByText('Confidence')).not.toBeInTheDocument();
+      const help = screen.getByRole('img', { name: /Model score from 0 to 1/ });
+      expect(help).toHaveAttribute('tabindex', '0');
+
+      await user.hover(help);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(
+        'A score is not the chance that the finding is present.',
+      );
+      await user.unhover(help);
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+
+      act(() => help.focus()); // the icon is in the tab order, so a keyboard user reaches it
+      expect(await screen.findByRole('tooltip')).toBeInTheDocument();
+    });
+
+    it('shows scores with two decimals, cut off, in the UI language', async () => {
+      const [first] = donePrediction.findings;
+      if (!first) throw new Error('fixture without findings');
+      serveDone({
+        ...donePrediction,
+        findings: [
+          ...donePrediction.findings,
+          { ...first, id: 'f9', label: 'Nodule', confidence: 0.4999 },
+        ],
+      });
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByText('0.87')).toBeInTheDocument();
+      // Just under the 0.5 threshold: cut to 0.49, below the line, not in bold.
+      expect(screen.getByText('0.49')).toBeInTheDocument();
+      expect(screen.queryByText('0.50')).not.toBeInTheDocument();
+      expect(screen.getByText('Nodule').closest('strong')).toBeNull();
+      expect(screen.getByText('Cardiomegaly')).toHaveStyle({ fontWeight: '600' });
+
+      await act(() => i18n.changeLanguage('vi'));
+      expect(await screen.findByText('0,87')).toBeInTheDocument();
+      expect(screen.getByText('0,49')).toBeInTheDocument();
+    });
+
+    it('describes each score meter from 0 to 1', async () => {
+      serveDone();
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      await screen.findByText('Findings');
+      const [top] = screen.getAllByRole('meter');
+      expect(top).toHaveAttribute('aria-valuemin', '0');
+      expect(top).toHaveAttribute('aria-valuemax', '1');
+      expect(top).toHaveAttribute('aria-valuenow', '0.87');
+      expect(top).toHaveAttribute('aria-valuetext', 'Score 0.87, threshold 0.50');
+
+      await act(() => i18n.changeLanguage('vi'));
+      expect(screen.getAllByRole('meter')[0]).toHaveAttribute(
+        'aria-valuetext',
+        'Điểm 0,87, ngưỡng 0,50',
+      );
+    });
+
+    it("shows the run's threshold in the legend", async () => {
+      serveDone({ ...donePrediction, params: { threshold: 0.3 } });
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      expect(await screen.findByText('Vertical line = threshold 0.30')).toBeInTheDocument();
+      await act(() => i18n.changeLanguage('vi'));
+      expect(await screen.findByText('Vạch dọc = ngưỡng 0,30')).toBeInTheDocument();
+    });
   });
 
   it('falls back to the default threshold when the run has no params', async () => {
@@ -307,7 +394,7 @@ describe('AiPanel', () => {
 
     renderWithProviders(<Harness initialJobId={JOB_ID} />);
 
-    expect(await screen.findByText('Vertical line = 50% threshold')).toBeInTheDocument();
+    expect(await screen.findByText('Vertical line = threshold 0.50')).toBeInTheDocument();
   });
 
   it('is read-only for a researcher: live progress but no run, cancel or retry', async () => {

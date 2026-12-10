@@ -495,8 +495,11 @@ export const en: Messages = {
     findings: 'Findings',
     noFindings: 'No findings',
     label: 'Label',
-    confidence: 'Confidence',
-    thresholdLegend: 'Vertical line = {{value}}% threshold',
+    score: 'Score',
+    scoreHelp:
+      "Model score from 0 to 1. About 0.5 is the model's operating point for each finding. A score is not the chance that the finding is present.",
+    scoreMeter: 'Score {{score}}, threshold {{threshold}}',
+    thresholdLegend: 'Vertical line = threshold {{value}}',
     toggleHeatmap: 'Toggle heatmap',
     noHeatmap: 'No heatmap (only generated for findings at or above the threshold)',
     progressLabel: 'AI analysis progress',

@@ -493,8 +493,11 @@ export const vi = {
     findings: 'Kết quả',
     noFindings: 'Không có phát hiện',
     label: 'Nhãn',
-    confidence: 'Độ tin cậy',
-    thresholdLegend: 'Vạch dọc = ngưỡng {{value}}%',
+    score: 'Điểm',
+    scoreHelp:
+      'Điểm của mô hình, từ 0 đến 1. Khoảng 0,5 là ngưỡng vận hành của mô hình với từng phát hiện. Điểm số không phải là khả năng phát hiện đó có thật.',
+    scoreMeter: 'Điểm {{score}}, ngưỡng {{threshold}}',
+    thresholdLegend: 'Vạch dọc = ngưỡng {{value}}',
     toggleHeatmap: 'Bật/tắt heatmap',
     noHeatmap: 'Không có heatmap (chỉ tạo cho phát hiện đạt ngưỡng)',
     progressLabel: 'Tiến độ phân tích AI',

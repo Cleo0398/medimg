@@ -1,4 +1,4 @@
-import { EyeInvisibleOutlined, EyeOutlined } from '@ant-design/icons';
+import { EyeInvisibleOutlined, EyeOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { Button, Table, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
@@ -11,7 +11,7 @@ import {
   UnreviewedFilter,
 } from '@/features/review/FindingReview';
 import { displayLabel, isUnreviewed } from '@/features/review/reviewModel';
-import { formatPercent } from '@/shared/lib/format';
+import { formatScore } from '@/shared/lib/format';
 import { sortFindings } from './findings';
 
 interface FindingsTableProps {
@@ -25,16 +25,22 @@ interface FindingsTableProps {
 }
 
 export function ConfidenceBar({ value, threshold }: { value: number; threshold: number }) {
+  const { t, i18n } = useTranslation();
   const above = value >= threshold;
-  const pct = Math.max(0, Math.min(1, value)) * 100;
+  const score = Math.max(0, Math.min(1, value));
+  const pct = score * 100;
   return (
     <div className="confidence">
       <div
         className="confidence__track"
         role="meter"
         aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(pct)}
+        aria-valuemax={1}
+        aria-valuenow={score}
+        aria-valuetext={t('ai.scoreMeter', {
+          score: formatScore(value, i18n.language),
+          threshold: formatScore(threshold, i18n.language),
+        })}
       >
         <div
           className={`confidence__fill${above ? ' confidence__fill--above' : ''}`}
@@ -47,14 +53,14 @@ export function ConfidenceBar({ value, threshold }: { value: number; threshold: 
         />
       </div>
       <span className={`confidence__value${above ? ' confidence__value--above' : ''}`}>
-        {formatPercent(value)}
+        {formatScore(value, i18n.language)}
       </span>
     </div>
   );
 }
 
 /**
- * Findings of a classification run, most likely first: heatmap toggle, confidence against the
+ * Findings of a classification run, highest score first: heatmap toggle, score against the
  * run's threshold, and the doctor's review (status, Accept / Edit / Reject, note).
  */
 export function FindingsTable({
@@ -65,7 +71,7 @@ export function FindingsTable({
   visibleHeatmaps,
   onToggleHeatmap,
 }: FindingsTableProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
   const rows = sortFindings(findings).filter((f) => !unreviewedOnly || isUnreviewed(f));
 
@@ -115,7 +121,19 @@ export function FindingsTable({
       },
     },
     {
-      title: t('ai.confidence'),
+      title: (
+        <span className="findings__score-title">
+          {t('ai.score')}{' '}
+          <Tooltip title={t('ai.scoreHelp')} trigger={['hover', 'focus']}>
+            <InfoCircleOutlined
+              role="img"
+              tabIndex={0}
+              aria-label={t('ai.scoreHelp')}
+              onClick={(event) => event.stopPropagation()}
+            />
+          </Tooltip>
+        </span>
+      ),
       dataIndex: 'confidence',
       width: '38%',
       render: (v: number | null) => <ConfidenceBar value={v ?? 0} threshold={threshold} />,
@@ -137,7 +155,7 @@ export function FindingsTable({
     <div className="findings">
       <Typography.Text type="secondary" className="findings__legend">
         <span className="findings__legend-line" aria-hidden />
-        {t('ai.thresholdLegend', { value: Math.round(threshold * 100) })}
+        {t('ai.thresholdLegend', { value: formatScore(threshold, i18n.language) })}
       </Typography.Text>
       <UnreviewedFilter findings={findings} checked={unreviewedOnly} onChange={setUnreviewedOnly} />
       <Table<FindingDto>
