@@ -29,7 +29,7 @@ import {
 } from '@/test/fixtures';
 import { API, server } from '@/test/server';
 import { AiPanel } from './AiPanel';
-import { PREDICTION_POLL_MS } from './usePredictionLive';
+import { PREDICTION_POLL_MS, PREDICTION_REREAD_MS } from './usePredictionLive';
 
 vi.mock('@/api/predictionStream', () => ({
   streamPrediction: vi.fn(),
@@ -234,6 +234,66 @@ describe('AiPanel', () => {
       ).toBeInTheDocument();
       expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
     });
+  });
+
+  it('keeps the run details when a background re-read fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    streamMock.mockImplementation(() => new Promise<void>(() => undefined));
+    let reads = 0;
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () =>
+        HttpResponse.json([prediction({ status: 'RUNNING', progress: 10 })]),
+      ),
+      mock.get(`${API}/predictions/${JOB_ID}`, () => {
+        reads += 1;
+        if (reads === 1) return HttpResponse.json(prediction({ status: 'RUNNING', progress: 10 }));
+        return HttpResponse.json({ status: 500, title: 'Server error' }, { status: 500 });
+      }),
+    );
+
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+    expect(await screen.findByTestId('transport')).toHaveTextContent('Live (SSE)');
+    await act(() => vi.advanceTimersByTimeAsync(PREDICTION_REREAD_MS));
+    await waitFor(() => expect(reads).toBe(2));
+    // The failed re-read is quiet: the details and the live label stay, and there is no alert.
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '10');
+    expect(screen.getByTestId('transport')).toHaveTextContent('Live (SSE)');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows the polling label, not an error, after three failed re-reads', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    streamMock.mockImplementation(() => new Promise<void>(() => undefined));
+    let reads = 0;
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () =>
+        HttpResponse.json([prediction({ status: 'RUNNING', progress: 10 })]),
+      ),
+      mock.get(`${API}/predictions/${JOB_ID}`, () => {
+        reads += 1;
+        // Reads 2 to 4 fail. Later reads succeed, so a late poll cannot show an alert.
+        if (reads === 1 || reads > 4) {
+          return HttpResponse.json(prediction({ status: 'RUNNING', progress: 10 }));
+        }
+        return HttpResponse.json({ status: 500, title: 'Server error' }, { status: 500 });
+      }),
+    );
+
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+    expect(await screen.findByTestId('transport')).toHaveTextContent('Live (SSE)');
+    for (let n = 2; n <= 4; n += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(PREDICTION_REREAD_MS));
+      await waitFor(() => expect(reads).toBeGreaterThanOrEqual(n));
+    }
+    await waitFor(() =>
+      expect(screen.getByTestId('transport')).toHaveTextContent('Fallback: polling every 2 s'),
+    );
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '10');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('falls back to polling GET /predictions/{id} when SSE is unavailable', async () => {
