@@ -209,6 +209,12 @@ for (const lang of ['en', 'vi'] as const) {
       await expect(page.locator('.app-header')).toBeVisible();
 
       expect(luminance(await headerBg(page))).toBeLessThan(0.1);
+      await expect(page.locator('.ai-panel__section').first()).toBeVisible();
+      const separators = await page
+        .locator('.ai-panel__section')
+        .evaluateAll((els) => els.map((el) => getComputedStyle(el).borderBottomColor));
+      expect(separators.length).toBeGreaterThan(0);
+      for (const color of separators) expect(luminance(color)).toBeLessThan(0.2);
       await expect.poll(() => siderWidth(page)).toBe(64);
 
       await page.locator('.app-sider__trigger').click();

@@ -2345,6 +2345,7 @@ body {
   color: #ff7a45;
 }
 
+.app-main--viewer .ai-panel__section,
 .app-main--viewer .structure-row {
   border-bottom-color: #1d2a36;
 }
