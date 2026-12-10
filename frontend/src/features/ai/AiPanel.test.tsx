@@ -374,9 +374,12 @@ describe('AiPanel', () => {
       serveDone();
       renderWithProviders(<Harness initialJobId={JOB_ID} />);
 
-      expect(await screen.findByRole('columnheader', { name: /Score/ })).toBeInTheDocument();
+      const header = await screen.findByRole('columnheader', { name: /Score/ });
       expect(screen.queryByText('Confidence')).not.toBeInTheDocument();
-      const help = screen.getByRole('img', { name: /Model score from 0 to 1/ });
+      // The icon has a short name; the long text is the tooltip's, not part of the header's name.
+      const help = screen.getByRole('img', { name: 'About the score' });
+      expect(header).toHaveAccessibleName('Score About the score');
+      expect(header).not.toHaveAccessibleName(/Model score from 0 to 1/);
       expect(help).toHaveAttribute('tabindex', '0');
 
       await user.hover(help);
@@ -387,7 +390,10 @@ describe('AiPanel', () => {
       await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
 
       act(() => help.focus()); // the icon is in the tab order, so a keyboard user reaches it
-      expect(await screen.findByRole('tooltip')).toBeInTheDocument();
+      const tip = await screen.findByRole('tooltip');
+      expect(tip).toHaveTextContent('Model score from 0 to 1.');
+      // While it is open the tooltip describes the icon.
+      expect(help).toHaveAttribute('aria-describedby', tip.id);
     });
 
     it('shows scores with two decimals, cut off, in the UI language', async () => {

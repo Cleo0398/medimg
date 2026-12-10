@@ -495,6 +495,7 @@ export const vi = {
     label: 'Nhãn',
     score: 'Điểm',
     topScore: '{{label}} · điểm {{score}}',
+    scoreHelpLabel: 'Về điểm số',
     scoreHelp:
       'Điểm của mô hình, từ 0 đến 1. Khoảng 0,5 là ngưỡng vận hành của mô hình với từng phát hiện. Điểm số không phải là khả năng phát hiện đó có thật.',
     scoreMeter: 'Điểm {{score}}, ngưỡng {{threshold}}',

@@ -128,7 +128,7 @@ export function FindingsTable({
             <InfoCircleOutlined
               role="img"
               tabIndex={0}
-              aria-label={t('ai.scoreHelp')}
+              aria-label={t('ai.scoreHelpLabel')}
               onClick={(event) => event.stopPropagation()}
             />
           </Tooltip>
