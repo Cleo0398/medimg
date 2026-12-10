@@ -1,9 +1,10 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { InputType, StudyDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
+import { useWorkspaceStore } from '@/features/layout/workspaceStore';
 import { createFakeBackends } from '@/test/fakeVolumeBackends';
 import {
   ctStudy,
@@ -112,5 +113,77 @@ describe('ViewerPage routing by input type', () => {
     expect(await screen.findByRole('tab', { name: 'MPR' })).toBeInTheDocument();
     await waitFor(() => expect(fake.engines[0]?.loads).toEqual([stackStudy.series[0]?.volumeUrl]));
     expect(models).toContain('IMAGE_STACK');
+  });
+});
+
+describe('AI panel handle', () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+
+  it('hides and shows the panel from a button that names the panel it controls', async () => {
+    const user = userEvent.setup();
+    serve(study);
+    renderViewer(study);
+
+    const hide = await screen.findByRole('button', { name: 'Hide AI panel' });
+    const aside = document.querySelector('.viewer-page__ai');
+    expect(aside).not.toBeNull();
+    expect(hide).toHaveAttribute('aria-expanded', 'true');
+    expect(hide).toHaveAttribute('aria-controls', aside?.id);
+    expect(aside).not.toHaveAttribute('hidden');
+
+    await user.click(hide);
+
+    expect(aside).toHaveAttribute('hidden');
+    const show = screen.getByRole('button', { name: 'Show AI panel' });
+    expect(show).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /Run AI/ })).not.toBeInTheDocument();
+
+    await user.click(show);
+
+    expect(aside).not.toHaveAttribute('hidden');
+    expect(screen.getByRole('button', { name: 'Hide AI panel' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  });
+
+  it('moves focus to the handle when the panel hides with focus inside it', async () => {
+    serve(study);
+    renderViewer(study);
+
+    await screen.findByRole('button', { name: /Run AI/ });
+    const panelTab = within(document.querySelector<HTMLElement>('.viewer-page__ai')!).getAllByRole(
+      'tab',
+    )[0]!;
+    act(() => panelTab.focus());
+    expect(panelTab).toHaveFocus();
+
+    act(() => useWorkspaceStore.getState().setAiPanelHidden(true));
+
+    expect(screen.getByRole('button', { name: 'Show AI panel' })).toHaveFocus();
+  });
+
+  it('keeps focus where it is when the panel hides with focus outside it', async () => {
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    const reset = within(toolbar).getByRole('button', { name: 'Reset' });
+    act(() => reset.focus());
+
+    act(() => useWorkspaceStore.getState().setAiPanelHidden(true));
+
+    expect(reset).toHaveFocus();
+  });
+
+  it('puts the handle right before the panel in the page order', async () => {
+    serve(study);
+    renderViewer(study);
+
+    const hide = await screen.findByRole('button', { name: 'Hide AI panel' });
+    expect(hide.nextElementSibling).toBe(document.querySelector('.viewer-page__ai'));
   });
 });

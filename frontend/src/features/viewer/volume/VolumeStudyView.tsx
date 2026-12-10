@@ -12,9 +12,11 @@ import {
   type VolumeAnnotation,
 } from '@/features/annotations/useVolumeAnnotations';
 import { useCan } from '@/features/auth/permissions';
+import { useWorkspaceStore } from '@/features/layout/workspaceStore';
 import { AddToReportButton, ReportLink } from '@/features/reports/AddToReport';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatPoint } from '@/shared/lib/format';
+import { AiPanelAside } from '../components/PanelHandle';
 import { SeriesSidebar } from '../components/SeriesSidebar';
 import type { StudyViewProps } from '../ImageStudyView';
 import { useStudyRun } from '../useStudyRun';
@@ -59,6 +61,7 @@ function segmentationOf(run: PredictionDto | undefined, series: SeriesDto | unde
 export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyViewProps) {
   const { t, i18n } = useTranslation();
   const can = useCan();
+  const panelHidden = useWorkspaceStore((s) => s.aiPanelHidden);
   const [seriesId, setSeriesId] = useState<string | null>(null);
   const [tab, setTab] = useState<VolumeTab>('mpr');
   const [sideTab, setSideTab] = useState<SideTab>('ai');
@@ -182,7 +185,9 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
     );
 
   return (
-    <div className="viewer-page viewer-page--volume">
+    <div
+      className={`viewer-page viewer-page--volume${panelHidden ? ' viewer-page--panel-hidden' : ''}`}
+    >
       <SeriesSidebar
         study={study}
         loading={false}
@@ -279,7 +284,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
         />
       </section>
 
-      <aside className="viewer-page__ai">
+      <AiPanelAside>
         <Tabs
           className="side-tabs"
           activeKey={sideTab}
@@ -351,7 +356,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
             },
           ]}
         />
-      </aside>
+      </AiPanelAside>
     </div>
   );
 }

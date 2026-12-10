@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ModelDto, PredictionDto } from '@/api/types';
 import { queryKeys } from '@/api/queryKeys';
 import { useAuthStore } from '@/features/auth/authStore';
+import { useWorkspaceStore } from '@/features/layout/workspaceStore';
 import { createFakeBackends, type FakeMprEngine } from '@/test/fakeVolumeBackends';
 import { ctStudy, SEG_JOB_ID, SEG_LABELS, segModel, segPrediction, tokens } from '@/test/fixtures';
 import i18n from '@/i18n';
@@ -60,6 +61,7 @@ function renderWith(fake: ReturnType<typeof createFakeBackends>) {
 describe('VolumeStudyView', () => {
   beforeEach(() => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
   });
 
   afterEach(async () => {
@@ -82,6 +84,22 @@ describe('VolumeStudyView', () => {
     expect(lut[3]).toEqual([0xb4, 0xa0, 0x3c, 255]); // kidney_left
     expect(lut[4]?.[3]).toBe(0);
     expect(labelmap?.hidden).toEqual([]);
+  });
+
+  it('hides and shows the AI panel from its handle', async () => {
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+
+    const hide = await screen.findByRole('button', { name: 'Hide AI panel' });
+    const aside = document.querySelector('.viewer-page__ai');
+    expect(hide).toHaveAttribute('aria-controls', aside?.id);
+
+    await user.click(hide);
+
+    expect(aside).toHaveAttribute('hidden');
+    await user.click(screen.getByRole('button', { name: 'Show AI panel' }));
+    expect(aside).not.toHaveAttribute('hidden');
   });
 
   it('names each tool switch with a tooltip, so a narrow screen can show only the icon', async () => {

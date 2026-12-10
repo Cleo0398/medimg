@@ -16,6 +16,7 @@ import { AnnotationTools, ArrowTextDialog } from '@/features/annotations/Annotat
 import type { Shape2D } from '@/features/annotations/geometry2d';
 import { useImageAnnotations } from '@/features/annotations/useImageAnnotations';
 import { useCan } from '@/features/auth/permissions';
+import { useWorkspaceStore } from '@/features/layout/workspaceStore';
 import { AddToReportButton, ReportLink } from '@/features/reports/AddToReport';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { downloadBlob } from '@/shared/lib/format';
@@ -25,6 +26,7 @@ import {
   type ViewerOverlay,
   type ViewerTool,
 } from './components/ImageViewer2D';
+import { AiPanelAside } from './components/PanelHandle';
 import { SeriesSidebar } from './components/SeriesSidebar';
 import { toolOption } from './lib/toolOption';
 import type { RefreshBudget } from './lib/useRefreshBudget';
@@ -52,6 +54,7 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
     toolOption<ViewerTool>('windowLevel', <BulbOutlined />, t('viewer.tools.windowLevel')),
   ];
   const can = useCan();
+  const panelHidden = useWorkspaceStore((s) => s.aiPanelHidden);
   const viewerRef = useRef<ImageViewerHandle>(null);
   const [tool, setTool] = useState<ViewerTool>('pan');
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null);
@@ -110,7 +113,7 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
   };
 
   return (
-    <div className="viewer-page">
+    <div className={`viewer-page${panelHidden ? ' viewer-page--panel-hidden' : ''}`}>
       <SeriesSidebar
         study={study}
         loading={false}
@@ -221,7 +224,7 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
         </Typography.Text>
       </section>
 
-      <aside className="viewer-page__ai">
+      <AiPanelAside>
         <Tabs
           className="side-tabs"
           activeKey={sideTab}
@@ -278,7 +281,7 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
             },
           ]}
         />
-      </aside>
+      </AiPanelAside>
 
       {pendingArrow && (
         <ArrowTextDialog
