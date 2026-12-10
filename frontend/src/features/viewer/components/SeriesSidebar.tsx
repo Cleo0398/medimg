@@ -3,6 +3,7 @@ import { Skeleton } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { SeriesDto, StudyDto } from '@/api/types';
+import { PresignedThumbnail } from '@/shared/components/PresignedThumbnail';
 
 interface SeriesSidebarProps {
   study: StudyDto | undefined;
@@ -42,7 +43,12 @@ export function SeriesSidebar({
           onClick={() => onSelect(s.id)}
           aria-pressed={s.id === selectedId}
         >
-          <img src={s.thumbnailUrl} alt={s.modality} onError={onThumbnailError} />
+          <PresignedThumbnail
+            url={s.thumbnailUrl}
+            alt={s.modality}
+            className="series-thumb__img"
+            onError={onThumbnailError}
+          />
           <span>
             {s.modality} · {seriesSize(s)}
           </span>
