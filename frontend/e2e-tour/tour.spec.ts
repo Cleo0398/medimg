@@ -19,7 +19,7 @@ import {
   upload,
   watchForErrors,
 } from '../e2e-stack/support';
-import { canvasHasContent, outDir, shot, tourPassword } from './shots';
+import { canvasHasContent, outDir, reviewDir, shot, tourPassword } from './shots';
 
 /** Case codes made by `tools/seed_samples.py` from the sample folders. */
 const XRAY_CODE = 'SAMPLE-CXR-00000045_000'; // NIH ChestX-ray14, label "Cardiomegaly"
@@ -330,10 +330,10 @@ test('vi screens at 1280', async ({ browser }) => {
   const viPage = await context.newPage();
   const viProblems = watchForErrors(viPage);
   try {
-    outDir();
+    reviewDir();
     await viPage.goto('/login');
     await expect(viPage.getByLabel('Tên đăng nhập', { exact: true })).toBeVisible();
-    await shot(viPage, 'vi-login', viProblems);
+    await shot(viPage, 'vi-login', viProblems, {}, reviewDir);
 
     await viPage.getByLabel('Tên đăng nhập', { exact: true }).fill('doctor');
     await viPage.getByLabel('Mật khẩu', { exact: true }).fill(tourPassword());
@@ -346,7 +346,7 @@ test('vi screens at 1280', async ({ browser }) => {
     await expect(viPage.locator('.findings__label-col .finding-label').first()).toBeVisible({
       timeout: 60_000,
     });
-    await shot(viPage, 'vi-xray-viewer', viProblems);
+    await shot(viPage, 'vi-xray-viewer', viProblems, {}, reviewDir);
 
     // The CT sample in the MPR, with the crosshair on the liver.
     await openSampleByCode(viPage, CT_CODE);
@@ -361,7 +361,7 @@ test('vi screens at 1280', async ({ browser }) => {
       .click();
     await expect(viPage.getByTestId('mpr-crosshair')).toBeVisible();
     await viPage.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
-    await shot(viPage, 'vi-ct-mpr', viProblems);
+    await shot(viPage, 'vi-ct-mpr', viProblems, {}, reviewDir);
     expect(viProblems).toEqual([]);
   } finally {
     await context.close();
