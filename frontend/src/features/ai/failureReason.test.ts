@@ -29,7 +29,7 @@ describe('failureText', () => {
     );
     await i18n.changeLanguage('vi');
     expect(failureText(i18n.t, p)).toBe(
-      'Job AI không xong trong 10 phút nên đã bị dừng. Bạn có thể chạy lại.',
+      'Lượt chạy AI không xong trong 10 phút nên đã bị dừng. Bạn có thể chạy lại.',
     );
   });
 

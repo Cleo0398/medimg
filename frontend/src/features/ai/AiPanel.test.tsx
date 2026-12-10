@@ -1103,7 +1103,7 @@ describe('AiPanel', () => {
 
       const details = await screen.findByTestId('run-details');
       expect(
-        await within(details).findByRole('link', { name: 'Model card (mở trong thẻ mới)' }),
+        await within(details).findByRole('link', { name: 'Thông tin mô hình (mở trong thẻ mới)' }),
       ).toBeInTheDocument();
     });
   });
