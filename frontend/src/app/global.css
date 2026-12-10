@@ -1189,28 +1189,40 @@ body {
   color: inherit;
 }
 
+.volume-tabs > .viewer-bar--tabs {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block: 0;
+}
+
+/* The tab bar is the viewer bar of a volume: back link and tags, the two tabs, report actions. */
+.volume-tabs .viewer-bar--tabs .ant-tabs-nav {
+  flex: none;
+  margin: 0;
+}
+
+.volume-tabs .viewer-bar--tabs .ant-tabs-nav::before {
+  display: none;
+}
+
+.volume-tabs .viewer-bar--tabs .ant-tabs-tab {
+  padding: 10px 0;
+}
+
+.volume-tabs .viewer-bar--tabs .viewer-bar__actions {
+  padding-block: 6px;
+}
+
+.volume-tabs .viewer-bar--tabs .viewer-bar__tags,
+.volume-tabs .viewer-bar--tabs .volume-tabs__info {
+  padding-block: 6px;
+}
+
+/* Narrow: the plain tab bar under the stacked viewer bar. */
 .volume-tabs > .ant-tabs-nav {
   margin: 0 !important;
   padding: 0 12px;
-  min-height: 44px;
-  align-items: center;
   background: var(--viewer-panel);
-}
-
-/* The tab bar is the viewer bar of a volume: back link and tags left, report actions right. */
-.volume-tabs > .ant-tabs-nav .ant-tabs-extra-content {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.volume-tabs > .ant-tabs-nav .ant-tabs-extra-content:first-child {
-  margin-right: 16px;
-}
-
-.volume-tabs > .ant-tabs-nav .ant-tabs-tab {
-  padding: 10px 0;
 }
 
 .volume-tabs > .ant-tabs-nav::before {

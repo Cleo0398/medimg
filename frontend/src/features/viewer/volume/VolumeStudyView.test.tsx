@@ -97,21 +97,24 @@ describe('VolumeStudyView viewer bar', () => {
     serve();
     await renderVolumeViewer();
 
-    const nav = document.querySelector<HTMLElement>('.ant-tabs-nav')!;
-    const back = within(nav).getByRole('link', { name: /Back to case/ });
-    const tags = within(nav).getByText('CT');
-    const mpr = within(nav).getByRole('tab', { name: 'MPR' });
-    const mesh = within(nav).getByRole('tab', { name: '3D' });
-    const add = await within(nav).findByRole('button', { name: /Add to report/ });
-    const open = within(nav).getByRole('button', { name: 'Open report' });
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const back = within(bar).getByRole('link', { name: /Back to case/ });
+    const tags = within(bar).getByText('CT');
+    const mpr = within(bar).getByRole('tab', { name: 'MPR' });
+    const mesh = within(bar).getByRole('tab', { name: '3D' });
+    const add = await within(bar).findByRole('button', { name: /Add to report/ });
+    const open = within(bar).getByRole('button', { name: 'Open report' });
 
     expect(follows(back, tags)).toBe(true);
     expect(follows(tags, mpr)).toBe(true);
     expect(follows(mpr, mesh)).toBe(true);
     expect(follows(mesh, add)).toBe(true);
     expect(follows(add, open)).toBe(true);
-    const extras = nav.querySelectorAll('.ant-tabs-extra-content');
-    expect(extras[extras.length - 1]).toContainElement(add);
+    // The tab bar is sized to its two tabs inside the wrapping bar, so it never folds them into
+    // its own overflow menu.
+    expect(
+      bar.querySelector('.ant-tabs-nav-operations:not(.ant-tabs-nav-operations-hidden)'),
+    ).toBeNull();
   });
 
   it('shows the report actions on the MPR tab only, and keeps the back link and tags on 3D', async () => {
@@ -407,7 +410,7 @@ describe('VolumeStudyView', () => {
       await renderVolumeViewer();
 
       const info = await screen.findByText('CT');
-      expect(info.closest('.volume-tabs__info')?.closest('.ant-tabs-nav')).not.toBeNull();
+      expect(info.closest('.volume-tabs__info')?.closest('.viewer-bar')).not.toBeNull();
     } finally {
       if (original) Object.defineProperty(window, 'matchMedia', original);
     }

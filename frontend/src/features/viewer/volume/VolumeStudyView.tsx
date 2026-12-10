@@ -218,13 +218,18 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
           className="volume-tabs"
           activeKey={activeTab}
           onChange={(key) => setTab(key as VolumeTab)}
-          tabBarExtraContent={
+          renderTabBar={
             narrow
               ? undefined
-              : {
-                  left: <ViewerBarLead patientId={study.patientId} tags={info} />,
-                  right: <span className="viewer-bar__actions" ref={setReportSlot} />,
-                }
+              : (props, DefaultTabBar) => (
+                  // One row that wraps, the tab bar sized to its two tabs: the tabs are never
+                  // folded into the tab bar's own overflow menu, whatever the width.
+                  <div className="viewer-bar viewer-bar--tabs">
+                    <ViewerBarLead patientId={study.patientId} tags={info} />
+                    <DefaultTabBar {...props} />
+                    <span className="viewer-bar__actions" ref={setReportSlot} />
+                  </div>
+                )
           }
           items={[
             {
