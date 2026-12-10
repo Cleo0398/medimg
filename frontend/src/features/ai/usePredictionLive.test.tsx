@@ -1,6 +1,6 @@
 import { focusManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { http as mock, HttpResponse } from 'msw';
+import { delay, http as mock, HttpResponse } from 'msw';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { streamPrediction, type PredictionStreamHandlers } from '@/api/predictionStream';
@@ -33,10 +33,12 @@ let reply: () => PredictionDto;
 function setup(initial: () => PredictionDto) {
   gets = 0;
   failing = false;
+  slow = false;
   reply = initial;
   server.use(
-    mock.get(`${API}/predictions/${JOB_ID}`, () => {
+    mock.get(`${API}/predictions/${JOB_ID}`, async () => {
       gets += 1;
+      if (slow) await delay(150);
       if (failing)
         return HttpResponse.json({ status: 500, title: 'Server error' }, { status: 500 });
       return HttpResponse.json(reply());
@@ -58,6 +60,7 @@ async function loaded(hook: ReturnType<typeof setup>) {
 
 /** Makes the next reads of the job fail with a server error, or succeed again. */
 let failing = false;
+let slow = false;
 const failReads = (on: boolean) => {
   failing = on;
 };
@@ -194,10 +197,16 @@ describe('usePredictionLive re-reads', () => {
     }
     await waitFor(() => expect(hook.result.current.transport).toBe('polling'));
     expect(signal?.aborted).toBe(true);
-    // Polling is the existing mode: the next read comes within the poll interval.
-    failReads(false);
+    // The failure that caused the switch is not shown: the panel shows the polling label.
+    expect(hook.result.current.isError).toBe(false);
+    // Polling is the existing mode: a read that still fails is shown, as before.
     await reread(PREDICTION_POLL_MS);
     await waitFor(() => expect(gets).toBeGreaterThan(base + REREAD_FAILURES_BEFORE_POLLING));
+    await waitFor(() => expect(hook.result.current.isError).toBe(true));
+    // And the next read that works is used.
+    failReads(false);
+    await reread(PREDICTION_POLL_MS);
+    await waitFor(() => expect(hook.result.current.isError).toBe(false));
   });
 
   it('a successful read or a stream event resets the failure count', async () => {
@@ -226,5 +235,18 @@ describe('usePredictionLive re-reads', () => {
       await waitFor(() => expect(hook.result.current.errorUpdateCount).toBe(n));
     }
     expect(hook.result.current.transport).toBe('sse');
+  });
+  it('several backwards events in a row cause a single read of the job', async () => {
+    const hook = setup(() => running(50));
+    const base = await loaded(hook);
+    slow = true; // the read stays in flight while the next events arrive
+    reply = () => prediction({ status: 'QUEUED', progress: 0, attempt: 2 });
+    act(() => {
+      for (let n = 0; n < 3; n += 1) {
+        handlers?.onProgress({ jobId: JOB_ID, status: 'QUEUED', progress: 0 });
+      }
+    });
+    await waitFor(() => expect(hook.result.current.prediction?.attempt).toBe(2));
+    expect(gets).toBe(base + 1);
   });
 });

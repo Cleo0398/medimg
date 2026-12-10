@@ -46,8 +46,10 @@ export function usePrediction(jobId: Uuid | null) {
  */
 export function usePredictionLive(jobId: Uuid | null) {
   const queryClient = useQueryClient();
-  const [pollingJobs, setPollingJobs] = useState<ReadonlySet<string>>(() => new Set());
-  const polling = !!jobId && pollingJobs.has(jobId);
+  // Jobs that are polled, with the error count of their query when polling began.
+  const [pollingJobs, setPollingJobs] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const pollingSince = jobId ? pollingJobs.get(jobId) : undefined;
+  const polling = pollingSince !== undefined;
 
   const query = useQuery({
     ...predictionDetailOptions(jobId),
@@ -79,13 +81,15 @@ export function usePredictionLive(jobId: Uuid | null) {
       jobId,
       {
         // Re-sync after (re)connecting: events emitted while disconnected are not replayed.
-        onOpen: () => void queryClient.invalidateQueries({ queryKey: key }),
+        onOpen: () =>
+          void queryClient.invalidateQueries({ queryKey: key }, { cancelRefetch: false }),
         onProgress: (e) => {
           const cached = queryClient.getQueryData<PredictionDto>(key);
           // An event behind the cache usually means a new attempt began (a requeue): the events carry
           // no attempt, so read the job instead of patching.
           if (cached && isBehind(cached, e)) {
-            void queryClient.invalidateQueries({ queryKey: key });
+            // Keep a read already in flight: a run of such events needs one read, not one each.
+            void queryClient.invalidateQueries({ queryKey: key }, { cancelRefetch: false });
             return;
           }
           queryClient.setQueryData<PredictionDto>(key, (old) =>
@@ -98,7 +102,8 @@ export function usePredictionLive(jobId: Uuid | null) {
       { signal: controller.signal },
     ).catch(() => {
       if (controller.signal.aborted) return;
-      setPollingJobs((prev) => new Set(prev).add(jobId));
+      const errors = queryClient.getQueryState(key)?.errorUpdateCount ?? 0;
+      setPollingJobs((prev) => new Map(prev).set(jobId, errors));
     });
 
     return () => controller.abort();
@@ -106,7 +111,17 @@ export function usePredictionLive(jobId: Uuid | null) {
 
   // A failed re-read is quiet while the stream is live. Three in a row, with no successful read or
   // stream event in between, hand the job over to polling (the existing fallback).
-  const failures = useRef({ jobId, errors: 0, updates: 0, streak: 0 });
+  const failures = useRef<{
+    jobId: Uuid | null | undefined;
+    errors: number;
+    updates: number;
+    streak: number;
+  }>({
+    jobId: undefined, // the first run of the effect always takes a fresh baseline
+    errors: 0,
+    updates: 0,
+    streak: 0,
+  });
   const { errorUpdateCount, dataUpdatedAt } = query;
   useEffect(() => {
     // The query result has the error count but not the data count: read both from the cache.
@@ -125,7 +140,7 @@ export function usePredictionLive(jobId: Uuid | null) {
       seen.errors = errorUpdateCount;
       seen.streak += 1;
       if (jobId && !polling && seen.streak >= REREAD_FAILURES_BEFORE_POLLING) {
-        setPollingJobs((prev) => new Set(prev).add(jobId));
+        setPollingJobs((prev) => new Map(prev).set(jobId, errorUpdateCount));
       }
     }
   }, [jobId, polling, errorUpdateCount, dataUpdatedAt, queryClient]);
@@ -141,6 +156,9 @@ export function usePredictionLive(jobId: Uuid | null) {
   const transport: LiveTransport = !needsLive ? 'idle' : polling ? 'polling' : 'sse';
   // A failed re-read of a job that has data does not replace the panel with an error, unless the
   // job is being polled: then it is the only way left to learn about the job.
-  const isError = query.isLoadingError || (query.isRefetchError && transport === 'polling');
+  // The failure that caused the switch to polling is not an error: only later ones are.
+  const isError =
+    query.isLoadingError ||
+    (query.isRefetchError && polling && query.errorUpdateCount > (pollingSince ?? 0));
   return { ...query, isError, prediction: query.data, transport };
 }

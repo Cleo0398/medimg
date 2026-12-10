@@ -263,6 +263,36 @@ describe('AiPanel', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('shows the polling label, not an error, after three failed re-reads', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    streamMock.mockImplementation(() => new Promise<void>(() => undefined));
+    let reads = 0;
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () =>
+        HttpResponse.json([prediction({ status: 'RUNNING', progress: 10 })]),
+      ),
+      mock.get(`${API}/predictions/${JOB_ID}`, () => {
+        reads += 1;
+        if (reads === 1) return HttpResponse.json(prediction({ status: 'RUNNING', progress: 10 }));
+        return HttpResponse.json({ status: 500, title: 'Server error' }, { status: 500 });
+      }),
+    );
+
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+    expect(await screen.findByTestId('transport')).toHaveTextContent('Live (SSE)');
+    for (let n = 2; n <= 4; n += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(PREDICTION_REREAD_MS));
+      await waitFor(() => expect(reads).toBeGreaterThanOrEqual(n));
+    }
+    await waitFor(() =>
+      expect(screen.getByTestId('transport')).toHaveTextContent('Fallback: polling every 2 s'),
+    );
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '10');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('falls back to polling GET /predictions/{id} when SSE is unavailable', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     streamMock.mockRejectedValue(new StreamUnavailableError());
