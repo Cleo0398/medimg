@@ -15,6 +15,8 @@ describe('AppLayout', () => {
     const account = screen.getByRole('button', { name: 'Account menu' });
     const name = within(account).getByText('Dr. Demo');
     expect(name).toHaveClass('app-header__user');
+    // The narrow rules that let the name shrink hang on this class.
+    expect(account.closest('.app-header__actions')).toBeInTheDocument();
   });
 
   it('shows every section to a doctor, with the dashboard first', () => {

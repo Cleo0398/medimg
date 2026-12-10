@@ -1998,6 +1998,14 @@ body {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .app-header__actions {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .app-header__actions > .ant-space-item:has(.app-header__account) {
+    min-width: 0;
+    max-width: 100%;
+  }
   .app-header__account.ant-btn {
     max-width: 100%;
     min-width: 0;
@@ -2065,6 +2073,12 @@ body {
   }
 
   /* Findings and structures tables: one block per row instead of three narrow columns. */
+  .stack-table table,
+  .stack-table .ant-table-thead,
+  .stack-table .ant-table-tbody {
+    display: block;
+    width: 100%;
+  }
   .stack-table .ant-table-thead > tr {
     display: block;
   }
@@ -2091,6 +2105,12 @@ body {
   .stack-table .ant-table-tbody > tr:not(.ant-table-placeholder) {
     display: flex;
     flex-wrap: wrap;
+    width: 100%;
+  }
+  .stack-table .ant-table-tbody > tr.ant-table-placeholder,
+  .stack-table .ant-table-tbody > tr.ant-table-placeholder > td {
+    display: block;
+    width: 100%;
   }
   .stack-table .ant-table-tbody > tr:not(.ant-table-placeholder) > td {
     display: block;
@@ -2121,9 +2141,11 @@ body {
     justify-content: flex-start;
     align-items: flex-start;
   }
-  .stack-table .finding-label {
+  .stack-table .ant-table-tbody .finding-label {
     display: block;
     min-width: 0;
+    word-break: normal;
+    overflow-wrap: normal;
     overflow: hidden;
     text-overflow: ellipsis;
   }

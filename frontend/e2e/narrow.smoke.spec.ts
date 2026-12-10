@@ -21,7 +21,12 @@ const SIZE = 512;
 /** One word of 40 characters, no space: the layout has to cut it. */
 const LONG_WORD = 'Cardiomegaly'.repeat(4).slice(0, 40);
 
-const user = { id: 'u1', username: 'doctor', fullName: 'Dr. Demo', roles: ['DOCTOR'] };
+const user = {
+  id: 'u1',
+  username: 'doctor',
+  fullName: 'Dr. Demo Nguyen Van An',
+  roles: ['DOCTOR'],
+};
 
 type Json = Record<string, unknown>;
 type Lang = 'en' | 'vi';
@@ -258,6 +263,12 @@ for (const lang of ['en', 'vi'] as const) {
     }
     const long = table.locator('.finding-label', { hasText: LONG_WORD });
     expect(await long.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    // One line: the word is cut with an ellipsis, not broken over several lines.
+    expect(await long.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(30);
+    const row = await table.locator('tbody tr').first().boundingBox();
+    const box = await table.boundingBox();
+    if (!row || !box) throw new Error('table not laid out');
+    expect(row.width).toBeGreaterThanOrEqual(box.width - 2);
     await long.hover();
     await expect(page.getByRole('tooltip')).toContainText(LONG_WORD);
 
