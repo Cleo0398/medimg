@@ -50,7 +50,11 @@ export interface MprLabelmap {
 }
 
 export interface MprEngineEvents {
-  /** Crosshair centre moved (LPS mm). */
+  /**
+   * Crosshair centre moved (LPS mm), by a click or drag in a view, a jump or a reset. Also called
+   * once for each volume shown, before `loadVolume` resolves, with the initial centre. Never more
+   * than once per animation frame while dragging.
+   */
   onCrosshairChange?: (point: Vec3) => void;
   /** Window changed by dragging. */
   onWindowChange?: (window: CtWindow) => void;

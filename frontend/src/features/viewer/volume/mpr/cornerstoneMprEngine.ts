@@ -22,12 +22,14 @@ import {
   RectangleROITool,
   segmentation,
   StackScrollTool,
+  state as toolsState,
   SynchronizerManager,
   synchronizers,
   ToolGroupManager,
   utilities as toolUtilities,
   WindowLevelTool,
   ZoomTool,
+  type AnnotationTool,
   type Types as ToolTypes,
 } from '@cornerstonejs/tools';
 import {
@@ -47,6 +49,7 @@ import {
   type CsAnnotation,
   type MprAnnotationInput,
 } from './annotationConverters';
+import { attachCrosshairPointer, createCenterReporter, type WorldBounds } from './crosshairPointer';
 import {
   MPR_ORIENTATIONS,
   type MprElements,
@@ -98,6 +101,9 @@ const SECONDARY_BINDINGS: Record<MprTool, ToolTypes.IToolBinding[]> = {
 };
 
 const ANNOTATION_TOOLS = [RectangleROITool, EllipticalROITool, LengthTool];
+
+/** Pixels around a handle or line that count as pressing it (Cornerstone's mouse proximity). */
+const MOUSE_PROXIMITY = 6;
 
 /** Quiet time after the last change of an annotation before it is reported. */
 const ANNOTATION_SETTLE_MS = 250;
@@ -173,6 +179,11 @@ class CornerstoneMprEngine implements MprEngine {
   private queue: Promise<unknown> = Promise.resolve();
   private destroyed = false;
   private volumeId: string | null = null;
+  /** The volume is displayed (set at the end of `loadVolume`; false while loading or after an error). */
+  private loaded = false;
+  private readonly reporter = createCenterReporter((point) =>
+    this.events.onCrosshairChange?.(point),
+  );
   private labelmapVolume: CachedVolume | null = null;
   private colorLutIndex: number | null = null;
   private window: CtWindow | null = null;
@@ -228,6 +239,8 @@ class CornerstoneMprEngine implements MprEngine {
 
   loadVolume(url: string): Promise<VolumeStats> {
     return this.enqueue(async () => {
+      this.loaded = false;
+      this.reporter.reset();
       const volume = await this.createVolume(url, 'volume');
       this.volumeId = volume.volumeId;
       await setVolumesForViewports(
@@ -242,6 +255,10 @@ class CornerstoneMprEngine implements MprEngine {
       this.applyTool();
       this.applyAnnotations();
       this.renderingEngine.render();
+      this.loaded = true;
+      // Whether the tool reports its first centre by itself is not certain: read it here.
+      const center = this.crosshairs()?.toolCenter;
+      if (center?.every(Number.isFinite)) this.reporter.report([center[0], center[1], center[2]]);
       return { range: scalarRange(cache.getVolume(volume.volumeId)) };
     }, NO_STATS);
   }
@@ -461,6 +478,7 @@ class CornerstoneMprEngine implements MprEngine {
     group.addTool(CrosshairsTool.toolName as string, {
       getReferenceLineColor: (viewportId: string) => LINE_COLOR[orientationOf(viewportId)],
       getReferenceLineControllable: () => true,
+      // Rotation stays off; clicks and drags are handled by attachCrosshairPointer.
       getReferenceLineDraggableRotatable: () => false,
       getReferenceLineSlabThicknessControlsOn: () => false,
     });
@@ -481,13 +499,18 @@ class CornerstoneMprEngine implements MprEngine {
   private applyTool(): void {
     const group = ToolGroupManager.getToolGroup(this.toolGroupId);
     if (!group) return;
-    for (const tool of Object.keys(TOOL_NAME) as MprTool[]) {
-      group.setToolPassive(TOOL_NAME[tool], { removeAllBindings: true });
-    }
-    for (const tool of Object.keys(TOOL_NAME) as MprTool[]) {
+    // The crosshair lines are always drawn and never take a button: with the Crosshairs tool
+    // selected nothing holds the primary button, and attachCrosshairPointer moves the centre.
+    const bound = (Object.keys(TOOL_NAME) as MprTool[]).filter((tool) => tool !== 'crosshairs');
+    for (const tool of bound) group.setToolPassive(TOOL_NAME[tool], { removeAllBindings: true });
+    for (const tool of bound) {
       const bindings = [...SECONDARY_BINDINGS[tool]];
       if (tool === this.tool) bindings.push({ mouseButton: ToolEnums.MouseBindings.Primary });
       if (bindings.length > 0) group.setToolActive(TOOL_NAME[tool], { bindings });
+    }
+    group.setToolEnabled(TOOL_NAME.crosshairs);
+    for (const element of Object.values(this.elements)) {
+      element.style.cursor = this.tool === 'crosshairs' ? 'crosshair' : '';
     }
   }
 
@@ -703,7 +726,7 @@ class CornerstoneMprEngine implements MprEngine {
       const detail = (evt as CustomEvent<{ toolGroupId: string; toolCenter: Types.Point3 }>).detail;
       if (detail.toolGroupId !== this.toolGroupId) return;
       const [x, y, z] = detail.toolCenter;
-      this.events.onCrosshairChange?.([x, y, z]);
+      this.reporter.report([x, y, z]);
     };
     eventTarget.addEventListener(ToolEnums.Events.CROSSHAIR_TOOL_CENTER_CHANGED, onCenter);
     this.listeners.push(() =>
@@ -758,6 +781,58 @@ class CornerstoneMprEngine implements MprEngine {
       window.removeEventListener('pointercancel', onUp, true);
     });
     this.listenToAnnotations();
+
+    const detachPointer = attachCrosshairPointer({
+      elements: this.elements,
+      enabled: () => this.tool === 'crosshairs' && this.loaded && !this.destroyed,
+      toWorld: (orientation, clientX, clientY) => {
+        const viewport = this.renderingEngine.getViewport(this.viewportIds[orientation]);
+        const rect = viewport.canvas.getBoundingClientRect();
+        const [x, y, z] = viewport.canvasToWorld([clientX - rect.left, clientY - rect.top]);
+        return [x, y, z];
+      },
+      bounds: () => this.worldBounds(),
+      busy: () => toolsState.isInteractingWithTool,
+      onAnnotation: (orientation, clientX, clientY) =>
+        this.measurementAt(orientation, clientX, clientY),
+      move: (point) => this.crosshairs()?.setToolCenter([point[0], point[1], point[2]]),
+      requestFrame: (callback) => requestAnimationFrame(callback),
+      cancelFrame: (id) => cancelAnimationFrame(id),
+    });
+    this.listeners.push(detachPointer);
+  }
+
+  /**
+   * A measurement handle or line on the displayed slice is under this point: Cornerstone will
+   * select or edit it. Cornerstone starts its own press after a delay, so this is asked up front.
+   */
+  private measurementAt(orientation: MprOrientation, clientX: number, clientY: number): boolean {
+    const element = this.elements[orientation];
+    const rect = element.getBoundingClientRect(); // Cornerstone's own mouse points are element-relative
+    const point: Types.Point2 = [clientX - rect.left, clientY - rect.top];
+    const group = ToolGroupManager.getToolGroup(this.toolGroupId);
+    return ANNOTATION_TOOLS.some((Tool) => {
+      const tool = group?.getToolInstance(Tool.toolName) as AnnotationTool | undefined;
+      if (!tool) return false;
+      const all = annotationApi.state.getAnnotations(Tool.toolName, element) ?? [];
+      const onSlice = tool.filterInteractableAnnotationsForElement(element, all);
+      return onSlice.some(
+        (a) =>
+          annotationApi.visibility.isAnnotationVisible(a.annotationUID ?? '') !== false &&
+          (!!tool.getHandleNearImagePoint(element, a, point, MOUSE_PROXIMITY) ||
+            tool.isPointNearTool(element, a, point, MOUSE_PROXIMITY, 'mouse')),
+      );
+    });
+  }
+
+  /** The world box of the displayed volume (LPS mm), or null before it is loaded. */
+  private worldBounds(): WorldBounds | null {
+    if (!this.volumeId) return null;
+    const volume = cache.getVolume(this.volumeId) as
+      { imageData?: { getBounds(): number[] } } | undefined;
+    const b = volume?.imageData?.getBounds();
+    if (!b || b.length < 6 || !b.every(Number.isFinite)) return null;
+    return { min: [b[0] ?? 0, b[2] ?? 0, b[4] ?? 0], max: [b[1] ?? 0, b[3] ?? 0, b[5] ?? 0] };
   }
 }
 

@@ -288,6 +288,7 @@ export function MprView({
 
   const retry = () => {
     setStatus('loading');
+    setCrosshair(null);
     setAttempt((n) => n + 1);
   };
 
@@ -394,7 +395,8 @@ export function MprView({
           capture: () => engine?.capture(active) ?? Promise.resolve(null),
         })}
         <span className="viewer-toolbar__info" data-testid="mpr-crosshair" aria-live="polite">
-          {crosshair &&
+          {ready &&
+            crosshair &&
             t('viewer.mpr.crosshairAt', { point: formatPoint(crosshair, i18n.language) })}
         </span>
       </div>

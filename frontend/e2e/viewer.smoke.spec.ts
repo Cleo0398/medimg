@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { generateSyntheticStudy, LABELS, DIMS, SPACING } from './fixtures/synthetic';
+import { generateSyntheticStudy, LABELS, DIMS, SPACING, voxelToLps } from './fixtures/synthetic';
 
 const SCREENSHOTS = path.resolve(import.meta.dirname, '../test-results/screenshots');
 
@@ -313,4 +313,188 @@ test('an expired volume URL is refreshed from the API and the volume loads on re
   await expect(page.getByText('Loading CT volume…')).toBeHidden({ timeout: 60_000 });
   await expectRendered(page, page.getByTestId('mpr-axial'), 'mpr-axial-after-retry');
   expect(errors).toEqual([]);
+});
+
+const READOUT = /LPS, mm\): (-?[\d.]+), (-?[\d.]+), (-?[\d.]+)/;
+
+/** The crosshair position the viewer prints (LPS mm), or null while it prints none. */
+async function crosshairAt(page: Page): Promise<[number, number, number] | null> {
+  const text = (await page.getByTestId('mpr-crosshair').textContent()) ?? '';
+  const found = READOUT.exec(text);
+  return found ? [Number(found[1]), Number(found[2]), Number(found[3])] : null;
+}
+
+/** The position once it is printed; fails the test when it is not. */
+async function printedCrosshair(page: Page): Promise<[number, number, number]> {
+  await expect.poll(() => crosshairAt(page), { timeout: 30_000 }).not.toBeNull();
+  const point = await crosshairAt(page);
+  if (!point) throw new Error('no crosshair position');
+  return point;
+}
+
+/** Waits for some animation frames of the page. */
+async function nextFrames(page: Page, count: number) {
+  await page.evaluate(async (n) => {
+    for (let i = 0; i < n; i += 1) await new Promise((r) => requestAnimationFrame(r));
+  }, count);
+}
+
+async function boxOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error('the view has no size');
+  return { ...box, midX: box.x + box.width / 2, midY: box.y + box.height / 2 };
+}
+
+/** Picks a tool in the MPR toolbar: the measurement tools are icon buttons, the others a choice list. */
+async function selectTool(page: Page, name: string) {
+  if (name === 'Length') await page.getByRole('button', { name, exact: true }).click();
+  else await page.getByText(name, { exact: true }).click();
+}
+
+async function openMpr(page: Page) {
+  await mockBackend(page);
+  await page.goto(`/studies/${STUDY_ID}`);
+  await expect(page.getByRole('tab', { name: 'MPR' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('Loading CT volume…')).toBeHidden({ timeout: 60_000 });
+  await expect(page.getByText('Loading segmentation…')).toBeHidden({ timeout: 30_000 });
+}
+
+test('the MPR crosshair shows its position on load and follows a click and a drag', async ({
+  page,
+}) => {
+  await openMpr(page);
+  const axial = page.getByTestId('mpr-axial');
+  const coronal = page.getByTestId('mpr-coronal');
+
+  // On load: the middle of the volume, printed without any click. The grid has an even size, so
+  // the middle is between two voxels: read with 2.5 mm of room.
+  const centre = voxelToLps([(DIMS[0] - 1) / 2, (DIMS[1] - 1) / 2, (DIMS[2] - 1) / 2]);
+  await expect
+    .poll(
+      async () => {
+        const at = await crosshairAt(page);
+        return at ? Math.max(...at.map((v, n) => Math.abs(v - (centre[n] ?? 0)))) : Infinity;
+      },
+      { timeout: 30_000 },
+    )
+    .toBeLessThanOrEqual(2.5);
+
+  // A click in the axial view, right of and below the middle: screen right is +x and screen down
+  // is +y (posterior) in LPS. The slice does not change, so z stays.
+  const a = await boxOf(axial);
+  await expect(async () => {
+    await page.mouse.click(a.midX + a.width / 5, a.midY + a.height / 5);
+    const at = await crosshairAt(page);
+    expect(at?.[0] ?? -Infinity).toBeGreaterThan(centre[0] + 20);
+    expect(at?.[1] ?? -Infinity).toBeGreaterThan(centre[1] + 20);
+    expect(Math.abs((at?.[2] ?? Infinity) - centre[2])).toBeLessThanOrEqual(2.5);
+  }).toPass({ timeout: 30_000 });
+  const afterClick = await printedCrosshair(page);
+
+  // A drag in the coronal view, from its middle to the left and up: screen right is +x and screen
+  // up is +z (superior), so x falls and z rises. The axial slice follows z, y is left as it was.
+  const c = await boxOf(coronal);
+  await page.mouse.move(c.midX, c.midY);
+  await page.mouse.down();
+  await page.mouse.move(c.midX - c.width / 5, c.midY - c.height / 5, { steps: 5 });
+  await page.mouse.up();
+  await expect(async () => {
+    const at = await crosshairAt(page);
+    expect(at?.[0] ?? Infinity).toBeLessThan(centre[0] - 10);
+    expect(at?.[2] ?? -Infinity).toBeGreaterThan(centre[2] + 10);
+    expect(Math.abs((at?.[1] ?? Infinity) - afterClick[1])).toBeLessThanOrEqual(2.5);
+  }).toPass({ timeout: 30_000 });
+
+  // With Window/Level selected a drag changes the window and leaves the crosshair alone.
+  const before = await printedCrosshair(page);
+  const window = await page.getByTestId('mpr-window').textContent();
+  await selectTool(page, 'Window/Level');
+  await page.mouse.move(a.midX, a.midY);
+  await page.mouse.down();
+  await page.mouse.move(a.midX + 60, a.midY - 40, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.getByTestId('mpr-window')).not.toHaveText(window ?? '');
+  expect(await printedCrosshair(page)).toEqual(before);
+});
+
+test('a press on a measurement handle edits it and does not move the crosshair', async ({
+  page,
+}) => {
+  // Annotations the viewer creates and updates, kept by the test like a server would.
+  const saved: Record<string, unknown>[] = [];
+  const posted: Array<{ geometry: unknown }> = [];
+  const puts: Array<{ geometry: unknown }> = [];
+  await openMpr(page);
+  await page.route(
+    /\/api\/v1\/(studies\/[^/]+\/annotations|annotations\/[^/]+)$/,
+    async (route) => {
+      const request = route.request();
+      const body = request.postDataJSON() as Record<string, unknown> | null;
+      if (request.method() === 'POST' && body) {
+        posted.push({ geometry: body.geometry });
+        const now = '2026-12-10T08:00:00Z';
+        const dto = {
+          id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          studyId: STUDY_ID,
+          seriesId: SERIES_ID,
+          author: { id: user.id, fullName: user.fullName },
+          label: null,
+          note: null,
+          createdAt: now,
+          updatedAt: now,
+          version: 0,
+          ...body,
+        };
+        saved.splice(0, saved.length, dto);
+        return route.fulfill({ status: 201, json: dto });
+      }
+      if (request.method() === 'PUT' && body) {
+        puts.push({ geometry: body.geometry });
+        const dto = { ...saved[0], ...body, version: 1 };
+        saved.splice(0, saved.length, dto);
+        return route.fulfill({ json: dto });
+      }
+      return route.fulfill({ json: request.method() === 'GET' ? saved : {} });
+    },
+  );
+  const axial = page.getByTestId('mpr-axial');
+  const a = await boxOf(axial);
+  const start = { x: a.midX - a.width / 6, y: a.midY + a.height / 4 };
+  const end = { x: a.midX + a.width / 6, y: a.midY + a.height / 4 };
+
+  // Draw a Length measurement with the Length tool.
+  await selectTool(page, 'Length');
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => posted.length, { timeout: 30_000 }).toBe(1);
+
+  // Back to the Crosshairs tool, then drag the measurement's end handle.
+  await selectTool(page, 'Crosshairs');
+  const before = await printedCrosshair(page);
+  await page.mouse.move(end.x, end.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y + 40, { steps: 5 });
+  await page.mouse.up();
+
+  // The measurement was edited (it was saved with a new geometry) and the crosshair stayed.
+  await expect.poll(() => puts.length, { timeout: 30_000 }).toBeGreaterThan(0);
+  expect(puts.at(-1)?.geometry).not.toEqual(posted[0]?.geometry);
+  expect(await printedCrosshair(page)).toEqual(before);
+
+  // A quick click on the other handle: Cornerstone has not taken the press by the next frame, but
+  // the crosshair must not move either. Read it three times, three frames apart, after the click:
+  // every read must equal the position from before.
+  await page.mouse.click(start.x, start.y);
+  await expect
+    .poll(async () => {
+      const reads: Array<[number, number, number] | null> = [];
+      for (let n = 0; n < 3; n += 1) {
+        await nextFrames(page, 3);
+        reads.push(await crosshairAt(page));
+      }
+      return reads.every((at) => at?.every((v, k) => v === before[k]) ?? false);
+    })
+    .toBe(true);
 });
