@@ -999,10 +999,26 @@ body {
   gap: 8px;
   /* One row; only a phone-width toolbar (see the toolbar mode) lets its groups wrap. */
   flex-wrap: nowrap;
+  min-width: 0;
   min-height: 48px;
-  padding: 8px 12px;
+  padding: 7px 12px;
+  /* Nothing may stick out of the row: what does not fit moves to the next layout. */
+  overflow: hidden;
   border-bottom: 1px solid var(--viewer-border);
   background: var(--viewer-panel);
+}
+
+/* Tool switches: icon only, the name stays for screen readers and in the tooltip. */
+.viewer-tools .ant-segmented-item-label > span:not(.ant-segmented-item-icon) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .viewer-toolbar--wrap {
@@ -1051,11 +1067,17 @@ body {
 
 .viewer-toolbar__opacity {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
+  height: 32px;
   margin-left: 8px;
   font-size: 12px;
   color: #9fb3c2;
+}
+
+.viewer-toolbar__opacity .ant-slider {
+  margin-block: 0;
 }
 
 .viewer-toolbar__opacity-icon {
@@ -2069,7 +2091,7 @@ body {
   }
   .viewer-page,
   .viewer-page--panel-hidden {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     height: auto;
   }
   /* Stacked: the handle is a full-width bar above the panel, its icon turned down or up. */
@@ -2385,19 +2407,6 @@ body {
     white-space: nowrap;
     vertical-align: bottom;
   }
-  /* Tool switches: icon only, the name stays for screen readers and in the tooltip. */
-  .viewer-tools .ant-segmented-item-label > span:not(.ant-segmented-item-icon) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
   /* Toolbars wrap, the viewer grows with its content, pages lose some padding. */
   .viewer-toolbar__opacity {
     margin-left: 0;
@@ -2566,7 +2575,9 @@ body {
     row-gap: 6px;
   }
   .viewer-bar__actions {
+    flex: 1 1 100%;
     flex-wrap: wrap;
+    min-width: 0;
     margin-left: 0;
   }
 }
