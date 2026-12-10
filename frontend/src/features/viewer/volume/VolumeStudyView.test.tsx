@@ -97,6 +97,42 @@ describe('VolumeStudyView', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Crosshairs');
   });
 
+  it('puts the series tags on their own line above the tabs on a narrow screen', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const info = await screen.findByText('CT');
+    const tags = info.closest('.volume-tabs__info');
+    expect(tags).toBeInTheDocument();
+    expect(tags?.closest('.ant-tabs-nav')).toBeNull();
+    expect(tags?.closest('.volume-tabs')).toBeNull();
+  });
+
+  it('keeps the series tags in the tab bar on a wide screen', async () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: (query: string) => ({
+        matches: true,
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      }),
+    });
+    try {
+      serve();
+      await renderVolumeViewer();
+
+      const info = await screen.findByText('CT');
+      expect(info.closest('.volume-tabs__info')?.closest('.ant-tabs-nav')).not.toBeNull();
+    } finally {
+      if (original) Object.defineProperty(window, 'matchMedia', original);
+    }
+  });
+
   it('applies W/L presets, the tool choice and the overlay opacity', async () => {
     const user = userEvent.setup();
     serve();

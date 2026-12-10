@@ -371,6 +371,14 @@ for (const lang of ['en', 'vi'] as const) {
     await expect(page.getByTestId('mpr-crosshair')).toContainText(/LPS/, { timeout: 60_000 });
     await expectNoSidewaysScroll(page);
 
+    // Both tabs stay in the bar, none is folded into the overflow menu.
+    const tablist = page.locator('.volume-tabs > .ant-tabs-nav');
+    await expect(tablist.getByRole('tab', { name: 'MPR' })).toBeVisible();
+    await expect(tablist.getByRole('tab', { name: '3D' })).toBeVisible();
+    await expect(tablist.locator('.ant-tabs-nav-operations')).toHaveClass(
+      /ant-tabs-nav-operations-hidden/,
+    );
+
     // The views keep a usable height.
     const viewports = page.locator('.mpr-view__viewport');
     await expect(viewports).toHaveCount(3);

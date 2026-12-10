@@ -2202,19 +2202,13 @@ body {
     overflow-x: auto;
   }
 
-  /* MPR | 3D tabs: the series tags move to their own line below the tabs. */
-  .volume-tabs > .ant-tabs-nav {
-    flex-wrap: wrap;
-  }
-  .volume-tabs > .ant-tabs-nav .ant-tabs-extra-content {
-    flex: 1 0 100%;
-    min-width: 0;
-  }
+  /* MPR | 3D tabs: the series tags sit on their own line above the tab bar. */
   .volume-tabs__info {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
     max-width: 100%;
-    padding-bottom: 4px;
+    padding: 4px 12px;
+    background: var(--viewer-panel);
   }
 }
