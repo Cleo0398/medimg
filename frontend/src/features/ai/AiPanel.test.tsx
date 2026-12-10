@@ -765,6 +765,75 @@ describe('AiPanel', () => {
     });
   });
 
+  describe('narrow screens', () => {
+    function serveDone() {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+        mock.get(`${API}/predictions/${JOB_ID}`, () => HttpResponse.json(donePrediction)),
+      );
+    }
+
+    it('marks the findings table for stacking and keeps the score help in its header', async () => {
+      serveDone();
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const details = await screen.findByTestId('run-details');
+      await within(details).findByText('Effusion');
+      expect(details.querySelector('.ant-table-wrapper.stack-table')).toBeInTheDocument();
+      const header = screen.getByRole('columnheader', { name: /Score/ });
+      expect(header).toHaveClass('findings__score-col');
+      expect(within(header).getByRole('img', { name: 'About the score' })).toBeInTheDocument();
+    });
+
+    it('puts the label of every finding in a span that can be cut', async () => {
+      serveDone();
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const toggle = await screen.findByRole('button', { name: /^eye.* Cardiomegaly$/ });
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      expect(within(toggle).getByText('Cardiomegaly')).toHaveClass('finding-label');
+      expect(screen.getByText('Effusion')).toHaveClass('finding-label');
+    });
+
+    it('shows the full label above the hint in the tooltip', async () => {
+      const user = userEvent.setup();
+      serveDone();
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      await user.hover(await screen.findByRole('button', { name: /^eye.* Cardiomegaly$/ }));
+      let tip = await screen.findByRole('tooltip');
+      expect(tip.querySelector('.finding-tip__label')).toHaveTextContent('Cardiomegaly');
+      expect(tip).toHaveTextContent('Toggle heatmap');
+      await user.unhover(screen.getByRole('button', { name: /^eye.* Cardiomegaly$/ }));
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+
+      await user.hover(screen.getByText('Effusion'));
+      tip = await screen.findByRole('tooltip');
+      expect(tip.querySelector('.finding-tip__label')).toHaveTextContent('Effusion');
+      expect(tip).toHaveTextContent('No heatmap');
+    });
+
+    it('marks the structures table for stacking', async () => {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([segModel])),
+        mock.get(`${API}/studies/${ctStudy.id}/predictions`, () =>
+          HttpResponse.json([segPrediction]),
+        ),
+        mock.get(`${API}/predictions/${SEG_JOB_ID}`, () => HttpResponse.json(segPrediction)),
+      );
+      renderWithProviders(<CtHarness initialJobId={SEG_JOB_ID} />);
+
+      const details = await screen.findByTestId('run-details');
+      await within(details).findByText('Liver');
+      expect(details.querySelector('.ant-table-wrapper.stack-table')).toBeInTheDocument();
+      expect(details.querySelector('td.structures__name-col')).toBeInTheDocument();
+      expect(details.querySelector('td.structures__volume-col')).toBeInTheDocument();
+    });
+  });
+
   describe('model card link', () => {
     const OTHER_JOB_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 

@@ -59,6 +59,16 @@ export function ConfidenceBar({ value, threshold }: { value: number; threshold: 
   );
 }
 
+/** Tooltip body: the full label first, so a label cut by the layout can still be read. */
+function tip(label: string, hint: string) {
+  return (
+    <>
+      <div className="finding-tip__label">{label}</div>
+      <div>{hint}</div>
+    </>
+  );
+}
+
 /**
  * Findings of a classification run, highest score first: heatmap toggle, score against the
  * run's threshold, and the doctor's review (status, Accept / Edit / Reject, note).
@@ -85,8 +95,9 @@ export function FindingsTable({
         const shown = displayLabel(f);
         if (!hasHeatmap) {
           return (
-            <Tooltip title={t('ai.noHeatmap')}>
+            <Tooltip title={tip(shown, t('ai.noHeatmap'))}>
               <Typography.Text
+                className="finding-label"
                 strong={strong}
                 type={strong ? undefined : 'secondary'}
                 delete={f.reviewStatus === 'REJECTED'}
@@ -98,7 +109,7 @@ export function FindingsTable({
         }
         const visible = visibleHeatmaps.includes(label);
         return (
-          <Tooltip title={t('ai.toggleHeatmap')}>
+          <Tooltip title={tip(shown, t('ai.toggleHeatmap'))}>
             <Button
               type="link"
               size="small"
@@ -108,6 +119,7 @@ export function FindingsTable({
               onClick={() => onToggleHeatmap(label)}
             >
               <span
+                className="finding-label"
                 style={{
                   fontWeight: strong ? 600 : 400,
                   textDecoration: f.reviewStatus === 'REJECTED' ? 'line-through' : undefined,
@@ -135,6 +147,7 @@ export function FindingsTable({
         </span>
       ),
       dataIndex: 'confidence',
+      className: 'findings__score-col',
       width: '38%',
       render: (v: number | null) => <ConfidenceBar value={v ?? 0} threshold={threshold} />,
     },
@@ -159,6 +172,7 @@ export function FindingsTable({
       </Typography.Text>
       <UnreviewedFilter findings={findings} checked={unreviewedOnly} onChange={setUnreviewedOnly} />
       <Table<FindingDto>
+        className="stack-table"
         size="small"
         rowKey={(f) => f.id || f.label}
         columns={columns}

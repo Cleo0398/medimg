@@ -46,6 +46,7 @@ export function StructuresTable({ studyId, findings, meshes }: StructuresTablePr
     {
       title: t('ai.structure'),
       dataIndex: 'label',
+      className: 'structures__name-col',
       render: (label: string, row) => (
         <span className="structure-name">
           {row.color && (
@@ -58,6 +59,7 @@ export function StructuresTable({ studyId, findings, meshes }: StructuresTablePr
     {
       title: t('ai.volume'),
       dataIndex: 'volumeMl',
+      className: 'structures__volume-col',
       align: 'right',
       render: (ml: number | null) =>
         ml == null ? t('common.none') : formatVolumeMl(ml, i18n.language),
@@ -79,6 +81,7 @@ export function StructuresTable({ studyId, findings, meshes }: StructuresTablePr
     <>
       <UnreviewedFilter findings={findings} checked={unreviewedOnly} onChange={setUnreviewedOnly} />
       <Table<Row>
+        className="stack-table"
         size="small"
         rowKey="label"
         columns={columns}

@@ -2063,4 +2063,68 @@ body {
   .study-card__body {
     flex-direction: column;
   }
+
+  /* Findings and structures tables: one block per row instead of three narrow columns. */
+  .stack-table .ant-table-thead > tr {
+    display: block;
+  }
+  .stack-table .ant-table-thead > tr > th {
+    display: block;
+    border: 0;
+    background: transparent;
+  }
+  .stack-table .ant-table-thead > tr > th::before {
+    display: none;
+  }
+  /* The headings stay for screen readers. The score heading keeps its help icon on screen. */
+  .stack-table .ant-table-thead > tr > th:not(.findings__score-col) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .stack-table .ant-table-tbody > tr:not(.ant-table-placeholder) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .stack-table .ant-table-tbody > tr:not(.ant-table-placeholder) > td {
+    display: block;
+    flex: 1 1 100%;
+    min-width: 0;
+    border: 0;
+    padding: 4px 8px;
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+  }
+  .stack-table .ant-table-tbody > tr:not(.ant-table-placeholder) > td:last-child {
+    border-bottom: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+  }
+  .stack-table .ant-table-tbody > tr:not(.ant-table-placeholder) > td.structures__name-col {
+    flex: 1 1 auto;
+  }
+  .stack-table .ant-table-tbody > tr:not(.ant-table-placeholder) > td.structures__volume-col {
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+  .stack-table .finding-toggle.ant-btn {
+    white-space: normal;
+    height: auto;
+    max-width: 100%;
+    min-width: 0;
+    text-align: left;
+    justify-content: flex-start;
+    align-items: flex-start;
+  }
+  .stack-table .finding-label {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
