@@ -218,7 +218,10 @@ for (const lang of ['en', 'vi'] as const) {
     test('popups are dark too', async ({ page }) => {
       await mockXray(page, lang);
       await page.goto(`/studies/${STUDY_ID}`);
-      await page.locator('.app-sider .ant-menu-item').first().hover();
+      await page
+        .locator('.app-sider .ant-menu-item')
+        .filter({ hasText: new RegExp(`^${copy.cases}$`) })
+        .hover();
       const tip = page.getByRole('tooltip');
       await expect(tip).toContainText(copy.cases);
       const bg = await tip
@@ -247,9 +250,11 @@ for (const lang of ['en', 'vi'] as const) {
       await page.evaluate(() => {
         const w = window as unknown as { __samples: [string, string][] };
         w.__samples = [];
+        // The address changes a moment before the next page is drawn, so frames that still
+        // show the viewer are left out: only frames of the next page count.
         const tick = () => {
           const el = document.querySelector('.app-header');
-          if (el) {
+          if (el && !document.querySelector('.viewer-page')) {
             w.__samples.push([location.pathname, getComputedStyle(el).backgroundColor]);
           }
           requestAnimationFrame(tick);
