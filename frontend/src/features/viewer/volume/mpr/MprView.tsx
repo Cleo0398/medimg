@@ -453,18 +453,6 @@ export function MprView({
             showLabel={false}
           />
         )}
-        <span className="viewer-toolbar__value" data-testid="mpr-window">
-          {ctWindow &&
-            t('viewer.mpr.window', {
-              width: Math.round(ctWindow.width),
-              center: Math.round(ctWindow.center),
-            })}
-        </span>
-        <span className="viewer-toolbar__info" data-testid="mpr-crosshair" aria-live="polite">
-          {ready &&
-            crosshair &&
-            t('viewer.mpr.crosshairAt', { point: formatPoint(crosshair, i18n.language) })}
-        </span>
       </div>
 
       {reportSlot &&
@@ -508,8 +496,27 @@ export function MprView({
               onContextMenu={(e) => e.preventDefault()}
             />
             <span className={`mpr-view__label mpr-view__label--${o}`} aria-hidden>
-              {t(`viewer.mpr.views.${o}`)}
+              <span className="mpr-view__label-long">{t(`viewer.mpr.views.${o}`)}</span>
+              <span className="mpr-view__label-short">{t(`viewer.mpr.viewsShort.${o}`)}</span>
             </span>
+            {o === 'axial' && (
+              <div className="mpr-view__hud">
+                <span className="mpr-view__hud-line" data-testid="mpr-window">
+                  {ctWindow &&
+                    t('viewer.mpr.window', {
+                      width: Math.round(ctWindow.width),
+                      center: Math.round(ctWindow.center),
+                    })}
+                </span>
+                <span className="mpr-view__hud-line" data-testid="mpr-crosshair" aria-live="polite">
+                  {ready &&
+                    crosshair &&
+                    t('viewer.mpr.crosshairAt', {
+                      point: formatPoint(crosshair, i18n.language),
+                    })}
+                </span>
+              </div>
+            )}
           </div>
         ))}
 

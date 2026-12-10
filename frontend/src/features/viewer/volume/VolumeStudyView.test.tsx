@@ -174,6 +174,69 @@ function stubToolbarWidth(width: number) {
   );
 }
 
+describe('VolumeStudyView readouts and pane names', () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('shows the window and crosshair readouts in a corner of the axial pane, not the toolbar', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const axialCell = screen.getByTestId('mpr-axial').closest('.mpr-view__cell');
+    expect(axialCell).not.toBeNull();
+    const window = screen.getByTestId('mpr-window');
+    const crosshair = screen.getByTestId('mpr-crosshair');
+    expect(axialCell).toContainElement(window);
+    expect(axialCell).toContainElement(crosshair);
+    const toolbar = screen.getByRole('toolbar');
+    expect(toolbar).not.toContainElement(window);
+    expect(toolbar).not.toContainElement(crosshair);
+    expect(crosshair).toHaveAttribute('aria-live', 'polite');
+    // Clicks and drags go through the readouts to the pane under them.
+    expect(window.closest('.mpr-view__hud')).toBe(crosshair.closest('.mpr-view__hud'));
+  });
+
+  it('gives each pane chip a full name and a short one for a narrow pane', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    for (const [orientation, long, short] of [
+      ['axial', 'Axial view', 'Axial'],
+      ['coronal', 'Coronal view', 'Coronal'],
+      ['sagittal', 'Sagittal view', 'Sagittal'],
+    ] as const) {
+      const chip = screen
+        .getByTestId(`mpr-${orientation}`)
+        .closest('.mpr-view__cell')
+        ?.querySelector('.mpr-view__label');
+      expect(chip).toHaveAttribute('aria-hidden', 'true');
+      expect(chip?.querySelector('.mpr-view__label-long')).toHaveTextContent(long);
+      expect(chip?.querySelector('.mpr-view__label-short')).toHaveTextContent(short);
+    }
+  });
+
+  it('keeps the plane term first in the short Vietnamese names', async () => {
+    await i18n.changeLanguage('vi');
+    serve();
+    await renderVolumeViewer();
+
+    const short = (orientation: string) =>
+      screen
+        .getByTestId(`mpr-${orientation}`)
+        .closest('.mpr-view__cell')
+        ?.querySelector('.mpr-view__label-short');
+    expect(short('axial')).toHaveTextContent('Axial – ngang');
+    expect(short('coronal')).toHaveTextContent('Coronal – đứng ngang');
+    expect(short('sagittal')).toHaveTextContent('Sagittal – đứng dọc');
+  });
+});
+
 describe('VolumeStudyView toolbar', () => {
   beforeEach(() => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
