@@ -60,6 +60,7 @@ class ReportDocumentsTest {
 
         assertThat(doc.scoreNote()).isTrue();
         assertThat(doc.findings()).extracting(ReportDocument.FindingRow::value).containsExactly("0.87");
+        assertThat(doc.findings()).extracting(ReportDocument.FindingRow::label).containsExactly("Pleural effusion");
     }
 
     @Test

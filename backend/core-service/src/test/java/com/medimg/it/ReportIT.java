@@ -143,6 +143,7 @@ class ReportIT extends IntegrationTest {
                 .contains("Gãy xương sườn")
                 .contains("Phim thẳng")
                 .contains("(giờ Việt Nam)")
+                .doesNotContain("Effusion")
                 .doesNotContain("BẢN NHÁP");
         assertThat(get(v1Path, researcher).status()).isEqualTo(200);
         assertThat(get("/studies/" + study[0] + "/reports", researcher).body().size()).isEqualTo(1);
