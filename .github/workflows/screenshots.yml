@@ -106,9 +106,17 @@ jobs:
         working-directory: frontend
         env:
           TOUR_OUT: ${{ runner.temp }}/shots
+          TOUR_REVIEW_OUT: ${{ runner.temp }}/review-shots
           TOUR_SAMPLES: ${{ runner.temp }}/samples
           E2E_BASE_URL: http://localhost:8088
         run: node node_modules/@playwright/test/cli.js test --config playwright.tour.config.ts
+      # Vietnamese screens for review only; kept apart so the README set below stays exact.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: review-screenshots
+          path: ${{ runner.temp }}/review-shots
+          retention-days: 7
+          if-no-files-found: error
       - name: Make the GIF and shrink the PNGs
         timeout-minutes: 10
         working-directory: ${{ runner.temp }}/shots

@@ -21,6 +21,18 @@ export function outDir(): string {
 }
 
 /**
+ * The folder for review pictures that are not README pictures (`TOUR_REVIEW_OUT`, absolute);
+ * created when missing. They go to their own artifact, so the README set stays exactly as listed.
+ */
+export function reviewDir(): string {
+  const dir = process.env.TOUR_REVIEW_OUT;
+  if (!dir)
+    throw new Error('TOUR_REVIEW_OUT is not set: give the absolute folder for the review pictures');
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/**
  * Waits until the page stops changing: network quiet, fonts loaded, no spinner, no toast, and the
  * research-demo banner visible. A live stream may keep the network busy, so that wait is allowed
  * to time out; the other checks are not.
@@ -34,11 +46,13 @@ export async function settle(page: Page): Promise<void> {
   await page.evaluate(() => document.fonts.ready);
   await expect(page.locator('.ant-spin-spinning')).toHaveCount(0);
   await expect(page.locator('.ant-message-notice, .ant-notification-notice')).toHaveCount(0);
-  await expect(page.getByRole('note').filter({ hasText: 'Research demo only' })).toBeVisible();
+  await expect(
+    page.getByRole('note').filter({ hasText: /Research demo only|Bản demo phục vụ nghiên cứu/ }),
+  ).toBeVisible();
 }
 
 /**
- * Saves `<TOUR_OUT>/<name>.png` of the viewport once the page has settled. `area` limits it to the whole page or a clip. `problems` (from
+ * Saves `<TOUR_OUT>/<name>.png` (or `<folder>/<name>.png`) of the viewport once the page has settled. `area` limits it to the whole page or a clip. `problems` (from
  * `watchForErrors`) must be empty: a page with a console error is not worth a picture.
  */
 export async function shot(
@@ -46,11 +60,12 @@ export async function shot(
   name: string,
   problems: string[] = [],
   area: { fullPage?: boolean; clip?: { x: number; y: number; width: number; height: number } } = {},
+  folder: () => string = outDir,
 ): Promise<void> {
   await settle(page);
   expect(problems, `console or page errors before ${name}`).toEqual([]);
   await page.screenshot({
-    path: join(outDir(), `${name}.png`),
+    path: join(folder(), `${name}.png`),
     animations: 'disabled',
     caret: 'hide',
     ...area,

@@ -471,7 +471,18 @@ body {
 
 .login-page__about {
   margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed #d9e2e8;
   text-align: center;
+}
+
+.login-page__about .about-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 14px;
+  text-decoration: underline;
 }
 
 /* ---------- Login ---------- */
@@ -726,6 +737,16 @@ body {
   gap: 16px;
 }
 
+/* The card fits the screen at every width; a wide AI history scrolls inside its own region. */
+.study-list,
+.study-card {
+  min-width: 0;
+}
+
+.study-jobs {
+  overflow-x: auto;
+}
+
 .study-card__body {
   display: flex;
   gap: 16px;
@@ -756,6 +777,7 @@ body {
 
 .study-card__title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   margin-bottom: 8px;
@@ -764,7 +786,8 @@ body {
 /* ---------- Viewer ---------- */
 .viewer-page {
   display: grid;
-  grid-template-columns: 148px minmax(0, 1fr) 380px;
+  /* The AI panel fits the findings table's fixed label and score widths and the review buttons. */
+  grid-template-columns: 148px minmax(0, 1fr) 412px;
   height: calc(100vh - var(--banner-h) - 64px);
   background: var(--viewer-bg);
   color: #d5e1ea;
@@ -798,11 +821,20 @@ body {
   font-size: 11px;
 }
 
-.series-thumb img {
+.series-thumb__img {
   display: block;
   width: 100%;
   aspect-ratio: 1;
   object-fit: contain;
+}
+
+.series-thumb__img--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b1620;
+  color: #8aa0b2;
+  font-size: 28px;
 }
 
 .series-thumb--active {
@@ -1026,22 +1058,32 @@ body {
   position: absolute;
   top: 6px;
   left: 8px;
-  font-size: 11px;
-  letter-spacing: 0.04em;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  padding: 2px 8px 2px 6px;
+  border-left: 3px solid transparent;
+  border-radius: 4px;
+  background: rgba(8, 14, 20, 0.88);
+  color: #f2f6f9;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   pointer-events: none;
-  text-shadow: 0 1px 2px #000;
 }
 
+/* The pane colour is a mark on the chip, the same colour as that pane's crosshair line. */
 .mpr-view__label--axial {
-  color: rgb(239, 83, 80);
+  border-left-color: rgb(239, 83, 80);
 }
 
 .mpr-view__label--coronal {
-  color: rgb(102, 187, 106);
+  border-left-color: rgb(102, 187, 106);
 }
 
 .mpr-view__label--sagittal {
-  color: rgb(255, 202, 40);
+  border-left-color: rgb(255, 202, 40);
 }
 
 .mpr-view__status {
@@ -1271,6 +1313,32 @@ body {
   padding-inline: 0 !important;
 }
 
+/* A label wraps between words only; a single word wider than the column is cut with an ellipsis. */
+.ant-table-wrapper .ant-table-tbody > tr > td.findings__label-col,
+.ant-table-wrapper .ant-table-tbody > tr > td.jobs__top-col {
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: manual;
+}
+
+/* AntD Typography sets `word-break: break-word` on the label itself, so it is reset here too. */
+.findings__label-col .finding-label {
+  word-break: normal;
+  display: inline-block;
+  max-width: 11em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+
+.finding-toggle.ant-btn {
+  white-space: normal;
+  height: auto;
+  min-height: 24px;
+  text-align: left;
+  align-items: flex-start;
+}
+
 .finding-row--above td {
   background: #fff8f0;
 }
@@ -1310,7 +1378,7 @@ body {
 }
 
 .confidence__value {
-  width: 48px;
+  width: 36px;
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
@@ -2145,6 +2213,7 @@ body {
   .stack-table .ant-table-tbody .finding-label {
     display: block;
     min-width: 0;
+    max-width: 100%;
     word-break: normal;
     overflow-wrap: normal;
     overflow: hidden;
@@ -2189,18 +2258,11 @@ body {
     min-height: 24px;
   }
 
-  /* The case page: the AI history scrolls inside its region, the card fits the screen. */
+  /* The case page: the stacked card content fills the screen width. */
   .study-list,
   .study-card,
   .study-card__meta {
-    min-width: 0;
     align-self: stretch;
-  }
-  .study-card__title {
-    flex-wrap: wrap;
-  }
-  .study-jobs {
-    overflow-x: auto;
   }
 
   /* MPR | 3D tabs: the series tags sit on their own line above the tab bar. */

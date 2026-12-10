@@ -10,9 +10,10 @@ import {
   ReviewStatusTag,
   UnreviewedFilter,
 } from '@/features/review/FindingReview';
-import { displayLabel, isUnreviewed } from '@/features/review/reviewModel';
+import { isUnreviewed } from '@/features/review/reviewModel';
 import { formatScore } from '@/shared/lib/format';
 import { sortFindings } from './findings';
+import { findingDisplay, useLabelName } from './labelNames';
 import { stackTableComponents } from './stackTableComponents';
 
 interface FindingsTableProps {
@@ -60,11 +61,15 @@ export function ConfidenceBar({ value, threshold }: { value: number; threshold: 
   );
 }
 
-/** Tooltip body: the full label first, so a label cut by the layout can still be read. */
-function tip(label: string, hint: string) {
+/**
+ * Tooltip body: the full name first, so a name cut by the layout can still be read, then the
+ * model's own name when it differs, then the hint.
+ */
+function tip(text: string, hint: string, modelLine?: string) {
   return (
     <>
-      <div className="finding-tip__label">{label}</div>
+      <div className="finding-tip__label">{text}</div>
+      {modelLine && <div className="finding-tip__model">{modelLine}</div>}
       <div>{hint}</div>
     </>
   );
@@ -83,6 +88,7 @@ export function FindingsTable({
   onToggleHeatmap,
 }: FindingsTableProps) {
   const { t, i18n } = useTranslation();
+  const nameOf = useLabelName();
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
   const rows = sortFindings(findings).filter((f) => !unreviewedOnly || isUnreviewed(f));
 
@@ -90,15 +96,20 @@ export function FindingsTable({
     {
       title: t('ai.label'),
       dataIndex: 'label',
+      className: 'findings__label-col',
+      // Room for the longest word of any name ("cardiomediastinum", bold) next to the eye icon.
+      width: 152,
       render: (label: string, f) => {
         const hasHeatmap = !!heatmaps[label];
         const strong = (f.confidence ?? 0) >= threshold;
-        const shown = displayLabel(f);
+        const { text: shown, model } = findingDisplay(f, nameOf);
+        const modelLine = model ? t('labels.modelLabel', { label: model }) : undefined;
         if (!hasHeatmap) {
           return (
-            <Tooltip title={tip(shown, t('ai.noHeatmap'))}>
+            <Tooltip title={tip(shown, t('ai.noHeatmap'), modelLine)} trigger={['hover', 'focus']}>
               <Typography.Text
                 className="finding-label"
+                tabIndex={model ? 0 : undefined}
                 strong={strong}
                 type={strong ? undefined : 'secondary'}
                 delete={f.reviewStatus === 'REJECTED'}
@@ -110,7 +121,10 @@ export function FindingsTable({
         }
         const visible = visibleHeatmaps.includes(label);
         return (
-          <Tooltip title={tip(shown, t('ai.toggleHeatmap'))}>
+          <Tooltip
+            title={tip(shown, t('ai.toggleHeatmap'), modelLine)}
+            trigger={['hover', 'focus']}
+          >
             <Button
               type="link"
               size="small"
@@ -149,7 +163,8 @@ export function FindingsTable({
       ),
       dataIndex: 'confidence',
       className: 'findings__score-col',
-      width: '38%',
+      // A fixed width keeps the bar readable (at least 32 px) whatever the names take.
+      width: 104,
       render: (v: number | null) => <ConfidenceBar value={v ?? 0} threshold={threshold} />,
     },
     {
@@ -158,7 +173,11 @@ export function FindingsTable({
       render: (_, f) => (
         <div className="review-cell">
           <ReviewStatusTag finding={f} />
-          <FindingReviewActions studyId={studyId} finding={f} />
+          <FindingReviewActions
+            studyId={studyId}
+            finding={f}
+            name={findingDisplay(f, nameOf).text}
+          />
           <ReviewDetails finding={f} />
         </div>
       ),

@@ -58,7 +58,7 @@ const patient = {
 
 const COPY = {
   en: { account: 'Account menu', logout: 'Log out', help: 'About the score', cross: /Crosshairs$/ },
-  vi: { account: 'Menu tài khoản', logout: 'Đăng xuất', help: 'Về điểm số', cross: /Thước ngắm$/ },
+  vi: { account: 'Menu tài khoản', logout: 'Đăng xuất', help: 'Về điểm số', cross: /Tâm ngắm$/ },
 } as const;
 
 /** Serves `api` for /api/ paths and `files` for signed /medimg/ paths; the rest is not mocked. */

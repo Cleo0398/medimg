@@ -19,7 +19,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { DashboardDay } from '@/api/types';
-import { useStructureName } from '@/features/ai/structureNames';
+import { useLabelName } from '@/features/ai/labelNames';
 import { formatDay, formatNumber } from '@/shared/lib/format';
 
 /** Categorical slots 1 and 2 of the chart palette, and a dark critical red for failures. */
@@ -119,12 +119,20 @@ interface LabelChartProps {
 export function LabelChart({ labels }: LabelChartProps) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
-  const structureName = useStructureName();
+  const nameOf = useLabelName();
   const title = t('dashboard.labels.title');
   const height = Math.max(120, labels.length * 32 + 24);
   const rows = useMemo(
-    () => labels.map((l) => ({ ...l, name: structureName(l.label) })),
-    [labels, structureName],
+    () =>
+      labels.map((l) => {
+        const { text, model } = nameOf(l.label);
+        return {
+          ...l,
+          name: text,
+          model: model ? t('labels.modelLabel', { label: model }) : null,
+        };
+      }),
+    [labels, nameOf, t],
   );
   return (
     <figure className="dashboard-chart" aria-label={title}>
@@ -141,7 +149,14 @@ export function LabelChart({ labels }: LabelChartProps) {
           >
             <XAxis type="number" hide allowDecimals={false} />
             <YAxis type="category" dataKey="name" width={130} tickLine={false} {...AXIS} />
-            <Tooltip formatter={(value) => formatNumber(Number(value), lang)} />
+            <Tooltip
+              formatter={(value) => formatNumber(Number(value), lang)}
+              labelFormatter={(name, payload) => {
+                const model = (payload[0]?.payload as { model?: string | null } | undefined)?.model;
+                const text = typeof name === 'string' ? name : '';
+                return model ? `${text}. ${model}` : text;
+              }}
+            />
             <Bar
               dataKey="accepted"
               name={t('dashboard.labels.accepted')}
@@ -172,7 +187,7 @@ export function LabelChart({ labels }: LabelChartProps) {
         <tbody>
           {rows.map((l) => (
             <tr key={l.label}>
-              <th scope="row">{l.name}</th>
+              <th scope="row">{l.model ? `${l.name}. ${l.model}` : l.name}</th>
               <td>{formatNumber(l.accepted, lang)}</td>
             </tr>
           ))}

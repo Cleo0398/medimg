@@ -17,6 +17,7 @@ import {
   Skeleton,
   Space,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import { useState, type ReactNode } from 'react';
@@ -36,12 +37,13 @@ import { InputCheckNotice } from './InputCheckNotice';
 import { isInputWarning } from './inputCheck';
 import {
   DEFAULT_THRESHOLD,
-  topFindingText,
+  topFinding,
   isSegmentationModel,
   isSegmentationResult,
   runThreshold,
   sortFindings,
 } from './findings';
+import { useLabelName } from './labelNames';
 import { useModels, usePredictionAction, useRunPrediction, useStudyPredictions } from './hooks';
 import { PredictionStatusTag } from './PredictionStatusTag';
 import { StructuresTable } from './StructuresTable';
@@ -414,6 +416,7 @@ interface RunHistoryProps {
 
 function RunHistory({ runs, loading, selectedJobId, onSelect }: RunHistoryProps) {
   const { t, i18n } = useTranslation();
+  const nameOf = useLabelName();
   if (loading) return <Skeleton active paragraph={{ rows: 2 }} />;
   if (runs.length === 0) {
     return <Typography.Paragraph type="secondary">{t('ai.noRuns')}</Typography.Paragraph>;
@@ -426,43 +429,53 @@ function RunHistory({ runs, loading, selectedJobId, onSelect }: RunHistoryProps)
       renderItem={(r) => {
         const top = sortFindings(r.findings)[0];
         const selected = r.jobId === selectedJobId;
+        const shownTop =
+          !isSegmentationResult(r) && top ? topFinding(top, i18n.language, t, nameOf) : null;
         const summary = isSegmentationResult(r)
           ? t('ai.structures', { count: r.findings.length })
-          : top
-            ? topFindingText(top, i18n.language, t)
-            : '';
+          : (shownTop?.text ?? '');
+        const modelLine = shownTop?.model
+          ? t('labels.modelLabel', { label: shownTop.model })
+          : null;
+        const select = (
+          <button
+            type="button"
+            className="run-history__select"
+            aria-pressed={selected}
+            onClick={() => onSelect(r.jobId)}
+          >
+            <span className="run-history__row">
+              <span className="run-history__tags">
+                <PredictionStatusTag status={r.status} />
+                {r.status === 'DONE' && isInputWarning(r.inputCheck) && (
+                  <Tag
+                    color="warning"
+                    className="run-history__warn-tag"
+                    icon={<WarningOutlined aria-hidden aria-label={undefined} />}
+                  >
+                    {t('ai.inputCheck.tag')}
+                  </Tag>
+                )}
+              </span>
+              <span className="run-history__time">{formatDateTime(r.queuedAt, i18n.language)}</span>
+            </span>
+            <span className="run-history__sub">
+              {r.model.code}@{r.model.version}
+              {summary ? ` · ${summary}` : ''}
+            </span>
+          </button>
+        );
         return (
           <List.Item
             className={`run-history__item${selected ? ' run-history__item--selected' : ''}`}
           >
-            <button
-              type="button"
-              className="run-history__select"
-              aria-pressed={selected}
-              onClick={() => onSelect(r.jobId)}
-            >
-              <span className="run-history__row">
-                <span className="run-history__tags">
-                  <PredictionStatusTag status={r.status} />
-                  {r.status === 'DONE' && isInputWarning(r.inputCheck) && (
-                    <Tag
-                      color="warning"
-                      className="run-history__warn-tag"
-                      icon={<WarningOutlined aria-hidden aria-label={undefined} />}
-                    >
-                      {t('ai.inputCheck.tag')}
-                    </Tag>
-                  )}
-                </span>
-                <span className="run-history__time">
-                  {formatDateTime(r.queuedAt, i18n.language)}
-                </span>
-              </span>
-              <span className="run-history__sub">
-                {r.model.code}@{r.model.version}
-                {summary ? ` · ${summary}` : ''}
-              </span>
-            </button>
+            {modelLine ? (
+              <Tooltip title={modelLine} trigger={['hover', 'focus']}>
+                {select}
+              </Tooltip>
+            ) : (
+              select
+            )}
             <ModelCardLink code={r.model.code} />
           </List.Item>
         );

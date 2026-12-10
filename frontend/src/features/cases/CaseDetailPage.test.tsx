@@ -92,6 +92,23 @@ describe('top finding on the case page', () => {
 
     expect(await screen.findByText('Cardiomegaly · score 0.87')).toBeInTheDocument();
     await act(() => i18n.changeLanguage('vi'));
-    expect(await screen.findByText('Cardiomegaly · điểm 0,87')).toBeInTheDocument();
+    expect(await screen.findByText('Bóng tim to · điểm 0,87')).toBeInTheDocument();
+  });
+
+  it('opens the model label from the top finding, on keyboard focus too', async () => {
+    renderCase([donePrediction], false);
+    await act(() => i18n.changeLanguage('vi'));
+
+    const cell = await screen.findByText('Bóng tim to · điểm 0,87');
+    expect(cell.closest('td')).toHaveClass('jobs__top-col');
+    expect(cell).toHaveAttribute('tabindex', '0');
+    act(() => cell.focus());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Tên trong mô hình: Cardiomegaly');
+  });
+
+  it('gives the English top finding no model line and no tab stop', async () => {
+    renderCase([donePrediction], false);
+
+    expect(await screen.findByText('Cardiomegaly · score 0.87')).not.toHaveAttribute('tabindex');
   });
 });

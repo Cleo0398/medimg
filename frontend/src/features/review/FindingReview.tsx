@@ -12,6 +12,7 @@ import {
 import { useCan } from '@/features/auth/permissions';
 import { formatDateTime } from '@/shared/lib/format';
 import { useReviewFinding } from './hooks';
+import { findingDisplay, useLabelName } from '@/features/ai/labelNames';
 import { displayLabel, isReviewable, REVIEW_STATUS_COLORS, reviewedCount } from './reviewModel';
 
 /** Review state chip; its tooltip says who reviewed it and when. */
@@ -149,13 +150,14 @@ function ReviewDialog({
   onSubmit: (decision: ReviewDecision, values: { label?: string; note?: string }) => void;
 }) {
   const { t } = useTranslation();
+  const nameOf = useLabelName();
   const [form] = Form.useForm<DialogValues>();
   const decision = Form.useWatch('decision', form) ?? 'EDITED';
 
   return (
     <Modal
       open
-      title={t('review.dialogTitle', { label: finding.label })}
+      title={t('review.dialogTitle', { label: findingDisplay(finding, nameOf).text })}
       okText={t('review.save')}
       cancelText={t('common.cancel')}
       onCancel={onCancel}

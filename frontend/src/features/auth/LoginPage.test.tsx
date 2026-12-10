@@ -226,14 +226,24 @@ describe('LoginPage', () => {
     });
   });
 
-  it('links to the About page below the sign-in card, in the chosen language', async () => {
+  it('links to the About page inside the sign-in card, in the chosen language', async () => {
     const user = userEvent.setup();
     renderWithProviders(<LoginPage />, { route: '/login' });
 
     const link = screen.getByRole('link', { name: 'About MedImg: models and data' });
     expect(link).toHaveAttribute('href', '/about');
     expect(link).not.toHaveAttribute('target');
-    expect(link.closest('.login-card')).toBeNull();
+    expect(link.closest('.login-card')).not.toBeNull();
+    expect(link.closest('.ant-card')).not.toBeNull();
+
+    // It comes after the last demo account, and one Tab from there reaches it.
+    const demos = screen.getAllByRole('button', { name: /^(doctor|technician|researcher|admin)/ });
+    const last = demos[demos.length - 1];
+    if (!last) throw new Error('no demo accounts');
+    expect(last.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    last.focus();
+    await user.tab();
+    expect(link).toHaveFocus();
 
     try {
       await user.click(screen.getByText('VI'));

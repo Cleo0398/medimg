@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { FindingDto, ModelDto, PredictionDto } from '@/api/types';
 import { formatScore, formatVolumeMl } from '@/shared/lib/format';
+import { findingDisplay, type LabelDisplay } from './labelNames';
 
 /** Decision threshold used when a run was started without one (the worker default). */
 export const DEFAULT_THRESHOLD = 0.5;
@@ -39,13 +40,31 @@ export function findingValue(finding: FindingDto, language: string): string {
   return '';
 }
 
-/** "Cardiomegaly · score 0.87" for a scored finding; the label and its volume for a structure. */
-export function topFindingText(finding: FindingDto, language: string, t: TFunction): string {
+/**
+ * "Cardiomegaly · score 0.87" for a scored finding; the name and its volume for a structure. The
+ * model's own name comes back too, when the shown name is not it.
+ */
+export function topFinding(
+  finding: FindingDto,
+  language: string,
+  t: TFunction,
+  nameOf: (label: string) => LabelDisplay,
+): { text: string; model: string | null } {
+  const { text: name, model } = findingDisplay(finding, nameOf);
   if (finding.confidence != null) {
-    return t('ai.topScore', {
-      label: finding.label,
-      score: formatScore(finding.confidence, language),
-    });
+    return {
+      text: t('ai.topScore', { label: name, score: formatScore(finding.confidence, language) }),
+      model,
+    };
   }
-  return `${finding.label} · ${findingValue(finding, language)}`;
+  return { text: `${name} · ${findingValue(finding, language)}`, model };
+}
+
+export function topFindingText(
+  finding: FindingDto,
+  language: string,
+  t: TFunction,
+  nameOf: (label: string) => LabelDisplay,
+): string {
+  return topFinding(finding, language, t, nameOf).text;
 }

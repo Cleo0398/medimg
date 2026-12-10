@@ -215,8 +215,8 @@ describe('finding review', () => {
     renderPanel();
     await screen.findByText('0 of 3 reviewed');
 
-    await user.click(screen.getByRole('button', { name: 'Edit Effusion' }));
-    const dialog = await findModal('Review “Effusion”');
+    await user.click(screen.getByRole('button', { name: 'Edit Pleural effusion' }));
+    const dialog = await findModal('Review “Pleural effusion”');
     const label = within(dialog).getByLabelText('Corrected label');
     await user.clear(label);
     await user.click(within(dialog).getByRole('button', { name: 'Save review' }));
@@ -289,6 +289,30 @@ describe('finding review', () => {
 describe('manual findings', () => {
   beforeEach(() => {
     useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+  });
+
+  it('shows the label the doctor typed, with underscores turned into spaces', async () => {
+    serve(donePrediction, [
+      aiFinding({
+        id: 'm2',
+        label: 'my_note',
+        confidence: null,
+        source: 'MANUAL',
+        reviewStatus: 'ACCEPTED',
+        review: {
+          status: 'ACCEPTED',
+          label: null,
+          note: null,
+          reviewedBy: { id: doctor.id, fullName: doctor.fullName },
+          reviewedAt: '2026-11-25T09:00:00Z',
+        },
+      }),
+    ]);
+    renderPanel();
+
+    const section = await screen.findByTestId('manual-findings');
+    expect(await within(section).findByText('my note')).toBeInTheDocument();
+    expect(within(section).queryByText('my_note')).not.toBeInTheDocument();
   });
 
   it('adds a finding located by the selected annotation', async () => {
