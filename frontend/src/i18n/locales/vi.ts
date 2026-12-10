@@ -1000,7 +1000,7 @@ export const vi = {
       threadsInput: {
         label: 'Số luồng mỗi lượt chạy',
         placeholder: 'Tất cả các nhân',
-        help: 'Ít luồng hơn giúp máy đỡ chậm nhưng mỗi lượt chạy chạy lâu hơn. Áp dụng từ lượt chạy tiếp theo.',
+        help: 'Ít luồng hơn giúp máy đỡ chậm nhưng mỗi lượt chạy sẽ lâu hơn. Áp dụng từ lượt chạy tiếp theo.',
         helpNoCores:
           'Hiện không có worker AI nào báo số nhân, nên chấp nhận mọi giá trị từ 1 đến 64.',
         helpAboveMax: 'Mỗi worker chỉ dùng tối đa số nhân của nó.',
