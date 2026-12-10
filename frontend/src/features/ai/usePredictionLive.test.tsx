@@ -97,6 +97,16 @@ describe('usePredictionLive re-reads', () => {
     expect(hook.result.current.transport).toBe('sse');
   });
 
+  it('shows newer progress found by a re-read', async () => {
+    const hook = setup(() => running(10));
+    const base = await loaded(hook);
+    reply = () => running(45); // the stream said nothing, but the job moved on
+    await reread();
+    await waitFor(() => expect(gets).toBe(base + 1));
+    await waitFor(() => expect(hook.result.current.prediction?.progress).toBe(45));
+    expect(hook.result.current.transport).toBe('sse');
+  });
+
   it('shows a terminal result found by a re-read and closes the stream', async () => {
     const hook = setup(() => running(10));
     await loaded(hook);
@@ -128,6 +138,7 @@ describe('usePredictionLive re-reads', () => {
     const settled = gets;
     await reread(PREDICTION_REREAD_MS * 3);
     expect(gets).toBe(settled);
+    expect(vi.getTimerCount()).toBe(0); // no interval is left behind
   });
 
   it('stops re-reading after unmount', async () => {
@@ -138,6 +149,7 @@ describe('usePredictionLive re-reads', () => {
     await reread(PREDICTION_REREAD_MS * 3);
     expect(gets).toBe(settled);
     expect(signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0); // no interval is left behind
   });
 
   it('does not re-read while the tab is hidden and re-reads once when it becomes visible', async () => {
