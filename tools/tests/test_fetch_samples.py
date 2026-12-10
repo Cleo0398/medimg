@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import hashlib
 import io
@@ -234,6 +235,67 @@ class XrayTableTest(unittest.TestCase):
     def test_pinned_urls(self):
         self.assertIn(fs.XRAY_REVISION, fs.XRAY_ARCHIVE_URL)
         self.assertTrue(fs.XRAY_ARCHIVE_URL.endswith("/data/images/images_001.zip"))
+
+
+class XrayArchiveTableTest(unittest.TestCase):
+    SIZES: ClassVar[dict[str, int]] = {
+        "images_001": 2010553014,
+        "images_002": 3952086082,
+        "images_003": 3933374676,
+        "images_004": 3843097813,
+        "images_005": 3939677731,
+        "images_006": 3985815542,
+        "images_007": 4015817466,
+        "images_008": 4017866318,
+        "images_009": 4110841707,
+        "images_010": 4181069714,
+        "images_011": 4186590070,
+        "images_012": 2913827342,
+    }
+
+    def test_the_twelve_archives_are_pinned_by_size(self):
+        self.assertEqual(fs.XRAY_ARCHIVES, self.SIZES)
+
+    def test_the_first_two_sizes_are_the_existing_constants(self):
+        self.assertEqual(fs.XRAY_ARCHIVES["images_001"], fs.XRAY_ARCHIVE_BYTES)
+        self.assertEqual(fs.XRAY_ARCHIVES["images_002"], fs.XRAY_ARCHIVE_BYTES_2)
+
+    def test_archive_url(self):
+        self.assertEqual(
+            fs.archive_url("images_005"),
+            f"{fs.XRAY_REPO_URL}/resolve/{fs.XRAY_REVISION}/data/images/images_005.zip",
+        )
+        self.assertEqual(fs.archive_url("images_001"), fs.XRAY_ARCHIVE_URL)
+        self.assertEqual(fs.archive_url("images_002"), fs.XRAY_ARCHIVE_URL_2)
+
+    def test_samples_default_to_the_first_archive_without_a_box(self):
+        for s in (*fs.XRAY_SAMPLES, *fs.XRAY_CALIBRATION):
+            self.assertEqual(s.archive, "images_001")
+            self.assertIsNone(s.box)
+
+    def test_meta_of_a_sample_without_a_box_is_unchanged(self):
+        sample = make_sample("00000001_000", b"x")
+        self.assertEqual(
+            sorted(fs.xray_meta(sample)), ["age", "finding", "image_id", "label", "sex", "view"]
+        )
+
+    def test_meta_of_a_boxed_sample_has_its_box_and_archive(self):
+        sample = fs.XraySample(
+            "00000001_000",
+            "Mass",
+            "mass",
+            70,
+            "F",
+            "PA",
+            1,
+            "0" * 64,
+            archive="images_005",
+            box=(290, 326.5, 154, 198),
+        )
+        meta = fs.xray_meta(sample)
+        self.assertEqual(meta["box"], [290, 326.5, 154, 198])
+        self.assertEqual(meta["archive"], "images_005")
+        self.assertEqual(json.loads(json.dumps(meta)), meta)
 
 
 class XrayCalibrationTableTest(unittest.TestCase):
@@ -478,6 +540,127 @@ class FetchMainTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.opened, [])
         self.assertIn("already present", out)
+
+
+class FetchXraysArchivesTest(unittest.TestCase):
+    """Samples in two archives: each archive is opened once, size-checked, and read for its own."""
+
+    def setUp(self):
+        self.images_1 = {"00000001_000": b"PNG one" * 40}
+        self.images_5 = {"00000005_000": b"PNG five" * 50}
+        self.zip_1 = make_xray_zip(self.images_1)
+        self.zip_5 = make_xray_zip(self.images_5)
+        self.sample_1 = make_sample("00000001_000", self.images_1["00000001_000"], "No Finding")
+        self.sample_5 = fs.XraySample(
+            **{
+                **make_sample("00000005_000", self.images_5["00000005_000"], "Mass").__dict__,
+                "archive": "images_005",
+                "box": (10, 20, 30, 40),
+            }
+        )
+        self.url_5 = fs.archive_url("images_005")
+        self.sources = {
+            fs.XRAY_ARCHIVE_URL: fs.BytesSource(self.zip_1),
+            self.url_5: fs.BytesSource(self.zip_5),
+        }
+        self.opened: list[str] = []
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dest = Path(tmp.name)
+        patcher = mock.patch.dict(fs.XRAY_ARCHIVES, {"images_005": len(self.zip_5)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def open_source(self, url: str):
+        self.opened.append(url)
+        return self.sources[url]
+
+    def run_fetch(self, samples, xray_url=None):
+        args = argparse.Namespace(dest=self.dest, xray_url=xray_url or fs.XRAY_ARCHIVE_URL)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = fs.fetch_xrays(args, self.open_source, len(self.zip_1), samples)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_each_archive_is_opened_once_and_each_member_comes_from_its_own(self):
+        samples = (self.sample_1, self.sample_5)
+        code, _, _ = self.run_fetch(samples)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [fs.XRAY_ARCHIVE_URL, self.url_5])
+        self.assertEqual(
+            (self.dest / "cxr-00000001_000" / "xray.png").read_bytes(),
+            self.images_1["00000001_000"],
+        )
+        self.assertEqual(
+            (self.dest / "cxr-00000005_000" / "xray.png").read_bytes(),
+            self.images_5["00000005_000"],
+        )
+        meta = json.loads((self.dest / "cxr-00000005_000" / "meta.json").read_text("utf-8"))
+        self.assertEqual(meta["box"], [10, 20, 30, 40])
+        self.assertEqual(meta["archive"], "images_005")
+
+    def test_two_samples_of_one_archive_open_it_once(self):
+        second = make_sample("00000001_001", b"x" * 9)
+        zipped = make_xray_zip({**self.images_1, "00000001_001": b"x" * 9})
+        self.sources[fs.XRAY_ARCHIVE_URL] = fs.BytesSource(zipped)
+        args = argparse.Namespace(dest=self.dest, xray_url=fs.XRAY_ARCHIVE_URL)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = fs.fetch_xrays(args, self.open_source, len(zipped), (self.sample_1, second))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [fs.XRAY_ARCHIVE_URL])
+
+    def test_a_second_run_opens_nothing(self):
+        samples = (self.sample_1, self.sample_5)
+        self.run_fetch(samples)
+        self.opened.clear()
+        code, out, _ = self.run_fetch(samples)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [])
+        self.assertIn("already present", out)
+
+    def test_only_the_missing_sample_opens_its_archive(self):
+        self.run_fetch((self.sample_1,))
+        self.opened.clear()
+        code, _, _ = self.run_fetch((self.sample_1, self.sample_5))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [self.url_5])
+
+    def test_a_changed_archive_size_means_the_revision_is_gone(self):
+        with mock.patch.dict(fs.XRAY_ARCHIVES, {"images_005": len(self.zip_5) + 1}):
+            code, _, err = self.run_fetch((self.sample_1, self.sample_5))
+        self.assertEqual(code, 1)
+        self.assertIn("the pinned revision is no longer served", err)
+        self.assertIn(self.url_5, err)
+        self.assertFalse((self.dest / "cxr-00000005_000" / "xray.png").exists())
+
+    def test_a_sample_of_an_unknown_archive_is_refused(self):
+        odd = fs.XraySample(**{**self.sample_5.__dict__, "archive": "images_099"})
+        code, _, err = self.run_fetch((odd,))
+        self.assertEqual(code, 1)
+        self.assertIn("images_099", err)
+        self.assertEqual(self.opened, [])
+
+    def test_a_checksum_mismatch_in_the_second_archive_still_fails(self):
+        wrong = fs.XraySample(**{**self.sample_5.__dict__, "sha256": "f" * 64})
+        code, _, err = self.run_fetch((self.sample_1, wrong))
+        self.assertEqual(code, 1)
+        self.assertIn("00000005_000", err)
+        self.assertFalse((self.dest / "cxr-00000005_000" / "xray.png").exists())
+
+    def test_the_url_override_replaces_the_first_archive_only(self):
+        override = "http://test.invalid/first.zip"
+        self.sources[override] = fs.BytesSource(self.zip_1)
+        code, _, _ = self.run_fetch((self.sample_1, self.sample_5), xray_url=override)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.opened, [override, self.url_5])
+
+    def test_an_override_is_not_size_checked(self):
+        override = "http://test.invalid/first.zip"
+        self.sources[override] = fs.BytesSource(self.zip_1 + b"")
+        args = argparse.Namespace(dest=self.dest, xray_url=override)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = fs.fetch_xrays(args, self.open_source, 1, (self.sample_1,))
+        self.assertEqual(code, 0)
 
 
 # ---------------------------------------------------------------------- retries (429, 5xx, resets)
