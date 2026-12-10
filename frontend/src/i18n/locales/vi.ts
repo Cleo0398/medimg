@@ -59,7 +59,7 @@ export const vi = {
       inputs:
         'Một phim X-quang ngực thẳng (PNG, JPEG hoặc DICOM), tối đa 50 MB, mỗi cạnh ít nhất 256 px. Ảnh được thu nhỏ cho vừa khung 224 x 224 px.',
       outputs:
-        'Điểm từ 0 đến 1 cho từng phát hiện trong {{labelCount}} phát hiện, cao nhất trước (ứng dụng hiển thị dưới dạng phần trăm). {{threshold}} xấp xỉ ngưỡng vận hành của mô hình với phát hiện đó; điểm số không phải là khả năng phát hiện đó có thật. Với tối đa {{maxHeatmaps}} phát hiện đạt từ {{threshold}}, bản đồ nhiệt Grad-CAM cho thấy vùng mô hình đã chú ý.',
+        'Điểm từ 0 đến 1 cho từng phát hiện trong {{labelCount}} phát hiện, cao nhất trước (ứng dụng hiển thị với hai chữ số thập phân). {{threshold}} xấp xỉ ngưỡng vận hành của mô hình với phát hiện đó; điểm số không phải là khả năng phát hiện đó có thật. Với tối đa {{maxHeatmaps}} phát hiện đạt từ {{threshold}}, bản đồ nhiệt Grad-CAM cho thấy vùng mô hình đã chú ý.',
       inputCheck:
         'Ứng dụng cũng kiểm tra xem ảnh có giống một phim X-quang ngực dùng được không và cảnh báo nếu không; kết quả vẫn được hiển thị.',
       training:
