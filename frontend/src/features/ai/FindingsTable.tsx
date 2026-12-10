@@ -13,6 +13,7 @@ import {
 import { displayLabel, isUnreviewed } from '@/features/review/reviewModel';
 import { formatScore } from '@/shared/lib/format';
 import { sortFindings } from './findings';
+import { stackTableComponents } from './stackTableComponents';
 
 interface FindingsTableProps {
   studyId: Uuid;
@@ -173,6 +174,7 @@ export function FindingsTable({
       <UnreviewedFilter findings={findings} checked={unreviewedOnly} onChange={setUnreviewedOnly} />
       <Table<FindingDto>
         className="stack-table"
+        components={stackTableComponents}
         size="small"
         rowKey={(f) => f.id || f.label}
         columns={columns}

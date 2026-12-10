@@ -12,6 +12,7 @@ import {
 import { isUnreviewed } from '@/features/review/reviewModel';
 import { formatVolumeMl } from '@/shared/lib/format';
 import { useStructureName } from './structureNames';
+import { stackTableComponents } from './stackTableComponents';
 
 interface StructuresTableProps {
   studyId: Uuid;
@@ -82,6 +83,7 @@ export function StructuresTable({ studyId, findings, meshes }: StructuresTablePr
       <UnreviewedFilter findings={findings} checked={unreviewedOnly} onChange={setUnreviewedOnly} />
       <Table<Row>
         className="stack-table"
+        components={stackTableComponents}
         size="small"
         rowKey="label"
         columns={columns}

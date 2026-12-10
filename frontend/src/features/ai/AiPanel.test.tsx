@@ -82,6 +82,19 @@ function rowLabels(): string[] {
   );
 }
 
+/** The roles are set as attributes: jsdom gives a native table the same roles without them. */
+function expectTableRoles(table: HTMLElement) {
+  expect(table).toHaveAttribute('role', 'table');
+  for (const group of table.querySelectorAll('thead, tbody')) {
+    expect(group).toHaveAttribute('role', 'rowgroup');
+  }
+  for (const row of table.querySelectorAll('tr')) expect(row).toHaveAttribute('role', 'row');
+  for (const cell of table.querySelectorAll('th')) {
+    expect(cell).toHaveAttribute('role', 'columnheader');
+  }
+  for (const cell of table.querySelectorAll('td')) expect(cell).toHaveAttribute('role', 'cell');
+}
+
 describe('AiPanel', () => {
   beforeEach(() => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
@@ -815,6 +828,62 @@ describe('AiPanel', () => {
       expect(tip).toHaveTextContent('No heatmap');
     });
 
+    it('gives the findings table explicit table roles and keeps its rows', async () => {
+      serveDone();
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const table = await screen.findByRole('table');
+      await within(table).findByText('Effusion');
+      expectTableRoles(table);
+      expect(table.querySelectorAll('th')).toHaveLength(3);
+      expect(table.querySelectorAll('tbody tr')).toHaveLength(3);
+      // The tint for a score at or above the threshold stays on the row.
+      const top = within(table).getByText('Cardiomegaly').closest('tr');
+      expect(top).toHaveClass('finding-row--above');
+      expect(top).toHaveAttribute('role', 'row');
+    });
+
+    it('keeps the empty row of the findings table whole', async () => {
+      const user = userEvent.setup();
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+        mock.get(`${API}/predictions/${JOB_ID}`, () =>
+          HttpResponse.json({
+            ...donePrediction,
+            findings: donePrediction.findings.map((f) => ({ ...f, reviewStatus: 'ACCEPTED' })),
+          }),
+        ),
+      );
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      await screen.findByText('Effusion');
+      await user.click(screen.getByRole('checkbox', { name: 'Unreviewed only' }));
+      const empty = await screen.findByText('Everything has been reviewed');
+      expect(empty.closest('tr')).toHaveClass('ant-table-placeholder');
+      expect(empty.closest('tr')).toHaveAttribute('role', 'row');
+      expect(empty.closest('td')).toHaveAttribute('role', 'cell');
+      expect(empty.closest('td')).toHaveAttribute('colspan', '3');
+      expectTableRoles(screen.getByRole('table'));
+    });
+
+    it('shows the empty text of a run without findings in one cell', async () => {
+      streamMock.mockResolvedValue(undefined);
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+        mock.get(`${API}/predictions/${JOB_ID}`, () =>
+          HttpResponse.json({ ...donePrediction, findings: [] }),
+        ),
+      );
+      renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+      const empty = await screen.findByText('No findings');
+      expect(empty.closest('td')).toHaveAttribute('colspan', '3');
+      expectTableRoles(screen.getByRole('table'));
+    });
+
     it('marks the structures table for stacking', async () => {
       streamMock.mockResolvedValue(undefined);
       server.use(
@@ -831,6 +900,7 @@ describe('AiPanel', () => {
       expect(details.querySelector('.ant-table-wrapper.stack-table')).toBeInTheDocument();
       expect(details.querySelector('td.structures__name-col')).toBeInTheDocument();
       expect(details.querySelector('td.structures__volume-col')).toBeInTheDocument();
+      expectTableRoles(within(details).getByRole('table'));
     });
   });
 
