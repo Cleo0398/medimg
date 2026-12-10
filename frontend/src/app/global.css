@@ -135,6 +135,32 @@ body {
   z-index: 10;
 }
 
+.app-sider .ant-layout-sider-children {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The fold button of the navigation on the viewer routes. */
+.app-sider__trigger {
+  margin-top: auto;
+  width: 100%;
+  min-height: 40px;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  color: #c5d4df;
+  cursor: pointer;
+}
+
+.app-sider__trigger:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.app-sider__trigger:focus-visible {
+  outline: 2px solid #5cc8cf;
+  outline-offset: -2px;
+}
+
 .app-header__user {
   font-weight: 500;
 }
@@ -2274,4 +2300,91 @@ body {
     padding: 4px 12px;
     background: var(--viewer-panel);
   }
+}
+
+/* ---------- Viewer: one dark workspace ----------
+   The rules below only apply inside `.app-main--viewer`, so every other page keeps today's colours.
+   Elements that render in a popup (tooltips, dialogs) take no colour here: they inherit the theme. */
+.app-main--viewer .app-header {
+  border-bottom-color: #1d2a36;
+}
+
+.app-main--viewer .viewer-page__ai {
+  background: var(--viewer-panel);
+  color: #d5e1ea;
+}
+
+.app-main--viewer .findings__legend-line,
+.app-main--viewer .confidence__threshold {
+  background: #f2f6f9;
+}
+
+.app-main--viewer .finding-row--above td {
+  background: rgba(217, 119, 6, 0.12);
+}
+
+.app-main--viewer .confidence__track {
+  background: #243442;
+}
+
+.app-main--viewer .confidence__fill--above {
+  background: linear-gradient(90deg, #d97706, #ff7a45);
+}
+
+.app-main--viewer .confidence__value,
+.app-main--viewer .run-history__time,
+.app-main--viewer .run-history__sub,
+.app-main--viewer .structure-row__volume,
+.app-main--viewer .structure-row__opacity,
+.app-main--viewer .annotation-row__author,
+.app-main--viewer .annotation-list__where {
+  color: #9fb3c2;
+}
+
+.app-main--viewer .confidence__value--above {
+  color: #ff7a45;
+}
+
+.app-main--viewer .structure-row {
+  border-bottom-color: #1d2a36;
+}
+
+.app-main--viewer .manual-finding {
+  border-bottom-color: #1d2a36;
+}
+
+.app-main--viewer .structure-row__color {
+  border-color: #2a3a48;
+}
+
+.app-main--viewer .run-history__item:hover,
+.app-main--viewer .annotation-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.app-main--viewer .run-history__item--selected,
+.app-main--viewer .annotation-row--selected {
+  background: rgba(14, 124, 134, 0.25) !important;
+}
+
+.app-main--viewer .run-history__select:focus-visible,
+.app-main--viewer .annotation-row__select:focus-visible,
+.app-main--viewer .structure-row__color:focus-visible {
+  outline-color: #5cc8cf;
+}
+
+.app-main--viewer .run-history__warn-tag {
+  color: #f5a524;
+}
+
+.app-main--viewer .input-check-notice .ant-alert-description {
+  color: inherit;
+}
+
+.app-main--viewer .input-check-notice .ant-alert-icon {
+  color: #f5a524;
+}
+
+.app-main--viewer .input-check-notice--info .ant-alert-icon {
+  color: #5cc8cf;
 }
