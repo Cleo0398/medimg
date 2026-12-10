@@ -130,6 +130,11 @@ class ReportComposer {
         return value(locale, f, "table.score", "table.volume");
     }
 
+    /** The note under the findings table is needed when at least one listed finding carries a model score. */
+    boolean scoreNote(List<FindingDto> findings) {
+        return findings.stream().anyMatch(f -> f.confidence() != null);
+    }
+
     String date(ReportLanguage language, Instant instant) {
         return formatter(language, "format.date").format(instant);
     }

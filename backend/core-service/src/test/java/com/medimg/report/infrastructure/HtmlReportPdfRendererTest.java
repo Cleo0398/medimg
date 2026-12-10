@@ -77,13 +77,35 @@ class HtmlReportPdfRendererTest {
         }
     }
 
+    @Test
+    void scoreNoteIsPrintedUnderTheTableOnlyWhenAsked() throws IOException {
+        assertThat(text(document(Locale.ENGLISH, true, null, null, true)))
+                .contains("Score / volume").contains("Scores run from 0 to 1. They are not probabilities.");
+        assertThat(text(document(Locale.of("vi"), true, null, null, true)))
+                .contains("Điểm / thể tích").contains("Điểm số từ 0 đến 1, không phải xác suất.");
+        assertThat(text(document(Locale.ENGLISH, true, null, null, false))).doesNotContain("not probabilities");
+        assertThat(text(document(Locale.of("vi"), true, null, null, false))).doesNotContain("không phải xác suất");
+    }
+
+    private String text(ReportDocument document) throws IOException {
+        try (PDDocument doc = Loader.loadPDF(renderer.render(document))) {
+            return new PDFTextStripper().getText(doc).replaceAll("\s+", " ");
+        }
+    }
+
     private static ReportDocument document(Locale locale, boolean draft, Signature signature, Amendment amendment)
             throws IOException {
+        return document(locale, draft, signature, amendment, false);
+    }
+
+    private static ReportDocument document(Locale locale, boolean draft, Signature signature, Amendment amendment,
+                                           boolean scoreNote) throws IOException {
         return new ReportDocument(locale, "Báo cáo X-quang ngực", draft, amendment == null ? 1 : 2, amendment,
                 new CaseInfo("CASE-7Q2K9P", "1968", "Nữ"), new StudyInfo("DX", "25/11/2026", "2000 × 2500 px"),
-                "Ho kéo dài 3 tuần", "X-quang ngực, phương thức DX.", "- Effusion (AI, độ tin cậy 87%)",
+                "Ho kéo dài 3 tuần", "X-quang ngực, phương thức DX.", "- Effusion (AI, điểm 0,87)",
                 "Tràn dịch màng phổi phải lượng ít.\n<b>not bold</b> & <script>",
-                List.of(new FindingRow("Effusion", "AI", "87%", "bên phải"), new FindingRow("Gãy xương sườn", "Bác sĩ", "", null)),
+                List.of(new FindingRow("Effusion", "AI", "0,87", "bên phải"), new FindingRow("Gãy xương sườn", "Bác sĩ", "", null)),
+                scoreNote,
                 List.of(new Figure("Phim thẳng", png())), signature);
     }
 

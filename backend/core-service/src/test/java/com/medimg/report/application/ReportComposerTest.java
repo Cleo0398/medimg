@@ -212,6 +212,18 @@ class ReportComposerTest {
     }
 
     @Test
+    void scoreNoteOnlyWhenAListedFindingHasAScore() {
+        FindingDto xray = finding("AI", "Mass", new BigDecimal("0.4"), null, "ACCEPTED", null, null);
+        FindingDto volume = finding("AI", "liver", null, new BigDecimal("1520.46"), "ACCEPTED", null, null);
+        FindingDto manual = finding("MANUAL", "Fracture", null, null, "ACCEPTED", null, null);
+
+        assertThat(composer.scoreNote(List.of(volume, xray))).isTrue();
+        assertThat(composer.scoreNote(List.of(volume))).isFalse();
+        assertThat(composer.scoreNote(List.of(manual))).isFalse();
+        assertThat(composer.scoreNote(List.of())).isFalse();
+    }
+
+    @Test
     void findingsTextSaysScoreInBothLanguages() {
         List<FindingDto> findings = List.of(finding("AI", "Effusion", new BigDecimal("0.87"), null, "ACCEPTED", null, null));
 
