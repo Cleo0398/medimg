@@ -1980,3 +1980,46 @@ body {
   margin-inline-end: 0;
   color: #874d00;
 }
+
+/* Narrow screens: phones in portrait. Nothing in this block applies at 576 px and wider. */
+@media (max-width: 575px) {
+  .app-header {
+    height: auto;
+    min-height: 64px;
+    line-height: 1.5;
+    padding: 6px 12px !important;
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .app-header__tagline {
+    flex: 1 1 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .app-header__account.ant-btn {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .app-header__account .ant-space {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .app-header__account .ant-space-item {
+    flex-shrink: 0;
+  }
+  .app-header__account .ant-space-item:has(> .app-header__user) {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+  .app-header__user {
+    display: inline-block;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+  }
+}

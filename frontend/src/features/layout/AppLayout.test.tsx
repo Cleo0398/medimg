@@ -7,6 +7,16 @@ import { renderWithProviders } from '@/test/render';
 import AppLayout from './AppLayout';
 
 describe('AppLayout', () => {
+  it("keeps the user's name in the account button", () => {
+    // A guard: narrow screens cut the name with an ellipsis, they never hide it.
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    renderWithProviders(<AppLayout />, { route: '/cases' });
+
+    const account = screen.getByRole('button', { name: 'Account menu' });
+    const name = within(account).getByText('Dr. Demo');
+    expect(name).toHaveClass('app-header__user');
+  });
+
   it('shows every section to a doctor, with the dashboard first', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
     renderWithProviders(<AppLayout />, { route: '/cases' });
