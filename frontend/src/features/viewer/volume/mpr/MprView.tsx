@@ -18,6 +18,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { Vec3 } from '@/api/types';
 import { formatPoint } from '@/shared/lib/format';
@@ -76,8 +77,13 @@ export interface MprViewProps {
   onAnnotationSelect?: (uid: string | null) => void;
   /** Delete / Backspace in a view: delete the highlighted measurement (when allowed). */
   onDeleteSelected?: () => void;
-  /** More toolbar buttons (e.g. "Add to report"), given a capture of the active view. */
-  toolbarExtra?: (context: MprToolbarContext) => ReactNode;
+  /**
+   * Report actions (e.g. "Add to report"), given a capture of the active view. They are drawn
+   * into `reportSlot`, an element of the viewer bar outside this component, so they need the
+   * engine's capture but not the toolbar's room.
+   */
+  reportActions?: (context: MprToolbarContext) => ReactNode;
+  reportSlot?: HTMLElement | null;
 }
 
 export interface MprToolbarContext {
@@ -130,7 +136,8 @@ export function MprView({
   onAnnotationRemove,
   onAnnotationSelect,
   onDeleteSelected,
-  toolbarExtra,
+  reportActions,
+  reportSlot = null,
 }: MprViewProps) {
   const { t, i18n } = useTranslation();
   const toolOptions = [
@@ -392,17 +399,23 @@ export function MprView({
             />
           </div>
         )}
-        {toolbarExtra?.({
-          active,
-          ready,
-          capture: () => engine?.capture(active) ?? Promise.resolve(null),
-        })}
         <span className="viewer-toolbar__info" data-testid="mpr-crosshair" aria-live="polite">
           {ready &&
             crosshair &&
             t('viewer.mpr.crosshairAt', { point: formatPoint(crosshair, i18n.language) })}
         </span>
       </div>
+
+      {reportSlot &&
+        reportActions &&
+        createPortal(
+          reportActions({
+            active,
+            ready,
+            capture: () => engine?.capture(active) ?? Promise.resolve(null),
+          }),
+          reportSlot,
+        )}
 
       {notice && <Alert className="mpr-view__notice" type="warning" showIcon title={notice} />}
       {overlayFailed && (

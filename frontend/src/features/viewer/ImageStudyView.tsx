@@ -28,6 +28,7 @@ import {
 } from './components/ImageViewer2D';
 import { AiPanelAside } from './components/PanelHandle';
 import { SeriesSidebar } from './components/SeriesSidebar';
+import { ViewerBar } from './components/ViewerBar';
 import { toolOption } from './lib/toolOption';
 import type { RefreshBudget } from './lib/useRefreshBudget';
 import { useStudyRun } from './useStudyRun';
@@ -123,6 +124,38 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
       />
 
       <section className="viewer-page__center">
+        <ViewerBar
+          patientId={study.patientId}
+          tags={
+            <span className="viewer-bar__tags">
+              <Tag color="blue">{study.modality}</Tag>
+              <Tag>{study.bodyPart}</Tag>
+              <Tooltip
+                title={t(series?.pixelSpacing ? 'viewer.calibrated' : 'viewer.uncalibrated')}
+              >
+                <Tag
+                  color={series?.pixelSpacing ? undefined : 'warning'}
+                  data-testid="pixel-spacing"
+                >
+                  {series?.pixelSpacing
+                    ? `${series.pixelSpacing.map((v) => v.toFixed(3)).join(' × ')} mm`
+                    : t('viewer.pixelsOnly')}
+                </Tag>
+              </Tooltip>
+            </span>
+          }
+          actions={
+            <>
+              <AddToReportButton
+                studyId={study.id}
+                capture={capture}
+                defaultCaption={keyImageCaption}
+                disabled={!series?.imageUrl}
+              />
+              <ReportLink studyId={study.id} />
+            </>
+          }
+        />
         <div className="viewer-toolbar" role="toolbar" aria-label={t('viewer.toolbar')}>
           <Segmented<ViewerTool>
             className="viewer-tools"
@@ -154,13 +187,6 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
               onClick={() => void screenshot()}
             />
           </Tooltip>
-          <AddToReportButton
-            studyId={study.id}
-            capture={capture}
-            defaultCaption={keyImageCaption}
-            disabled={!series?.imageUrl}
-          />
-          <ReportLink studyId={study.id} />
           <div className="viewer-toolbar__opacity">
             <span>{t('viewer.overlayOpacity')}</span>
             <Slider
@@ -173,17 +199,6 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
               tooltip={{ formatter: (v) => `${Math.round((v ?? 0) * 100)}%` }}
             />
           </div>
-          <span className="viewer-toolbar__info">
-            <Tag color="blue">{study.modality}</Tag>
-            <Tag>{study.bodyPart}</Tag>
-            <Tooltip title={t(series?.pixelSpacing ? 'viewer.calibrated' : 'viewer.uncalibrated')}>
-              <Tag color={series?.pixelSpacing ? undefined : 'warning'} data-testid="pixel-spacing">
-                {series?.pixelSpacing
-                  ? `${series.pixelSpacing.map((v) => v.toFixed(3)).join(' × ')} mm`
-                  : t('viewer.pixelsOnly')}
-              </Tag>
-            </Tooltip>
-          </span>
         </div>
 
         <div className="viewer-page__canvas">

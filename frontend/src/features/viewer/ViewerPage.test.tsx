@@ -187,3 +187,42 @@ describe('AI panel handle', () => {
     expect(hide.nextElementSibling).toBe(document.querySelector('.viewer-page__ai'));
   });
 });
+
+describe('X-ray viewer bar', () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+
+  it('holds the back link, the study tags and the report actions, in that order', async () => {
+    serve(study);
+    renderViewer(study);
+
+    await screen.findByRole('img', { name: 'CR CHEST' });
+    const bar = document.querySelector<HTMLElement>('.viewer-bar');
+    expect(bar).not.toBeNull();
+    const inBar = within(bar!);
+    const back = inBar.getByRole('link', { name: /Back to case/ });
+    const tags = inBar.getByTestId('pixel-spacing');
+    const add = inBar.getByRole('button', { name: /Add to report/ });
+    const open = inBar.getByRole('button', { name: 'Open report' });
+
+    expect(back).toHaveAttribute('href', `/cases/${study.patientId}`);
+    const follows = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(back, tags)).toBe(true);
+    expect(follows(tags, add)).toBe(true);
+    expect(follows(add, open)).toBe(true);
+  });
+
+  it('keeps the report actions and the study tags out of the toolbar', async () => {
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    const inToolbar = within(toolbar);
+    expect(inToolbar.queryByRole('button', { name: /Add to report/ })).not.toBeInTheDocument();
+    expect(inToolbar.queryByRole('button', { name: 'Open report' })).not.toBeInTheDocument();
+    expect(inToolbar.queryByTestId('pixel-spacing')).not.toBeInTheDocument();
+  });
+});

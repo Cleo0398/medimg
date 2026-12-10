@@ -18,6 +18,7 @@ import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatPoint } from '@/shared/lib/format';
 import { AiPanelAside } from '../components/PanelHandle';
 import { SeriesSidebar } from '../components/SeriesSidebar';
+import { ViewerBarLead } from '../components/ViewerBar';
 import type { StudyViewProps } from '../ImageStudyView';
 import { useStudyRun } from '../useStudyRun';
 import { MeshView } from './mesh/MeshView';
@@ -65,6 +66,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
   const [seriesId, setSeriesId] = useState<string | null>(null);
   const [tab, setTab] = useState<VolumeTab>('mpr');
   const [sideTab, setSideTab] = useState<SideTab>('ai');
+  const [reportSlot, setReportSlot] = useState<HTMLElement | null>(null);
   const [focus, setFocus] = useState<FocusRequest | null>(null);
   const [styleState, setStyleState] = useState<StyleState>({ jobId: null, styles: {} });
   const { jobId, selectJob, prediction } = useStudyRun(study.id);
@@ -206,12 +208,24 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
             title={t('viewer.spacingAssumed')}
           />
         )}
-        {narrow && info}
+        {narrow && (
+          <div className="viewer-bar viewer-bar--stacked">
+            <ViewerBarLead patientId={study.patientId} tags={info} />
+            <span className="viewer-bar__actions" ref={setReportSlot} />
+          </div>
+        )}
         <Tabs
           className="volume-tabs"
           activeKey={activeTab}
           onChange={(key) => setTab(key as VolumeTab)}
-          tabBarExtraContent={narrow ? undefined : info}
+          tabBarExtraContent={
+            narrow
+              ? undefined
+              : {
+                  left: <ViewerBarLead patientId={study.patientId} tags={info} />,
+                  right: <span className="viewer-bar__actions" ref={setReportSlot} />,
+                }
+          }
           items={[
             {
               key: 'mpr',
@@ -239,7 +253,8 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
                       notes.remove(notes.selected.dto.id);
                     }
                   }}
-                  toolbarExtra={({ active, capture, ready }) => (
+                  reportSlot={activeTab === 'mpr' ? reportSlot : null}
+                  reportActions={({ active, capture, ready }) => (
                     <>
                       <AddToReportButton
                         studyId={study.id}

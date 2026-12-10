@@ -44,3 +44,14 @@ describe('SeriesSidebar thumbnails', () => {
     expect(image).toHaveAttribute('src', 'https://files.test/a.png?sig=2');
   });
 });
+
+describe('SeriesSidebar links', () => {
+  it('has no back link: that lives in the viewer bar', () => {
+    render(
+      sidebar(ctStudy, () => undefined),
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+});

@@ -58,6 +58,100 @@ function renderWith(fake: ReturnType<typeof createFakeBackends>) {
   );
 }
 
+/** Makes every media query match, so the viewer lays out as on a wide screen. */
+function useWideScreen() {
+  const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    }),
+  });
+  return () => {
+    if (original) Object.defineProperty(window, 'matchMedia', original);
+  };
+}
+
+describe('VolumeStudyView viewer bar', () => {
+  let restore: () => void = () => undefined;
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+    restore = useWideScreen();
+  });
+  afterEach(() => {
+    restore();
+  });
+
+  const follows = (a: Element, b: Element) =>
+    Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('puts the back link and the tags before the tabs and the report actions after them', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const nav = document.querySelector<HTMLElement>('.ant-tabs-nav')!;
+    const back = within(nav).getByRole('link', { name: /Back to case/ });
+    const tags = within(nav).getByText('CT');
+    const mpr = within(nav).getByRole('tab', { name: 'MPR' });
+    const mesh = within(nav).getByRole('tab', { name: '3D' });
+    const add = await within(nav).findByRole('button', { name: /Add to report/ });
+    const open = within(nav).getByRole('button', { name: 'Open report' });
+
+    expect(follows(back, tags)).toBe(true);
+    expect(follows(tags, mpr)).toBe(true);
+    expect(follows(mpr, mesh)).toBe(true);
+    expect(follows(mesh, add)).toBe(true);
+    expect(follows(add, open)).toBe(true);
+    const extras = nav.querySelectorAll('.ant-tabs-extra-content');
+    expect(extras[extras.length - 1]).toContainElement(add);
+  });
+
+  it('shows the report actions on the MPR tab only, and keeps the back link and tags on 3D', async () => {
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+
+    await screen.findByRole('button', { name: /Add to report/ });
+    await user.click(screen.getByRole('tab', { name: '3D' }));
+
+    expect(screen.queryByRole('button', { name: /Add to report/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open report' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Back to case/ })).toBeInTheDocument();
+    expect(screen.getByText('CT')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'MPR' }));
+    expect(await screen.findByRole('button', { name: /Add to report/ })).toBeInTheDocument();
+  });
+
+  it('keeps the report actions out of the MPR toolbar', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(within(toolbar).queryByRole('button', { name: /Add to report/ })).toBeNull();
+    expect(within(toolbar).queryByRole('button', { name: 'Open report' })).toBeNull();
+  });
+
+  it('keeps the actions with the back link and tags above the tabs on a narrow screen', async () => {
+    restore();
+    restore = () => undefined;
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.viewer-bar')!;
+    expect(bar.closest('.volume-tabs')).toBeNull();
+    expect(within(bar).getByRole('link', { name: /Back to case/ })).toBeInTheDocument();
+    expect(await within(bar).findByRole('button', { name: /Add to report/ })).toBeInTheDocument();
+  });
+});
+
 describe('VolumeStudyView', () => {
   beforeEach(() => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));

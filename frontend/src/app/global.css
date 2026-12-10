@@ -921,6 +921,51 @@ body {
   min-height: 0;
 }
 
+.viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--viewer-border);
+  background: var(--viewer-panel);
+}
+
+.viewer-bar .back-link--dark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.viewer-bar__divider {
+  flex: none;
+  width: 1px;
+  height: 24px;
+  background: var(--viewer-border);
+}
+
+.viewer-bar__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.viewer-bar__tags .ant-tag {
+  margin: 0;
+}
+
+.viewer-bar__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .viewer-toolbar {
   display: flex;
   align-items: center;
@@ -1050,7 +1095,25 @@ body {
 .volume-tabs > .ant-tabs-nav {
   margin: 0 !important;
   padding: 0 12px;
+  min-height: 44px;
+  align-items: center;
   background: var(--viewer-panel);
+}
+
+/* The tab bar is the viewer bar of a volume: back link and tags left, report actions right. */
+.volume-tabs > .ant-tabs-nav .ant-tabs-extra-content {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.volume-tabs > .ant-tabs-nav .ant-tabs-extra-content:first-child {
+  margin-right: 16px;
+}
+
+.volume-tabs > .ant-tabs-nav .ant-tabs-tab {
+  padding: 10px 0;
 }
 
 .volume-tabs > .ant-tabs-nav::before {
@@ -1074,8 +1137,15 @@ body {
   min-height: 0;
 }
 
+.volume-tabs__info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
 .volume-tabs__info .ant-tag {
-  margin-inline-end: 4px;
+  margin: 0;
 }
 
 .volume-tabs__empty {
@@ -2358,13 +2428,21 @@ body {
   }
 
   /* MPR | 3D tabs: the series tags sit on their own line above the tab bar. */
-  .volume-tabs__info {
-    display: flex;
+  .viewer-bar--stacked {
     flex-wrap: wrap;
-    gap: 4px;
-    max-width: 100%;
-    padding: 4px 12px;
-    background: var(--viewer-panel);
+    row-gap: 6px;
+  }
+  .viewer-bar--stacked .viewer-bar__actions {
+    flex-wrap: wrap;
+    margin-left: 0;
+  }
+  .viewer-bar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .viewer-bar__actions {
+    flex-wrap: wrap;
+    margin-left: 0;
   }
 }
 

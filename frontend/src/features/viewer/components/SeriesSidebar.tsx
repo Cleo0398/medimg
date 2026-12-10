@@ -1,7 +1,5 @@
-import { ArrowLeftOutlined } from '@ant-design/icons';
 import { Skeleton } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
 import type { SeriesDto, StudyDto } from '@/api/types';
 import { PresignedThumbnail } from '@/shared/components/PresignedThumbnail';
 
@@ -28,11 +26,6 @@ export function SeriesSidebar({
   const { t } = useTranslation();
   return (
     <aside className="viewer-page__series">
-      {study && (
-        <Link to={`/cases/${study.patientId}`} className="back-link back-link--dark">
-          <ArrowLeftOutlined /> {t('viewer.backToCase')}
-        </Link>
-      )}
       <div className="viewer-page__series-title">{t('viewer.series')}</div>
       {loading && <Skeleton.Image active style={{ width: 112, height: 112 }} />}
       {study?.series.map((s) => (
