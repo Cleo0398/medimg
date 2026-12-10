@@ -9,6 +9,12 @@ import { isBehind, mergePrediction } from './predictionMerge';
 /** Poll interval used when the SSE stream cannot be kept open. */
 export const PREDICTION_POLL_MS = 2000;
 
+/**
+ * While the stream is live the job is still read again now and then, so that a lost event shows up
+ * late instead of never.
+ */
+export const PREDICTION_REREAD_MS = 30_000;
+
 export type LiveTransport = 'sse' | 'polling' | 'idle';
 
 /**
@@ -42,9 +48,17 @@ export function usePredictionLive(jobId: Uuid | null) {
 
   const query = useQuery({
     ...predictionDetailOptions(jobId),
+    // TanStack runs the interval only while the tab is visible, and stops it for a finished job or
+    // when the panel is gone. Coming back to the tab reads the job once, however fresh it is.
     refetchInterval: (q) => {
       const data = q.state.data;
-      return polling && data && !isTerminalPrediction(data.status) ? PREDICTION_POLL_MS : false;
+      if (!data || isTerminalPrediction(data.status)) return false;
+      return polling ? PREDICTION_POLL_MS : PREDICTION_REREAD_MS;
+    },
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: (q) => {
+      const data = q.state.data;
+      return data && !isTerminalPrediction(data.status) ? ('always' as const) : false;
     },
   });
 
