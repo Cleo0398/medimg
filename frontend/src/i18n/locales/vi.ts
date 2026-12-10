@@ -144,6 +144,8 @@ export const vi = {
     models: 'Mô hình AI',
     audit: 'Nhật ký hoạt động',
     resources: 'Tài nguyên',
+    collapse: 'Thu gọn menu',
+    expand: 'Mở rộng menu',
   },
   header: {
     language: 'Ngôn ngữ',
