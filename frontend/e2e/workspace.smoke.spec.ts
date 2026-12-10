@@ -524,8 +524,9 @@ test.describe('More tools', () => {
     expect(box?.height ?? 99).toBeLessThanOrEqual(48);
 
     await more.click();
-    const menu = page.getByRole('menu');
-    await expect(menu.getByRole('menuitem', { name: /^Reset$/ })).toBeVisible();
+    // The app navigation is a menu too: scope to the open dropdown. Item names carry the icon's.
+    const menu = page.locator('.ant-dropdown:not(.ant-dropdown-hidden)');
+    await expect(menu.getByRole('menuitem', { name: /Reset$/ })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: /Screenshot$/ })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
@@ -570,7 +571,10 @@ test.describe('AI panel handle', () => {
     await expect(page.locator('.viewer-page__ai')).toBeHidden();
 
     await page.getByRole('link', { name: COPY.en.back }).click();
+    // The address changes before the next page is drawn: wait until the viewer is gone.
     await expect(page).toHaveURL(/\/cases\//);
+    await expect(page.locator('.viewer-page')).toHaveCount(0);
+    await expect(page.locator('.app-sider__trigger')).toHaveCount(0);
     await page.goBack();
 
     await expect(page.locator('.viewer-page__ai')).toBeVisible();
@@ -645,3 +649,37 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
     });
   }
 }
+
+test.describe('CT viewer bar', () => {
+  for (const lang of ['en', 'vi'] as const) {
+    for (const width of [1440, 1280, 1150, 1101, 1024, 768, 320]) {
+      test(`keeps both tabs and the report actions inside the column at ${width} px (${lang})`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await OPEN_VIEWER.ct(page, lang);
+
+        const tabs = page.locator('.volume-tabs [role="tab"]');
+        await expect(tabs).toHaveCount(2);
+        for (const tab of await tabs.all()) await expect(tab).toBeVisible();
+        await expect(
+          page.locator('.ant-tabs-nav-operations:not(.ant-tabs-nav-operations-hidden)'),
+        ).toHaveCount(0);
+
+        const column = await boxOf(page, '.viewer-page__center');
+        const right = column.x + column.width + 1;
+        const bar = page.locator('.viewer-bar').first();
+        await expect(bar).toBeVisible();
+        const reach = await bar.evaluate((el) =>
+          Array.from(el.querySelectorAll('*')).map((child) => child.getBoundingClientRect().right),
+        );
+        expect(Math.max(...reach)).toBeLessThanOrEqual(right);
+        // The report actions are on the MPR tab and fully inside the column.
+        const add = page.getByRole('button', { name: /Add to report|Thêm vào báo cáo/ });
+        await expect(add).toBeVisible();
+        const addBox = await add.boundingBox();
+        expect((addBox?.x ?? 0) + (addBox?.width ?? 0)).toBeLessThanOrEqual(right);
+      });
+    }
+  }
+});

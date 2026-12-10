@@ -363,10 +363,11 @@ test('vi screens at 1440 and 1280', async ({ browser }) => {
     await viPage.setViewportSize({ width: 1150, height: 800 });
     const more = viPage.getByRole('button', { name: 'Thêm công cụ' });
     await more.click();
-    await expect(viPage.getByRole('menu')).toBeVisible();
+    const dropdown = viPage.locator('.ant-dropdown:not(.ant-dropdown-hidden)');
+    await expect(dropdown).toBeVisible();
     await shot(viPage, 'vi-more-tools-1150', viProblems, {}, reviewDir);
     await viPage.keyboard.press('Escape');
-    await expect(viPage.getByRole('menu')).toBeHidden();
+    await expect(dropdown).toBeHidden();
     await viPage.setViewportSize({ width: 1280, height: 800 });
 
     // The CT sample in the MPR, with the crosshair on the liver.
