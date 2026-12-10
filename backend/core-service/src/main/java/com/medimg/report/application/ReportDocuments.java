@@ -60,6 +60,7 @@ class ReportDocuments {
                 report.getClinicalInfo(), report.getTechnique(), report.getFindingsText(), report.getImpression(),
                 findings.stream().map(f -> new FindingRow(composer.label(locale, f), composer.source(locale, f),
                         composer.tableValue(locale, f), f.review() == null ? null : f.review().note())).toList(),
+                composer.scoreNote(findings),
                 report.getKeyImages().stream().filter(KeyImage::isUploaded)
                         .map(image -> new Figure(image.getCaption(), storage.get(image.getObjectKey()))).toList(),
                 report.isFinal() ? new Signature(signer(report.getSignedBy()),

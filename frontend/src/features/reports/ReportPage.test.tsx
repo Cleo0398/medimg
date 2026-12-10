@@ -41,7 +41,7 @@ interface Calls {
 /** What the server writes into Technique and Findings on a refill. */
 const REFILLED = {
   technique: 'Chest radiograph, modality CR; image 300 × 300 px.',
-  findingsText: '- Cardiomegaly (AI, confidence 87%)\n- Effusion (AI, confidence 31%)',
+  findingsText: '- Cardiomegaly (AI, score 0.87)\n- Effusion (AI, score 0.31)',
 };
 
 /** In-memory report API: `reports` is the study's list, newest first. */

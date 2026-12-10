@@ -1,11 +1,12 @@
+import type { TFunction } from 'i18next';
 import type { FindingDto, ModelDto, PredictionDto } from '@/api/types';
-import { formatPercent, formatVolumeMl } from '@/shared/lib/format';
+import { formatScore, formatVolumeMl } from '@/shared/lib/format';
 
 /** Decision threshold used when a run was started without one (the worker default). */
 export const DEFAULT_THRESHOLD = 0.5;
 
 /**
- * Sorts by confidence, then by volume, highest first (the server already sorts, but do not rely
+ * Sorts by score, then by volume, highest first (the server already sorts, but do not rely
  * on it). Findings without a value sort last.
  */
 export function sortFindings(findings: readonly FindingDto[]): FindingDto[] {
@@ -18,7 +19,7 @@ export function runThreshold(prediction: Pick<PredictionDto, 'params'>): number 
   return prediction.params.threshold ?? DEFAULT_THRESHOLD;
 }
 
-/** A segmentation run reports structures with a volume instead of a probability. */
+/** A segmentation run reports structures with a volume instead of a score. */
 export function isSegmentationResult(prediction: Pick<PredictionDto, 'findings' | 'artifacts'>) {
   return (
     (prediction.artifacts?.meshes.length ?? 0) > 0 ||
@@ -31,9 +32,20 @@ export function isSegmentationModel(model: Pick<ModelDto, 'task'> | null | undef
   return model?.task === 'SEGMENTATION_3D';
 }
 
-/** "87.0%" for a probability, "1,520 ml" for a segmented structure, "" when neither is known. */
+/** "0.87" for a classification score, "1,520 ml" for a segmented structure, "" when neither is known. */
 export function findingValue(finding: FindingDto, language: string): string {
-  if (finding.confidence != null) return formatPercent(finding.confidence);
+  if (finding.confidence != null) return formatScore(finding.confidence, language);
   if (finding.volumeMl != null) return formatVolumeMl(finding.volumeMl, language);
   return '';
+}
+
+/** "Cardiomegaly · score 0.87" for a scored finding; the label and its volume for a structure. */
+export function topFindingText(finding: FindingDto, language: string, t: TFunction): string {
+  if (finding.confidence != null) {
+    return t('ai.topScore', {
+      label: finding.label,
+      score: formatScore(finding.confidence, language),
+    });
+  }
+  return `${finding.label} · ${findingValue(finding, language)}`;
 }

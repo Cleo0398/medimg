@@ -122,6 +122,12 @@ h2 {
     color: #5b6576;
 }
 
+.note {
+    margin: 4px 0 0;
+    font-size: 9pt;
+    color: #5b6576;
+}
+
 table {
     width: 100%;
     border-collapse: collapse;

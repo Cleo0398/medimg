@@ -11,11 +11,6 @@ export function formatDateTime(iso: string | null | undefined, locale: string): 
   }).format(date);
 }
 
-/** 0..1 → "87.3%" */
-export function formatPercent(fraction: number, digits = 1): string {
-  return `${(fraction * 100).toFixed(digits)}%`;
-}
-
 /** RFC 4122 v4 UUID (used for Idempotency-Key). */
 export function newUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -44,6 +39,18 @@ export function downloadBlob(blob: Blob, fileName: string): void {
 
 function numberLocale(language: string): string {
   return language === 'vi' ? 'vi-VN' : 'en-GB';
+}
+
+/**
+ * A model score from 0 to 1 with two decimals, cut toward zero (0.4999 reads "0.49", never "0.50")
+ * and written with the decimal sign of the language ("0.87", "0,87").
+ */
+export function formatScore(value: number, language: string): string {
+  const cut = Math.floor(value * 100 + 1e-9) / 100;
+  return new Intl.NumberFormat(numberLocale(language), {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(cut);
 }
 
 /** Volume in millilitres: one decimal under 10 ml, whole millilitres above ("1,520 ml"). */

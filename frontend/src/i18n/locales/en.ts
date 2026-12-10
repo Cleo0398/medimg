@@ -59,7 +59,7 @@ export const en: Messages = {
       inputs:
         'One frontal chest X-ray (PNG, JPEG or DICOM), at most 50 MB, at least 256 px on each side. It is resized to fit 224 x 224 px.',
       outputs:
-        'A score from 0 to 1 for each of {{labelCount}} findings, highest first (the app shows it as a percentage). {{threshold}} is about the model’s operating point for that finding; a score is not the chance that the finding is present. For up to {{maxHeatmaps}} findings at {{threshold}} or more, a Grad-CAM heatmap shows where the model looked.',
+        'A score from 0 to 1 for each of {{labelCount}} findings, highest first (the app shows it with two decimals). {{threshold}} is about the model’s operating point for that finding; a score is not the chance that the finding is present. For up to {{maxHeatmaps}} findings at {{threshold}} or more, a Grad-CAM heatmap shows where the model looked.',
       inputCheck:
         'The app also checks whether the image looks like a usable chest X-ray and warns when it does not; the results are still shown.',
       training:
@@ -495,8 +495,13 @@ export const en: Messages = {
     findings: 'Findings',
     noFindings: 'No findings',
     label: 'Label',
-    confidence: 'Confidence',
-    thresholdLegend: 'Vertical line = {{value}}% threshold',
+    score: 'Score',
+    topScore: '{{label}} · score {{score}}',
+    scoreHelpLabel: 'About the score',
+    scoreHelp:
+      "Model score from 0 to 1. About 0.5 is the model's operating point for each finding. A score is not the chance that the finding is present.",
+    scoreMeter: 'Score {{score}}, threshold {{threshold}}',
+    thresholdLegend: 'Vertical line = threshold {{value}}',
     toggleHeatmap: 'Toggle heatmap',
     noHeatmap: 'No heatmap (only generated for findings at or above the threshold)',
     progressLabel: 'AI analysis progress',

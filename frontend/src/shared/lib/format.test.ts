@@ -5,8 +5,28 @@ import {
   formatDurationMs,
   formatNumber,
   formatRate,
+  formatScore,
   formatSinceInZone,
 } from './format';
+
+describe('formatScore', () => {
+  it('cuts to two decimals in English and Vietnamese', () => {
+    const cases: Array<[number, string, string]> = [
+      [0, '0.00', '0,00'],
+      [0.4999, '0.49', '0,49'],
+      [0.5, '0.50', '0,50'],
+      [0.87, '0.87', '0,87'],
+      [1, '1.00', '1,00'],
+      // Values whose binary form sits just under the decimal: cutting must not lose a hundredth.
+      [0.29, '0.29', '0,29'],
+      [0.57, '0.57', '0,57'],
+    ];
+    for (const [value, en, vi] of cases) {
+      expect(formatScore(value, 'en')).toBe(en);
+      expect(formatScore(value, 'vi')).toBe(vi);
+    }
+  });
+});
 
 describe('locale formatting', () => {
   it('groups thousands per language', () => {

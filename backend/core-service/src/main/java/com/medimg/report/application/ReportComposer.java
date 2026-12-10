@@ -1,5 +1,9 @@
 package com.medimg.report.application;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -55,14 +59,14 @@ class ReportComposer {
     }
 
     /**
-     * One line per confirmed finding (AI and added by hand, with confidence or volume and the review note), then one
+     * One line per confirmed finding (AI and added by hand, with score or volume and the review note), then one
      * per annotation that carries a label, a note or a measurement.
      */
     String findings(ReportLanguage language, List<FindingDto> confirmed, List<AnnotationDto> annotations) {
         Locale locale = language.locale();
         List<String> lines = new ArrayList<>();
         for (FindingDto f : confirmed) {
-            String value = value(locale, f, "finding.confidence", "finding.volume");
+            String value = value(locale, f, "finding.score", "finding.volume");
             String detail = !AI.equals(f.source()) ? msg(locale, "finding.manual")
                     : value.isEmpty() ? AI : AI + ", " + value;
             lines.add(withNote(locale, msg(locale, "finding.item", label(locale, f), detail),
@@ -121,9 +125,14 @@ class ReportComposer {
         return msg(locale, key);
     }
 
-    /** Confidence of a classification, volume of a segmentation, empty for a finding added by hand. */
+    /** Score of a classification, volume of a segmentation, empty for a finding added by hand. */
     String tableValue(Locale locale, FindingDto f) {
-        return value(locale, f, "table.confidence", "table.volume");
+        return value(locale, f, "table.score", "table.volume");
+    }
+
+    /** The note under the findings table is needed when at least one listed finding carries a model score. */
+    boolean scoreNote(List<FindingDto> findings) {
+        return findings.stream().anyMatch(f -> f.confidence() != null);
     }
 
     String date(ReportLanguage language, Instant instant) {
@@ -139,11 +148,20 @@ class ReportComposer {
         return DateTimeFormatter.ofPattern(msg(language.locale(), key), language.locale()).withZone(language.zone());
     }
 
-    private String value(Locale locale, FindingDto f, String confidenceKey, String volumeKey) {
+    private String value(Locale locale, FindingDto f, String scoreKey, String volumeKey) {
         if (f.confidence() != null) {
-            return msg(locale, confidenceKey, f.confidence());
+            return msg(locale, scoreKey, score(locale, f.confidence()));
         }
         return f.volumeMl() == null ? "" : msg(locale, volumeKey, f.volumeMl());
+    }
+
+    /**
+     * A model score (0 to 1) with two decimals, cut toward zero and written with the language's decimal sign. It is
+     * passed to the message as text: a message format would round it half-even.
+     */
+    private static String score(Locale locale, BigDecimal score) {
+        return new DecimalFormat("0.00", DecimalFormatSymbols.getInstance(locale))
+                .format(score.setScale(2, RoundingMode.DOWN));
     }
 
     private String spacing(Locale locale, SeriesRef series) {

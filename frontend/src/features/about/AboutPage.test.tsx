@@ -179,6 +179,18 @@ describe('AboutPage', () => {
       expect(vi.textContent).not.toMatch(/xác suất/i);
     });
 
+    it('says the app shows the X-ray score with two decimals, not as a percentage', async () => {
+      renderAbout();
+      const outputs = row(modelSection(CXR.code), 'Outputs');
+      expect(outputs).toHaveTextContent('(the app shows it with two decimals)');
+      expect(outputs.textContent).not.toMatch(/percent/i);
+
+      await i18n.changeLanguage('vi');
+      const vi = row(modelSection(CXR.code), 'Đầu ra');
+      expect(vi).toHaveTextContent('(ứng dụng hiển thị với hai chữ số thập phân)');
+      expect(vi.textContent).not.toMatch(/phần trăm/i);
+    });
+
     it('carry the nuance of the weights licence on the CT model', async () => {
       renderAbout();
       const licence = row(modelSection(CT.code), 'Licence');

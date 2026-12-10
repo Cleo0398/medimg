@@ -64,7 +64,7 @@
         <tr>
             <th th:text="#{table.label}">Finding</th>
             <th th:text="#{table.source}">Source</th>
-            <th th:text="#{table.value}">Confidence / volume</th>
+            <th th:text="#{table.value}">Score / volume</th>
             <th th:text="#{table.note}">Note</th>
         </tr>
         </thead>
@@ -72,11 +72,12 @@
         <tr th:each="finding : ${doc.findings()}">
             <td th:text="${finding.label()}">Effusion</td>
             <td th:text="${finding.source()}">AI</td>
-            <td class="number" th:text="${finding.value()}">87%</td>
+            <td class="number" th:text="${finding.value()}">0.87</td>
             <td th:text="${finding.note()}"></td>
         </tr>
         </tbody>
     </table>
+    <p class="note" th:if="${doc.scoreNote()}" th:text="#{table.scoreNote}">Scores run from 0 to 1. They are not probabilities.</p>
     <p class="empty" th:if="${doc.findings().isEmpty()}" th:text="#{table.empty}">No accepted findings.</p>
 </div>
 

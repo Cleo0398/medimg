@@ -213,7 +213,7 @@ async function mockBackend(page: Page): Promise<Recorded> {
           language: body.language,
           clinicalInfo: '',
           technique: `DX chest, ${SIZE}×${SIZE}, pixel spacing ${SPACING} mm.`,
-          findingsText: '- Cardiomegaly (AI, 87%), accepted.',
+          findingsText: '- Cardiomegaly (AI, score 0.87), accepted.',
           impression: '',
           author: userRef,
           signedBy: null,
@@ -289,7 +289,8 @@ async function mockBackend(page: Page): Promise<Recorded> {
           findingsText: accepted
             .map(
               (f) =>
-                `- ${String(f.label)} (AI, confidence ${Math.round(Number(f.confidence) * 100)}%)`,
+                // Like the server: a score from 0 to 1, cut (not rounded) to two decimals.
+                `- ${String(f.label)} (AI, score ${(Math.floor(Number(f.confidence) * 100 + 1e-9) / 100).toFixed(2)})`,
             )
             .join('\n'),
           rowVersion: Number(r.rowVersion) + 1,
@@ -467,7 +468,9 @@ test('annotate a DICOM X-ray, review a finding, report it with a key image and s
   await page.getByRole('button', { name: 'Open report' }).click();
   await expect(page).toHaveURL(new RegExp(`/studies/${STUDY_ID}/report$`));
   await expect(page.getByText('Draft, version 1')).toBeVisible();
-  await expect(page.getByLabel('Findings')).toHaveValue('- Cardiomegaly (AI, 87%), accepted.');
+  await expect(page.getByLabel('Findings')).toHaveValue(
+    '- Cardiomegaly (AI, score 0.87), accepted.',
+  );
   const keyImg = page.getByRole('img', { name: 'DX CHEST – Length 2' });
   await expect
     .poll(() => keyImg.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0))
@@ -485,7 +488,7 @@ test('annotate a DICOM X-ray, review a finding, report it with a key image and s
     .getByRole('button', { name: 'Refill' })
     .click();
   await expect(page.getByRole('textbox', { name: 'Findings' })).toHaveValue(
-    '- Cardiomegaly (AI, confidence 87%)',
+    '- Cardiomegaly (AI, score 0.87)',
   );
   await expect(page.getByRole('textbox', { name: 'Technique' })).toHaveValue(
     `Chest radiograph, modality DX; image ${SIZE} × ${SIZE} px.`,
