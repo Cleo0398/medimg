@@ -617,3 +617,32 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
     }
   });
 }
+
+for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
+  for (const lang of ['en', 'vi'] as const) {
+    test(`the AI panel keeps every control inside itself at 320 px, ${kind} (${lang})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 320, height: 720 });
+      await OPEN_VIEWER[kind](page, lang);
+
+      const aside = page.locator('.viewer-page__ai');
+      await expect(aside.getByRole('button').first()).toBeVisible();
+      const outside = await aside.evaluate((el) => {
+        const edge = el.getBoundingClientRect().right;
+        return Array.from(el.querySelectorAll('*'))
+          .filter((child) => {
+            const box = child.getBoundingClientRect();
+            if (box.width <= 0 || box.right <= edge + 1) return false;
+            // What a scrolling or clipping ancestor holds is cut by that ancestor, not loose.
+            for (let up = child.parentElement; up && up !== el; up = up.parentElement) {
+              if (getComputedStyle(up).overflowX !== 'visible') return false;
+            }
+            return true;
+          })
+          .map((child) => `${child.tagName}.${child.className}`);
+      });
+      expect(outside).toEqual([]);
+    });
+  }
+}
