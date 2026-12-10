@@ -1,8 +1,9 @@
-import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { QueryObserver } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { queryKeys } from '@/api/queryKeys';
 import type { PredictionDto } from '@/api/types';
 import { donePrediction, prediction } from '@/test/fixtures';
+import { createTestQueryClient } from '@/test/render';
 import { isBehind, mergePrediction } from './predictionMerge';
 import { predictionDetailOptions } from './usePredictionLive';
 
@@ -67,7 +68,7 @@ describe('mergePrediction', () => {
 
 describe('the prediction detail query', () => {
   it('refuses a stale running value written after a finished one, whoever writes it', () => {
-    const client = new QueryClient();
+    const client = createTestQueryClient();
     const key = queryKeys.predictions.detail(donePrediction.jobId);
     // Any observer carries the shared options, which is what puts the merge on the write path.
     const observer = new QueryObserver(client, {
@@ -86,5 +87,6 @@ describe('the prediction detail query', () => {
     );
     expect(client.getQueryData<PredictionDto>(key)?.status).toBe('DONE');
     stop();
+    client.clear();
   });
 });
