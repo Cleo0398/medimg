@@ -49,7 +49,8 @@ export const FINDING_LABELS: readonly GlossaryEntry[] = [
   {
     key: 'findingLabels.Enlarged Cardiomediastinum',
     ja: '心縦隔陰影拡大',
-    source: 'a descriptive rendering of this chest X-ray finding label; not an established single term',
+    source:
+      'a descriptive rendering of this chest X-ray finding label; not an established single term',
   },
 ];
 
