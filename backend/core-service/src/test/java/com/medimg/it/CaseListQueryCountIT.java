@@ -2,45 +2,32 @@ package com.medimg.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.net.URI;
-import java.sql.Connection;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 
-import javax.sql.DataSource;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.medimg.support.IntegrationTest;
+import com.medimg.support.StatementCounter;
 
 import tools.jackson.databind.JsonNode;
 
 /**
  * The cases list costs a fixed number of statements however many cases a page holds. Every statement the application
- * prepares on a request thread is counted, whatever issues it (JPA, JDBC, native). The server runs requests on virtual
- * threads named {@code tomcat-handler-*}, which tells them apart from the background jobs.
+ * prepares on a request thread is counted, whatever issues it (JPA, JDBC, native).
  */
-@Import(CaseListQueryCountIT.CountingDataSource.class)
 class CaseListQueryCountIT extends IntegrationTest {
 
     private static final int FULL_CASES = 28;
@@ -50,10 +37,6 @@ class CaseListQueryCountIT extends IntegrationTest {
     private static final Set<String> PATIENT_KEYS = Set.of("id", "code", "birthYear", "sex", "note", "studyCount",
             "createdAt", "sample");
     private static final Set<String> NEW_KEYS = Set.of("latestStudy", "lastAiRun");
-
-    /** SQL prepared on request threads while {@link #counting} is set. */
-    static final List<String> STATEMENTS = new CopyOnWriteArrayList<>();
-    static volatile boolean counting;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -195,14 +178,13 @@ class CaseListQueryCountIT extends IntegrationTest {
     }
 
     private List<String> countedGet(String path, String token) {
-        STATEMENTS.clear();
-        counting = true;
+        StatementCounter.start();
         try {
             assertThat(get(path, token).status()).isEqualTo(200);
         } finally {
-            counting = false;
+            StatementCounter.stop();
         }
-        return new ArrayList<>(STATEMENTS);
+        return StatementCounter.statements();
     }
 
     /**
@@ -274,48 +256,5 @@ class CaseListQueryCountIT extends IntegrationTest {
                 """, UUID.randomUUID().toString(), study.toString(), series.toString(), modelId, status,
                 Timestamp.from(queued), started == null ? null : Timestamp.from(started),
                 finished == null ? null : Timestamp.from(finished));
-    }
-
-    /** Wraps the application's data source so that the statements of request threads are recorded. */
-    @TestConfiguration
-    static class CountingDataSource {
-
-        @Bean
-        static BeanPostProcessor countingDataSourcePostProcessor() {
-            return new BeanPostProcessor() {
-                @Override
-                public Object postProcessAfterInitialization(Object bean, String beanName) {
-                    if (!(bean instanceof DataSource ds) || Proxy.isProxyClass(bean.getClass())) {
-                        return bean;
-                    }
-                    return Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {DataSource.class},
-                            (proxy, method, args) -> {
-                                Object result = invoke(ds, method, args);
-                                return result instanceof Connection c ? countingConnection(c) : result;
-                            });
-                }
-            };
-        }
-
-        private static Connection countingConnection(Connection delegate) {
-            InvocationHandler handler = (proxy, method, args) -> {
-                String name = method.getName();
-                if (counting && Thread.currentThread().getName().startsWith("tomcat-handler-")
-                        && (name.equals("prepareStatement") || name.equals("prepareCall") || name.equals("createStatement"))) {
-                    STATEMENTS.add(name + (args != null && args.length > 0 ? " " + args[0] : ""));
-                }
-                return invoke(delegate, method, args);
-            };
-            return (Connection) Proxy.newProxyInstance(CountingDataSource.class.getClassLoader(),
-                    new Class<?>[] {Connection.class}, handler);
-        }
-
-        private static Object invoke(Object target, Method method, Object[] args) throws Throwable {
-            try {
-                return method.invoke(target, args);
-            } catch (InvocationTargetException e) {
-                throw e.getCause();
-            }
-        }
     }
 }
