@@ -23,7 +23,7 @@ body,
 }
 
 body {
-  background: #f3f6f8;
+  background: var(--ant-color-bg-layout);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -129,7 +129,7 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 0 24px !important;
-  border-bottom: 1px solid #e3e8ec;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
   position: sticky;
   top: var(--banner-h);
   z-index: 10;
@@ -203,7 +203,7 @@ body {
 
 .back-link {
   font-size: 13px;
-  color: #5b6b78;
+  color: var(--ant-color-text-tertiary);
 }
 
 .back-link--dark {
@@ -225,7 +225,7 @@ body {
   gap: 8px;
   margin-top: 12px;
   padding: 8px 12px;
-  border: 1px solid #d9e2e8;
+  border: 1px solid var(--ant-color-border-secondary);
   border-radius: 6px;
   background: #f8fafb;
 }
@@ -246,7 +246,7 @@ body {
 .field-label {
   display: block;
   font-size: 12px;
-  color: #6b7c88;
+  color: var(--ant-color-text-tertiary);
   margin: 8px 0 4px;
 }
 
@@ -254,7 +254,7 @@ body {
 .about-page {
   min-height: 100vh;
   padding-top: var(--banner-h);
-  background: #f3f6f8;
+  background: var(--ant-color-bg-layout);
 }
 
 .about-skip {
@@ -263,7 +263,7 @@ body {
   top: calc(var(--banner-h) + 8px);
   z-index: 1001;
   padding: 8px 12px;
-  background: #fff;
+  background: var(--ant-color-bg-container);
   transform: translateY(-300%);
 }
 
@@ -279,8 +279,8 @@ body {
   gap: 8px 16px;
   min-height: 56px;
   padding: 8px 24px;
-  background: #fff;
-  border-bottom: 1px solid #e5e9ed;
+  background: var(--ant-color-bg-container);
+  border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
 .about-page__brand {
@@ -360,9 +360,9 @@ body {
   gap: 10px;
   align-items: flex-start;
   padding: 12px 16px;
-  border-left: 4px solid #b45309;
-  background: #fff7ed;
-  color: #7c2d12;
+  border-left: 4px solid var(--ant-color-warning);
+  background: var(--ant-color-warning-bg);
+  color: var(--ant-color-warning);
 }
 
 .about-note p {
@@ -372,7 +372,7 @@ body {
 .about-card {
   margin: 0 0 16px;
   padding: 16px 20px;
-  background: #fff;
+  background: var(--ant-color-bg-container);
   border-radius: 8px;
 }
 
@@ -395,7 +395,7 @@ body {
 .about-dl dt {
   font-size: 13px;
   font-weight: 600;
-  color: #475569;
+  color: var(--ant-color-text-secondary);
 }
 
 .about-dl dd {
@@ -448,7 +448,7 @@ body {
 .source-quote__label {
   font-size: 13px;
   font-weight: 600;
-  color: #475569;
+  color: var(--ant-color-text-secondary);
 }
 
 .source-quote__text {
@@ -485,7 +485,7 @@ body {
   max-width: 760px;
   margin: 0 auto;
   padding: 0 24px 32px;
-  color: #475569;
+  color: var(--ant-color-text-secondary);
   font-size: 14px;
 }
 
@@ -498,7 +498,7 @@ body {
 .login-page__about {
   margin-top: 16px;
   padding-top: 12px;
-  border-top: 1px dashed #d9e2e8;
+  border-top: 1px dashed var(--ant-color-border-secondary);
   text-align: center;
 }
 
@@ -515,7 +515,7 @@ body {
 .login-page {
   min-height: 100vh;
   padding-top: var(--banner-h);
-  background: #f3f6f8;
+  background: var(--ant-color-bg-layout);
 }
 
 .login-page__body {
@@ -585,7 +585,7 @@ body {
 .demo-accounts {
   margin-top: 24px;
   padding-top: 16px;
-  border-top: 1px dashed #d9e2e8;
+  border-top: 1px dashed var(--ant-color-border-secondary);
 }
 
 .demo-accounts__list {
@@ -599,9 +599,9 @@ body {
   justify-content: space-between;
   width: 100%;
   padding: 8px 12px;
-  border: 1px solid #d9e2e8;
+  border: 1px solid var(--ant-color-border-secondary);
   border-radius: 6px;
-  background: #fff;
+  background: var(--ant-color-bg-container);
   cursor: pointer;
   font: inherit;
   transition:
@@ -643,7 +643,7 @@ body {
 .spacing-fields {
   margin: 12px 0 0;
   padding: 12px 16px 4px;
-  border: 1px solid #d9e2e8;
+  border: 1px solid var(--ant-color-border-secondary);
   border-radius: 6px;
   min-width: 0;
 }
@@ -717,7 +717,7 @@ body {
   aspect-ratio: 4 / 3;
   object-fit: contain;
   background: #000;
-  color: #5b6b78;
+  color: var(--ant-color-text-tertiary);
   font-size: 40px;
 }
 
@@ -792,7 +792,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #5b6b78;
+  color: var(--ant-color-text-tertiary);
   font-size: 32px;
 }
 
@@ -2266,7 +2266,7 @@ body {
   justify-content: space-between;
   gap: 8px;
   padding: 4px 0;
-  border-bottom: 1px solid #f0f3f5;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
 .count-list li:last-child {
@@ -2276,7 +2276,7 @@ body {
 /* ---------- Account / administration ---------- */
 .password-policy {
   margin-bottom: 16px;
-  color: #4a5966;
+  color: var(--ant-color-text-secondary);
 }
 
 .password-policy ul {
