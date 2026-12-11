@@ -2566,12 +2566,13 @@ body {
   height: 100%;
 }
 
-/* On a narrow screen the tables in the cards give up some cell padding so their columns wrap
-   to the card before the table has to scroll. */
+/* On a narrow screen the tables in the cards take the smallest cell padding so their columns wrap
+   to the card before the table has to scroll. The selector is long on purpose: it has to outrank
+   antd's own padding for small tables. */
 @media (max-width: 767px) {
-  .dashboard-panel .ant-table-thead > tr > th,
-  .dashboard-panel .ant-table-tbody > tr > td {
-    padding-inline: var(--ant-padding-xs);
+  .dashboard-panel .ant-table-wrapper .ant-table.ant-table-small .ant-table-thead > tr > th,
+  .dashboard-panel .ant-table-wrapper .ant-table.ant-table-small .ant-table-tbody > tr > td {
+    padding-inline: var(--ant-padding-xxs);
   }
 }
 
