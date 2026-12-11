@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 
 import com.medimg.support.IntegrationTest;
 
+import tools.jackson.databind.JsonNode;
+
 /** RESEARCHER is read-only: it can browse cases, studies and predictions but not change anything. */
 class ResearcherAccessIT extends IntegrationTest {
 
@@ -37,6 +39,17 @@ class ResearcherAccessIT extends IntegrationTest {
         assertThat(study.status()).isEqualTo(200);
         assertThat(study.body().get("series").get(0).get("imageUrl").asString()).isNotBlank();
         assertThat(study.body().get("series").get(0).get("thumbnailUrl").asString()).isNotBlank();
+        // the case carries the thumbnail the study page signs and the run just queued, to a researcher as to a doctor
+        JsonNode caseDetail = get("/patients/" + patientId, researcher).body();
+        assertThat(caseDetail.get("lastAiRun").get("status").asString()).isEqualTo("QUEUED");
+        assertThat(caseDetail.get("latestStudy").get("modality").asString()).isEqualTo(study.body().get("modality").asString());
+        assertThat(location(caseDetail.get("latestStudy").get("thumbnailUrl").asString()))
+                .isEqualTo(location(study.body().get("series").get(0).get("thumbnailUrl").asString()));
+        JsonNode listed = get("/patients?q=" + caseDetail.get("code").asString(), researcher).body().get("content").get(0);
+        assertThat(listed.get("latestStudy").get("modality")).isEqualTo(caseDetail.get("latestStudy").get("modality"));
+        assertThat(location(listed.get("latestStudy").get("thumbnailUrl").asString()))
+                .isEqualTo(location(caseDetail.get("latestStudy").get("thumbnailUrl").asString()));
+        assertThat(listed.get("lastAiRun")).isEqualTo(caseDetail.get("lastAiRun"));
         assertThat(get("/models", researcher).status()).isEqualTo(200);
         assertThat(get("/studies/" + studyId + "/predictions", researcher).status()).isEqualTo(200);
         assertThat(get("/predictions/" + jobId, researcher).status()).isEqualTo(200);
@@ -60,5 +73,11 @@ class ResearcherAccessIT extends IntegrationTest {
                 .header("Authorization", "Bearer " + researcher).build(), HttpResponse.BodyHandlers.ofString());
         assertThat(events.statusCode()).isEqualTo(200);
         assertThat(events.body()).contains("event:failed").contains("CANCELLED");
+    }
+
+    /** Host and path of a signed URL: the signature differs from one request to the next. */
+    private static String location(String url) {
+        URI u = URI.create(url);
+        return u.getHost() + ":" + u.getPort() + u.getPath();
     }
 }
