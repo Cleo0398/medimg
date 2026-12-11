@@ -1,6 +1,7 @@
 import axios, { AxiosHeaders, isAxiosError, type InternalAxiosRequestConfig } from 'axios';
-import { useAuthStore } from '@/features/auth/authStore';
+import { applyStoredSession, readStoredSession, useAuthStore } from '@/features/auth/authStore';
 import { isPasswordChangeRequired, isSessionRevoked, parseBlobBody } from './problem';
+import { withRefreshLock } from './refreshLock';
 import type { TokenResponse } from './types';
 
 export const API_BASE = '/api/v1';
@@ -24,23 +25,35 @@ export class SessionExpiredError extends Error {
 
 let refreshInFlight: { refreshToken: string; promise: Promise<string> } | null = null;
 
-async function doRefresh(refreshToken: string): Promise<string> {
-  const isCurrentSession = () => useAuthStore.getState().refreshToken === refreshToken;
-  try {
-    const { data } = await authHttp.post<TokenResponse>('/auth/refresh', { refreshToken });
-    // Signed out (or in as someone else) while the refresh was in flight: keep that state.
-    if (!isCurrentSession()) throw new SessionExpiredError();
-    useAuthStore.getState().setSession(data);
-    return data.accessToken;
-  } catch (error) {
-    // The server answered (expired / revoked / rotated refresh token) → session over.
-    // A pure network error keeps the session so the user can retry once back online.
-    if (isAxiosError(error) && error.response) {
-      if (isCurrentSession()) useAuthStore.getState().expire();
-      throw new SessionExpiredError(error);
+/**
+ * Refreshes under the lock all tabs share. Once it is held, whatever another tab stored meanwhile
+ * is taken up first: its rotated token is the one the server will accept, and its sign-out or a
+ * different user's sign-in ends this refresh.
+ */
+function doRefresh(): Promise<string> {
+  return withRefreshLock(async () => {
+    const stored = readStoredSession();
+    const outcome = stored ? applyStoredSession(stored) : 'unchanged';
+    if (outcome === 'signed-out' || outcome === 'user-changed') throw new SessionExpiredError();
+    const refreshToken = useAuthStore.getState().refreshToken;
+    if (!refreshToken) throw new SessionExpiredError();
+    const isCurrentSession = () => useAuthStore.getState().refreshToken === refreshToken;
+    try {
+      const { data } = await authHttp.post<TokenResponse>('/auth/refresh', { refreshToken });
+      // Signed out (or in as someone else) while the refresh was in flight: keep that state.
+      if (!isCurrentSession()) throw new SessionExpiredError();
+      useAuthStore.getState().setSession(data);
+      return data.accessToken;
+    } catch (error) {
+      // The server answered (expired / revoked / rotated refresh token) → session over.
+      // A pure network error keeps the session so the user can retry once back online.
+      if (isAxiosError(error) && error.response) {
+        if (isCurrentSession()) useAuthStore.getState().expire();
+        throw new SessionExpiredError(error);
+      }
+      throw error;
     }
-    throw error;
-  }
+  });
 }
 
 /**
@@ -53,7 +66,7 @@ export function refreshAccessToken(): Promise<string> {
   const { refreshToken } = useAuthStore.getState();
   if (!refreshToken) return Promise.reject(new SessionExpiredError());
   if (refreshInFlight?.refreshToken !== refreshToken) {
-    const promise = doRefresh(refreshToken).finally(() => {
+    const promise = doRefresh().finally(() => {
       if (refreshInFlight?.promise === promise) refreshInFlight = null;
     });
     refreshInFlight = { refreshToken, promise };

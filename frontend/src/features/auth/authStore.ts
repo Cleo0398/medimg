@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import type { Role, TokenResponse, UserDto } from '@/api/types';
 
 /**
@@ -11,8 +11,10 @@ import type { Role, TokenResponse, UserDto } from '@/api/types';
  *   refresh token before the first API call (see `api/http.ts`).
  * - `refreshToken` (7 days, rotated on every refresh) and `user` are persisted to
  *   localStorage so the session survives reloads and new tabs.
- * - `sessionExpired`, `sessionRevoked` and `passwordChangedSignIn` (memory only) tell the login
- *   page why the user was sent back to it.
+ * - `sessionExpired`, `sessionRevoked`, `signedOutElsewhere` and `passwordChangedSignIn` (memory
+ *   only) tell the login page why the user was sent back to it.
+ * - Tabs share the persisted part: a rotated refresh token, a sign-out or another user's sign-in
+ *   written by one tab is picked up by the others (see `handleAuthStorageEvent`).
  */
 export interface AuthState {
   accessToken: string | null;
@@ -20,6 +22,7 @@ export interface AuthState {
   user: UserDto | null;
   sessionExpired: boolean;
   sessionRevoked: boolean;
+  signedOutElsewhere: boolean;
   passwordChangedSignIn: boolean;
   setSession: (tokens: TokenResponse) => void;
   /** Explicit logout. */
@@ -28,6 +31,8 @@ export interface AuthState {
   expire: () => void;
   /** The server ended the session (401 `session-revoked`: the account was locked). */
   revoke: () => void;
+  /** Another tab signed out: this tab follows, and says so. Nothing is written to storage. */
+  signOutElsewhere: () => void;
   /** An API answered 403 `password-change-required`: every route leads to the password page. */
   requirePasswordChange: () => void;
   /** `POST /me/password` succeeded. */
@@ -42,8 +47,32 @@ const SIGNED_OUT = { accessToken: null, refreshToken: null, user: null } as cons
 const NO_SIGN_OUT_REASON = {
   sessionExpired: false,
   sessionRevoked: false,
+  signedOutElsewhere: false,
   passwordChangedSignIn: false,
 } as const;
+
+/**
+ * While a change that came from another tab is applied, the store must not write it back: the
+ * other tab already stored it, and a second write could undo a newer one.
+ */
+let applyingFromStorage = false;
+
+function withoutPersisting(change: () => void): void {
+  applyingFromStorage = true;
+  try {
+    change();
+  } finally {
+    applyingFromStorage = false;
+  }
+}
+
+const authStorage: StateStorage = {
+  getItem: (name) => localStorage.getItem(name),
+  setItem: (name, value) => {
+    if (!applyingFromStorage) localStorage.setItem(name, value);
+  },
+  removeItem: (name) => localStorage.removeItem(name),
+};
 
 export const useAuthStore = create<AuthState>()(
   persist(
@@ -53,6 +82,7 @@ export const useAuthStore = create<AuthState>()(
       user: null,
       sessionExpired: false,
       sessionRevoked: false,
+      signedOutElsewhere: false,
       passwordChangedSignIn: false,
       setSession: (tokens) =>
         set({
@@ -64,6 +94,10 @@ export const useAuthStore = create<AuthState>()(
       clear: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON }),
       expire: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, sessionExpired: true }),
       revoke: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, sessionRevoked: true }),
+      signOutElsewhere: () =>
+        withoutPersisting(() =>
+          set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, signedOutElsewhere: true }),
+        ),
       requirePasswordChange: () =>
         set((s) =>
           s.user && !s.user.passwordChangeRequired
@@ -82,11 +116,86 @@ export const useAuthStore = create<AuthState>()(
     {
       name: AUTH_STORAGE_KEY,
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => authStorage),
       partialize: (state) => ({ refreshToken: state.refreshToken, user: state.user }),
     },
   ),
 );
+
+/** The persisted part of the session, as another tab wrote it. */
+export interface StoredSession {
+  refreshToken: string | null;
+  user: UserDto | null;
+}
+
+function parseStoredSession(raw: string | null): StoredSession | undefined {
+  if (raw === null) return { refreshToken: null, user: null };
+  try {
+    const state = (JSON.parse(raw) as { state?: Partial<StoredSession> | null }).state;
+    if (!state || typeof state !== 'object') return undefined;
+    return { refreshToken: state.refreshToken ?? null, user: state.user ?? null };
+  } catch {
+    return undefined;
+  }
+}
+
+/** What storage holds now; `undefined` when it holds no session record or cannot be read. */
+export function readStoredSession(): StoredSession | undefined {
+  try {
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    return raw === null ? undefined : parseStoredSession(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+const goToDashboard = () => window.location.assign('/');
+let userChanged: () => void = goToDashboard;
+
+/** Replaces what happens when another tab signs in as someone else; `null` restores the default. */
+export function setUserChangedHandler(handler: (() => void) | null): void {
+  userChanged = handler ?? goToDashboard;
+}
+
+export type StoredSessionOutcome = 'unchanged' | 'adopted' | 'signed-out' | 'user-changed';
+
+/**
+ * Brings this tab in line with what another tab stored:
+ * - a rotated token (or a changed profile of the same user) is adopted, and the in-memory access
+ *   token stays, because it remains valid after its refresh token rotates;
+ * - a sign-out signs this tab out too, with a notice;
+ * - another user's sign-in reloads the page at the dashboard, so the old user's screen never
+ *   runs under the new user's token. Storage is left as that tab wrote it.
+ */
+export function applyStoredSession(stored: StoredSession): StoredSessionOutcome {
+  const current = useAuthStore.getState();
+  if (stored.refreshToken === null) {
+    if (current.refreshToken === null && current.user === null) return 'unchanged';
+    current.signOutElsewhere();
+    return 'signed-out';
+  }
+  if (current.user && stored.user && current.user.id !== stored.user.id) {
+    userChanged();
+    return 'user-changed';
+  }
+  const sameUser = JSON.stringify(current.user) === JSON.stringify(stored.user);
+  if (stored.refreshToken === current.refreshToken && sameUser) return 'unchanged';
+  withoutPersisting(() =>
+    useAuthStore.setState({ refreshToken: stored.refreshToken, user: stored.user }),
+  );
+  return 'adopted';
+}
+
+/** `storage` events fire in the other tabs of the browser when one tab changes the session. */
+export function handleAuthStorageEvent(event: StorageEvent): void {
+  if (event.key !== null && event.key !== AUTH_STORAGE_KEY) return;
+  const stored = event.key === null ? parseStoredSession(null) : parseStoredSession(event.newValue);
+  if (stored) applyStoredSession(stored);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', handleAuthStorageEvent);
+}
 
 export const selectIsAuthenticated = (s: AuthState): boolean =>
   s.user !== null && s.refreshToken !== null;
