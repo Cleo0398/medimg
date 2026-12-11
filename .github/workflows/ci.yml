@@ -519,8 +519,8 @@ jobs:
       - run: npm run build
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
-      # The Japanese and Korean screens are measured in these tests, so the runner needs a font for each.
-      # Both lists are printed, and the step fails if either language has none.
+      # Japanese and Korean screens need a font of their own on the runner. Both lists are printed,
+      # and the step fails if either language has none.
       - name: CJK fonts present
         run: |
           echo "ja:"; fc-list :lang=ja family
@@ -626,8 +626,8 @@ jobs:
       - name: Install Playwright
         working-directory: frontend
         run: npm ci && npx playwright install --with-deps chromium
-      # The Japanese and Korean screens are measured in these tests, so the runner needs a font for each.
-      # Both lists are printed, and the step fails if either language has none.
+      # Japanese and Korean screens need a font of their own on the runner. Both lists are printed,
+      # and the step fails if either language has none.
       - name: CJK fonts present
         run: |
           echo "ja:"; fc-list :lang=ja family
