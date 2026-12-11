@@ -14,6 +14,7 @@ import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
 import { useRefreshBudget } from '@/features/viewer/lib/useRefreshBudget';
 import { useMediaQuery } from '@/shared/lib/useMediaQuery';
+import { CaseCode } from './CaseCode';
 import { CasesEmpty } from './CasesEmpty';
 import { CasesSkeleton } from './CasesSkeleton';
 import { LastAiRunCell } from './LastAiRunCell';
@@ -109,7 +110,7 @@ export default function CasesListPage() {
     {
       title: t('cases.columns.code'),
       dataIndex: 'code',
-      width: compact ? 156 : 140,
+      width: compact ? 156 : 160,
       render: (code: string, record) => (
         <>
           <Link
@@ -118,7 +119,7 @@ export default function CasesListPage() {
             className="cases-table__code"
             onClick={(e) => e.stopPropagation()}
           >
-            <Typography.Text strong>{code}</Typography.Text>
+            <CaseCode code={code} />
           </Link>
           {!noteColumn && record.note && (
             <Typography.Text

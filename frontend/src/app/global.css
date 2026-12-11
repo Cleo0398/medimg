@@ -775,6 +775,10 @@ body {
 
 .cases-table__code {
   display: block;
+}
+
+/* Only the compact band is too narrow for the whole code; there it stays on one line. */
+.cases-table--compact .cases-table__code {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -932,9 +936,6 @@ body {
     flex-wrap: wrap;
     align-items: center;
     gap: 2px var(--ant-padding-xs);
-  }
-  .cases-table__code {
-    white-space: normal;
   }
   .cases-table__clamp {
     display: -webkit-box;

@@ -456,6 +456,8 @@ for (const lang of ['en', 'vi'] as const) {
 
 const OTHER_PATIENT_ID = '59595959-5959-4959-8959-595959595959';
 const EMPTY_PATIENT_ID = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
+const SEEDED_CODE = 'SAMPLE-CXR-00000045_000';
+const SEEDED_PATIENT_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const LONG_NOTE =
   'Dry cough for two weeks, no fever, no weight loss, follow-up chest film requested by the family doctor';
 
@@ -494,6 +496,14 @@ async function mockCases(page: Page, lang: Lang) {
       note: null,
       studyCount: 0,
       latestStudy: null,
+      lastAiRun: null,
+    },
+    {
+      ...base,
+      id: SEEDED_PATIENT_ID,
+      code: SEEDED_CODE,
+      note: 'Chest film, frontal view',
+      latestStudy: { modality: 'DX', bodyPart: 'CHEST', thumbnailUrl: null },
       lastAiRun: null,
     },
   ];
@@ -566,6 +576,29 @@ for (const lang of ['en', 'vi'] as const) {
     await expect(
       page.getByRole('columnheader', { name: lang === 'en' ? 'Note' : 'Ghi chú' }),
     ).toBeVisible();
+  });
+
+  test(`the cases list shows a long seeded code in full at 1280 px (${lang})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await mockCases(page, lang);
+    await page.goto('/cases');
+
+    const link = page.getByRole('link', { name: SEEDED_CODE });
+    await expect(link).toBeVisible();
+    const shown = await link.evaluate((el) => {
+      const cell = el.closest('td')!;
+      return {
+        text: (el as HTMLElement).innerText.replace(/\s+/g, ''),
+        overflowX: el.scrollWidth - el.clientWidth,
+        textOverflow: getComputedStyle(el).textOverflow,
+        cellHeight: cell.clientHeight,
+        linkHeight: el.getBoundingClientRect().height,
+      };
+    });
+    expect(shown.text).toBe(SEEDED_CODE);
+    expect(shown.overflowX).toBeLessThanOrEqual(0);
+    expect(shown.textOverflow).not.toBe('ellipsis');
+    expect(shown.cellHeight).toBeGreaterThanOrEqual(shown.linkHeight);
   });
 }
 

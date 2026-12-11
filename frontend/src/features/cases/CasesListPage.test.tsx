@@ -332,6 +332,18 @@ describe('CasesListPage layout', () => {
     expect(wrapper).toHaveClass('cases-table--compact');
   });
 
+  it('offers a break after every dash and underscore of a long code without changing its name', async () => {
+    const code = 'SAMPLE-CXR-00000045_000';
+    serveList({ ...withStudy, code });
+    renderList();
+
+    const link = await screen.findByRole('link', { name: code });
+    expect(link).toHaveTextContent(code);
+    expect(link.innerHTML.replace(/<\/?strong[^>]*>|<span[^>]*>|<\/span>/g, '')).toContain(
+      'SAMPLE-<wbr>CXR-<wbr>00000045_<wbr>000',
+    );
+  });
+
   it('keeps the full width columns from 1200 px', async () => {
     const restore = screenIs('(min-width: 1200px)');
     try {
