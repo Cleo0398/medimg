@@ -13,12 +13,20 @@ public interface StudyRepository extends JpaRepository<Study, UUID> {
 
     List<Study> findByPatientIdInOrderByCreatedAtDesc(Collection<UUID> patientIds);
 
-    @Query("select s.patientId as patientId, count(s) as total from Study s where s.patientId in :ids group by s.patientId")
-    List<PatientStudyCount> countByPatientIds(Collection<UUID> ids);
+    /** Every study of the given cases, newest first, without the columns a case list does not need. */
+    @Query("""
+            select s.id as id, s.patientId as patientId, s.modality as modality, s.bodyPart as bodyPart
+            from Study s where s.patientId in :patientIds order by s.createdAt desc, s.id
+            """)
+    List<StudySummary> summarizeByPatientIds(Collection<UUID> patientIds);
 
-    interface PatientStudyCount {
+    interface StudySummary {
+        UUID getId();
+
         UUID getPatientId();
 
-        long getTotal();
+        String getModality();
+
+        String getBodyPart();
     }
 }

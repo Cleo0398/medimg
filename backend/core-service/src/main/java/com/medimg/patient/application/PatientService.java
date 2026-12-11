@@ -2,8 +2,10 @@ package com.medimg.patient.application;
 
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.dao.DataIntegrityViolationException;
@@ -42,12 +44,14 @@ public class PatientService {
     }
 
     private final PatientRepository patients;
-    private final StudyCountPort studyCounts;
+    private final CaseStudiesPort caseStudies;
+    private final LastAiRunPort lastRuns;
     private final Clock clock;
 
-    PatientService(PatientRepository patients, StudyCountPort studyCounts, Clock clock) {
+    PatientService(PatientRepository patients, CaseStudiesPort caseStudies, LastAiRunPort lastRuns, Clock clock) {
         this.patients = patients;
-        this.studyCounts = studyCounts;
+        this.caseStudies = caseStudies;
+        this.lastRuns = lastRuns;
         this.clock = clock;
     }
 
@@ -55,15 +59,16 @@ public class PatientService {
     public PageResponse<PatientDto> search(String q, Pageable pageable) {
         String pattern = LikePatterns.contains(q);
         Page<Patient> page = pattern == null ? patients.findLive(pageable) : patients.search(pattern, pageable);
-        Map<UUID, Long> counts = studyCounts.countByPatient(page.map(Patient::getId).getContent());
-        return PageResponse.of(page, p -> toDto(p, counts.getOrDefault(p.getId(), 0L)));
+        // built by hand: PageResponse.of maps one element at a time and cannot take a batch mapper
+        return new PageResponse<>(toDtos(page.getContent()), page.getNumber(), page.getSize(), page.getTotalElements(),
+                page.getTotalPages());
     }
 
     @Transactional(readOnly = true)
     @Audited(action = "PATIENT_VIEW", resource = "PATIENT")
     public PatientDto get(UUID id) {
         Patient p = require(id);
-        return toDto(p, studyCounts.countByPatient(List.of(id)).getOrDefault(id, 0L));
+        return toDtos(List.of(p)).get(0);
     }
 
     @Transactional
@@ -76,7 +81,7 @@ public class PatientService {
         Patient p = new Patient(code, cmd.birthYear(), cmd.sex(), cmd.note(), CurrentUser.id(), clock.instant());
         try {
             // flush now so that a concurrent insert of the same code fails here and not at commit
-            return toDto(patients.saveAndFlush(p), 0);
+            return toDto(patients.saveAndFlush(p), null, null);
         } catch (DataIntegrityViolationException e) {
             throw duplicateCode(code);
         }
@@ -87,7 +92,7 @@ public class PatientService {
     public PatientDto update(UUID id, UpdatePatient cmd) {
         Patient p = require(id);
         p.update(cmd.birthYear(), cmd.sex(), cmd.note(), clock.instant());
-        return toDto(p, studyCounts.countByPatient(List.of(id)).getOrDefault(id, 0L));
+        return toDtos(List.of(p)).get(0);
     }
 
     @Transactional
@@ -102,7 +107,7 @@ public class PatientService {
         Patient p = require(id);
         p.markAsSample(new Sample(cmd.title().trim(), StringUtils.hasText(cmd.description()) ? cmd.description().trim() : null,
                 cmd.source().trim()), clock.instant());
-        return toDto(p, studyCounts.countByPatient(List.of(id)).getOrDefault(id, 0L));
+        return toDtos(List.of(p)).get(0);
     }
 
     @Transactional
@@ -114,9 +119,7 @@ public class PatientService {
     /** The sample cases, by title. */
     @Transactional(readOnly = true)
     public List<PatientDto> listSamples() {
-        List<Patient> samples = patients.findSamples();
-        Map<UUID, Long> counts = studyCounts.countByPatient(samples.stream().map(Patient::getId).toList());
-        return samples.stream().map(p -> toDto(p, counts.getOrDefault(p.getId(), 0L))).toList();
+        return toDtos(patients.findSamples());
     }
 
     /** For other modules, e.g. the header of a report; not audited as a view of the case. */
@@ -159,9 +162,32 @@ public class PatientService {
         return ApiException.conflict("Case code " + code + " already exists");
     }
 
-    private static PatientDto toDto(Patient p, long studyCount) {
+    /** Looks the studies and runs of all the cases up at once, so the queries do not grow with the number of cases. */
+    private List<PatientDto> toDtos(List<Patient> list) {
+        if (list.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, CaseStudiesPort.CaseStudies> studies = caseStudies.summarize(list.stream().map(Patient::getId).toList());
+        List<UUID> studyIds = studies.values().stream().flatMap(c -> c.studyIds().stream()).toList();
+        Map<UUID, LastAiRunPort.LastRun> runs = studyIds.isEmpty() ? Map.of() : lastRuns.latestByStudies(studyIds);
+        return list.stream().map(p -> toDto(p, studies.get(p.getId()), runs)).toList();
+    }
+
+    private static PatientDto toDto(Patient p, CaseStudiesPort.CaseStudies studies, Map<UUID, LastAiRunPort.LastRun> runs) {
         Sample sample = p.getSample();
-        return new PatientDto(p.getId(), p.getCode(), p.getBirthYear(), p.getSex(), p.getNote(), studyCount, p.getCreatedAt(),
-                sample == null ? null : new PatientDto.Sample(sample.title(), sample.description(), sample.source()));
+        PatientDto.LatestStudy latest = null;
+        PatientDto.LastAiRun lastRun = null;
+        long count = 0;
+        if (studies != null) {
+            count = studies.count();
+            CaseStudiesPort.LatestStudy l = studies.latest();
+            latest = l == null ? null : new PatientDto.LatestStudy(l.modality(), l.bodyPart(), l.thumbnailUrl());
+            lastRun = studies.studyIds().stream().map(runs::get).filter(Objects::nonNull)
+                    .max(Comparator.comparing(LastAiRunPort.LastRun::queuedAt))
+                    .map(r -> new PatientDto.LastAiRun(r.status(), r.at())).orElse(null);
+        }
+        return new PatientDto(p.getId(), p.getCode(), p.getBirthYear(), p.getSex(), p.getNote(), count, p.getCreatedAt(),
+                sample == null ? null : new PatientDto.Sample(sample.title(), sample.description(), sample.source()),
+                latest, lastRun);
     }
 }

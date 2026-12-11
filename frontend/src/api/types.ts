@@ -96,6 +96,23 @@ export interface PatientDto {
   createdAt: IsoDateTime;
   /** Set when an admin marked the case as a sample case; null otherwise. */
   sample: SampleInfo | null;
+  /** The newest study; null for a case without studies. */
+  latestStudy?: CaseLatestStudy | null;
+  /** The most recently queued AI job of the case; null when none was run. */
+  lastAiRun?: CaseLastAiRun | null;
+}
+
+export interface CaseLatestStudy {
+  modality: string | null;
+  bodyPart: string | null;
+  /** A signed, time-limited URL; null when the study's first series has no thumbnail. */
+  thumbnailUrl: string | null;
+}
+
+export interface CaseLastAiRun {
+  status: PredictionStatus;
+  /** When the job finished, else started, else was queued. */
+  at: IsoDateTime;
 }
 
 export interface CreatePatientRequest {
