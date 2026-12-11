@@ -797,7 +797,10 @@ body {
 
 .cases-table__clamp {
   display: block;
+  overflow: hidden;
   overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .last-ai-run {
@@ -941,7 +944,8 @@ body {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
-    overflow: hidden;
+    text-overflow: clip;
+    white-space: normal;
   }
 }
 
