@@ -196,7 +196,9 @@ test('sample gallery opens an image stack, drawn over its data range with the sp
   await expect(page.getByText('Soft tissue', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('tab', { name: '3D' })).toHaveCount(0);
   await expect(
-    page.getByText('Slice spacing assumed to be 1 mm – measurements are not accurate.'),
+    page.getByRole('alert').filter({
+      hasText: 'Slice spacing assumed to be 1 mm – measurements are not accurate.',
+    }),
   ).toBeVisible();
   for (const orientation of ['axial', 'coronal', 'sagittal']) {
     const view = page.getByTestId(`mpr-${orientation}`);
