@@ -355,6 +355,27 @@ describe('X-ray toolbar', () => {
     expect(within(toolbar).queryByRole('button', { name: 'More tools' })).not.toBeInTheDocument();
   });
 
+  it('draws reset as an undo arrow, in the toolbar and in the More menu', async () => {
+    size = stubToolbarSize(800, { inline: 700, more: 400 });
+    const user = userEvent.setup();
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    expect(
+      within(toolbar).getByRole('button', { name: 'Reset' }).querySelector('.anticon-undo'),
+    ).not.toBeNull();
+
+    size.resize(500);
+    await user.click(within(toolbar).getByRole('button', { name: 'More tools' }));
+    const menu = await screen.findByRole('menu');
+    expect(
+      within(menu)
+        .getByRole('menuitem', { name: /Reset$/ })
+        .querySelector('.anticon-undo'),
+    ).not.toBeNull();
+  });
+
   it('moves the view actions into a More tools menu when the row overflows', async () => {
     size = stubToolbarSize(500, { inline: 700, more: 400 });
     const user = userEvent.setup();

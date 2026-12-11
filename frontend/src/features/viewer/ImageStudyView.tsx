@@ -2,7 +2,7 @@ import {
   BulbOutlined,
   CameraOutlined,
   DragOutlined,
-  ExpandOutlined,
+  UndoOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
   ZoomInOutlined,
@@ -216,7 +216,7 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
                 },
                 {
                   key: 'reset',
-                  icon: <ExpandOutlined />,
+                  icon: <UndoOutlined />,
                   label: t('viewer.reset'),
                   onClick: () => viewerRef.current?.reset(),
                 },
@@ -233,7 +233,7 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
               <AnnotationVisibilityToggle visible={notes.visible} onToggle={toggleAnnotations} />
               <Tooltip title={t('viewer.reset')}>
                 <Button
-                  icon={<ExpandOutlined />}
+                  icon={<UndoOutlined />}
                   aria-label={t('viewer.reset')}
                   onClick={() => viewerRef.current?.reset()}
                 />

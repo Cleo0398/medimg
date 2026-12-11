@@ -5,7 +5,7 @@ import {
   CheckOutlined,
   ColumnWidthOutlined,
   DragOutlined,
-  ExpandOutlined,
+  UndoOutlined,
   ReloadOutlined,
   WarningOutlined,
   ZoomInOutlined,
@@ -398,7 +398,7 @@ export function MprView({
                 : []),
               {
                 key: 'reset',
-                icon: <ExpandOutlined />,
+                icon: <UndoOutlined />,
                 label: t('viewer.reset'),
                 disabled: !ready,
                 onClick: reset,
@@ -440,7 +440,7 @@ export function MprView({
               ))}
             <Tooltip title={t('viewer.reset')}>
               <Button
-                icon={<ExpandOutlined />}
+                icon={<UndoOutlined />}
                 aria-label={t('viewer.reset')}
                 disabled={!ready}
                 onClick={reset}

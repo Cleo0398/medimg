@@ -406,6 +406,27 @@ describe('VolumeStudyView toolbar', () => {
     expect(within(toolbar).queryByRole('radio', { name: 'Bone' })).not.toBeInTheDocument();
   });
 
+  it('draws reset as an undo arrow, in the toolbar and in the More menu', async () => {
+    const user = userEvent.setup();
+    size = stubToolbarSize(900, { inline: 760, compact: 650, more: 400 });
+    serve();
+    await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(
+      within(toolbar).getByRole('button', { name: 'Reset' }).querySelector('.anticon-undo'),
+    ).not.toBeNull();
+
+    size.resize(500);
+    await user.click(within(toolbar).getByRole('button', { name: 'More tools' }));
+    const menu = await screen.findByRole('menu');
+    expect(
+      within(menu)
+        .getByRole('menuitem', { name: /Reset$/ })
+        .querySelector('.anticon-undo'),
+    ).not.toBeNull();
+  });
+
   it('moves the presets and reset into a More tools menu when the row is narrow', async () => {
     const user = userEvent.setup();
     size = stubToolbarSize(500, { inline: 760, compact: 650, more: 400 });
