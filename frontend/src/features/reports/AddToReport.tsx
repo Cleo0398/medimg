@@ -1,4 +1,4 @@
-import { FileImageOutlined, FileTextOutlined } from '@ant-design/icons';
+import { FileAddOutlined, FileTextOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { App, Button, Input, Modal, Tooltip, Typography } from 'antd';
 import { useEffect, useState } from 'react';
@@ -19,6 +19,7 @@ export function ReportLink({ studyId, iconOnly = false }: { studyId: Uuid; iconO
   return (
     <Tooltip title={t('reports.open')}>
       <Button
+        size="small"
         icon={<FileTextOutlined />}
         aria-label={t('reports.open')}
         onClick={() => void navigate(`/studies/${studyId}/report`)}
@@ -132,7 +133,8 @@ export function AddToReportButton({
     <>
       <Tooltip title={t(iconOnly ? 'reports.addImage.button' : 'reports.addImage.tooltip')}>
         <Button
-          icon={<FileImageOutlined />}
+          size="small"
+          icon={<FileAddOutlined />}
           aria-label={iconOnly ? t('reports.addImage.button') : undefined}
           loading={capturing}
           disabled={disabled}

@@ -1,5 +1,6 @@
+import { InfoCircleOutlined, WarningOutlined } from '@ant-design/icons';
 import { Alert, Badge, Empty, Grid, Tabs, Tag, Tooltip } from 'antd';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { hasHounsfieldUnits, type PredictionDto, type SeriesDto } from '@/api/types';
 import { AiPanel } from '@/features/ai/AiPanel';
@@ -154,18 +155,43 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
   const barRef = useRef<HTMLDivElement>(null);
   const bar = useToolbarMode(barRef, { resetKey: i18n.language, ladder: BAR_LADDER });
   const barLevel = narrow ? 'wrap' : bar.level;
+  const spacingId = useId();
+  const assumed = Boolean(series?.spacingAssumed);
+  const spacingText = series?.spacing ? formatSpacing(series.spacing, 2, i18n.language) : '';
   const info = (
     <span className="volume-tabs__info">
       <Tag color="blue">{study.modality}</Tag>
       {hasText(study.bodyPart) && <Tag>{study.bodyPart}</Tag>}
-      {series?.dims && <Tag>{series.dims.join('×')}</Tag>}
-      {series?.spacing && (
-        <Tooltip title={series.spacingAssumed ? t('viewer.spacingAssumed') : undefined}>
-          <Tag color={series.spacingAssumed ? 'warning' : undefined}>
-            {formatSpacing(series.spacing, 2, i18n.language)}
-            {series.spacingAssumed && ` (${t('viewer.spacingAssumedTag')})`}
-          </Tag>
-        </Tooltip>
+      {series?.dims && series.spacing ? (
+        <>
+          <Tooltip
+            title={
+              <>
+                {spacingText}
+                {assumed && (
+                  <>
+                    <br />
+                    {t('viewer.spacingAssumed')}
+                  </>
+                )}
+              </>
+            }
+          >
+            <Tag
+              tabIndex={0}
+              aria-describedby={spacingId}
+              color={assumed ? 'warning' : undefined}
+              icon={assumed ? <WarningOutlined /> : <InfoCircleOutlined />}
+            >
+              {series.dims.join('×')}
+            </Tag>
+          </Tooltip>
+          <span id={spacingId} className="sr-only">
+            {assumed ? `${spacingText}. ${t('viewer.spacingAssumed')}` : spacingText}
+          </span>
+        </>
+      ) : (
+        series?.dims && <Tag>{series.dims.join('×')}</Tag>
       )}
     </span>
   );

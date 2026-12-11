@@ -86,8 +86,9 @@ describe('VolumeStudyView viewer bar', () => {
     useWorkspaceStore.getState().resetWorkspace();
     restore = useWideScreen();
   });
-  afterEach(() => {
+  afterEach(async () => {
     restore();
+    await i18n.changeLanguage('en');
   });
 
   const follows = (a: Element, b: Element) =>
@@ -115,6 +116,69 @@ describe('VolumeStudyView viewer bar', () => {
     expect(
       bar.querySelector('.ant-tabs-nav-operations:not(.ant-tabs-nav-operations-hidden)'),
     ).toBeNull();
+  });
+
+  const dimsTag = (bar: HTMLElement) =>
+    within(bar).getByText('512×512×220').closest<HTMLElement>('.ant-tag')!;
+  const describedBy = (tag: HTMLElement) =>
+    document.getElementById(tag.getAttribute('aria-describedby') ?? '');
+
+  it('keeps the spacing out of the bar: the dims tag carries it as a focusable description', async () => {
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const tag = dimsTag(bar);
+    expect(tag).toHaveAttribute('tabindex', '0');
+    expect(describedBy(tag)).toHaveTextContent('0.78 × 0.78 × 1.50 mm');
+    for (const other of Array.from(bar.querySelectorAll('.ant-tag'))) {
+      expect(other.textContent).not.toMatch(/0\.78/);
+    }
+    expect(tag.querySelector('.anticon-info-circle')).not.toBeNull();
+    expect(within(bar).getByText('ABDOMEN')).toBeVisible();
+
+    await user.hover(tag);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('0.78 × 0.78 × 1.50 mm');
+  });
+
+  it('writes the spacing with a comma in Vietnamese', async () => {
+    await i18n.changeLanguage('vi');
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    expect(describedBy(dimsTag(bar))).toHaveTextContent('0,78 × 0,78 × 1,50 mm');
+  });
+
+  it('shows an assumed spacing as a warning without hovering', async () => {
+    const [first] = ctStudy.series;
+    if (!first) throw new Error('fixture without a series');
+    const assumed = { ...ctStudy, series: [{ ...first, spacingAssumed: true }] };
+    serve();
+    server.use(mock.get(`${API}/studies/${ctStudy.id}`, () => HttpResponse.json(assumed)));
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const tag = dimsTag(bar);
+    expect(tag).toHaveClass('ant-tag-warning');
+    expect(tag.querySelector('.anticon-warning')).not.toBeNull();
+    expect(tag.querySelector('.anticon-info-circle')).toBeNull();
+    expect(describedBy(tag)).toHaveTextContent('0.78 × 0.78 × 1.50 mm');
+    expect(describedBy(tag)).toHaveTextContent('Slice spacing assumed to be 1 mm');
+  });
+
+  it('draws the report actions as small buttons with a file-add and a file-text icon', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const add = await within(bar).findByRole('button', { name: /Add to report/ });
+    const open = within(bar).getByRole('button', { name: 'Open report' });
+    expect(add).toHaveClass('ant-btn-sm');
+    expect(open).toHaveClass('ant-btn-sm');
+    expect(add.querySelector('.anticon-file-add')).not.toBeNull();
+    expect(open.querySelector('.anticon-file-text')).not.toBeNull();
   });
 
   it('turns the report actions into icons before the bar wraps', async () => {
