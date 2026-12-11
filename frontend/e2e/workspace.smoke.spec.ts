@@ -437,17 +437,48 @@ async function boxOf(page: Page, selector: string) {
 
 test.describe('CT report buttons with the panel open', () => {
   for (const lang of ['en', 'vi'] as const) {
-    test(`show their text at 1280 x 800 (${lang})`, async ({ page }) => {
+    test(`stay on one row at 1280 x 800, ${lang === 'en' ? 'labelled' : 'labelled or as named icons'} (${lang})`, async ({
+      page,
+    }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await OPEN_VIEWER.ct(page, lang);
 
       const bar = page.locator('.viewer-bar').first();
       const add = bar.getByRole('button', { name: /(Add to report|Thêm vào báo cáo)$/ });
-      await expect(add).toBeVisible();
-      await expect(add).toContainText(lang === 'en' ? 'Add to report' : 'Thêm vào báo cáo');
       const open = bar.getByRole('button', { name: /(Open report|Mở báo cáo)$/ });
+      await expect(add).toBeVisible();
       await expect(open).toBeVisible();
-      await expect(open).toContainText(lang === 'en' ? 'Report' : 'Báo cáo');
+
+      const addText = lang === 'en' ? 'Add to report' : 'Thêm vào báo cáo';
+      const openText = lang === 'en' ? 'Report' : 'Báo cáo';
+      if (lang === 'en') {
+        await expect(add).toContainText(addText);
+        await expect(open).toContainText(openText);
+      } else {
+        // Vietnamese is the longest copy: the labels, or the same two buttons as named icons.
+        const labelled = ((await add.textContent()) ?? '').includes(addText);
+        if (labelled) {
+          await expect(add).toContainText(addText);
+          await expect(open).toContainText(openText);
+        } else {
+          await expect(add).toHaveAccessibleName(/Thêm vào báo cáo$/);
+          await expect(open).toHaveAccessibleName(/Mở báo cáo$/);
+          await expect(add.locator('.anticon-file-add')).toHaveCount(1);
+          await expect(open.locator('.anticon-file-text')).toHaveCount(1);
+        }
+      }
+
+      // One row, nothing wrapped or cut off.
+      expect((await bar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
+      expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const tops = await bar
+        .locator(':scope > *')
+        .evaluateAll((items) =>
+          items
+            .filter((item) => item.getBoundingClientRect().width > 0)
+            .map((item) => Math.round(item.getBoundingClientRect().top)),
+        );
+      expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(12);
     });
   }
 });
