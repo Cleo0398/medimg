@@ -65,6 +65,11 @@ export function PresignedThumbnail({
           aria-label={label}
         >
           <span aria-hidden="true">{placeholder.modality}</span>
+          {placeholder.bodyPart && (
+            <span aria-hidden="true" className={`${className}__part`}>
+              {placeholder.bodyPart}
+            </span>
+          )}
         </div>
       );
     }

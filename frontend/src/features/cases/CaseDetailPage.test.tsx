@@ -4,7 +4,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { PredictionDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import i18n from '@/i18n';
-import { donePrediction, doctor, patient, prediction, study, tokens } from '@/test/fixtures';
+import { formatDateTime } from '@/shared/lib/format';
+import type { PatientDto, StudyDto, UserDto } from '@/api/types';
+import {
+  admin,
+  donePrediction,
+  doctor,
+  patient,
+  prediction,
+  researcher,
+  study,
+  tokens,
+} from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import CaseDetailPage from './CaseDetailPage';
@@ -110,5 +121,131 @@ describe('top finding on the case page', () => {
     renderCase([donePrediction], false);
 
     expect(await screen.findByText('Cardiomegaly · score 0.87')).not.toHaveAttribute('tabindex');
+  });
+});
+
+const CASE_NOTE = 'Dry cough for two weeks, no fever.';
+const fullCase: PatientDto = {
+  ...patient,
+  note: CASE_NOTE,
+  studyCount: 2,
+  latestStudy: { modality: 'CR', bodyPart: 'CHEST', thumbnailUrl: null },
+  lastAiRun: { status: 'DONE', at: '2026-11-25T15:10:00Z' },
+};
+const ctStudy: StudyDto = {
+  ...study,
+  inputType: 'NIFTI',
+  modality: 'CT',
+  bodyPart: 'ABDOMEN',
+  series: study.series.map((x) => ({ ...x, thumbnailUrl: '' })),
+};
+
+function renderFullCase(user: UserDto, p: PatientDto = fullCase, studies: StudyDto[] = [study]) {
+  useAuthStore.getState().setSession(tokens('acc', 'ref', user));
+  server.use(
+    mock.get(`${API}/patients/${p.id}`, () => HttpResponse.json(p)),
+    mock.get(`${API}/patients/${p.id}/studies`, () => HttpResponse.json(studies)),
+    mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+  );
+  renderWithProviders(<CaseDetailPage />, {
+    route: `/cases/${p.id}`,
+    path: '/cases/:caseId',
+  });
+}
+
+describe('case summary', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('is one named section with the facts and the note, in place of the information card', async () => {
+    renderFullCase(doctor);
+
+    await screen.findByRole('heading', { name: fullCase.code });
+    const summary = screen.getByRole('region', { name: 'Case information' });
+    expect(summary.tagName).toBe('SECTION');
+    for (const [label, value] of [
+      ['Birth year', '1970'],
+      ['Sex', 'Male'],
+      ['Studies', '2'],
+      ['Last AI run', 'Done'],
+      ['Created', formatDateTime(fullCase.createdAt, 'en')],
+      ['Note', CASE_NOTE],
+    ] as const) {
+      const fact = within(summary).getByText(label).closest<HTMLElement>('.case-summary__fact')!;
+      expect(fact.querySelector('dd')).toHaveTextContent(value);
+    }
+    expect(document.querySelector('.ant-card-head-title')).toBeNull();
+    expect(document.querySelector('.ant-descriptions')).toBeNull();
+  });
+
+  it('says when no AI ran and keeps the dash for a missing note', async () => {
+    renderFullCase(doctor, { ...fullCase, note: null, lastAiRun: null });
+
+    await screen.findByRole('heading', { name: fullCase.code });
+    const summary = screen.getByRole('region', { name: 'Case information' });
+    expect(within(summary).getByText('No AI run yet')).toBeInTheDocument();
+    expect(
+      within(summary).getByText('—', { selector: '.case-summary__note *' }),
+    ).toBeInTheDocument();
+  });
+
+  it('is written in Vietnamese', async () => {
+    await i18n.changeLanguage('vi');
+    renderFullCase(doctor);
+
+    await screen.findByRole('heading', { name: fullCase.code });
+    const summary = screen.getByRole('region', { name: 'Thông tin ca' });
+    expect(within(summary).getByText('Lần chạy AI gần nhất')).toBeInTheDocument();
+    expect(within(summary).getByText('Hoàn tất')).toBeInTheDocument();
+  });
+});
+
+describe('case page buttons', () => {
+  const primaries = () => Array.from(document.querySelectorAll('.ant-btn-primary'));
+
+  it('has the upload button as its only primary button for a doctor', async () => {
+    renderFullCase(doctor);
+
+    await screen.findByRole('region', { name: 'Case information' });
+    await screen.findByRole('button', { name: /Open viewer/ });
+    expect(primaries()).toHaveLength(1);
+    expect(primaries()[0]).toHaveTextContent('Upload image');
+    expect(screen.getByRole('button', { name: /Open viewer/ })).not.toHaveClass('ant-btn-primary');
+  });
+
+  it('offers no upload to a researcher', async () => {
+    renderFullCase(researcher);
+
+    await screen.findByRole('region', { name: 'Case information' });
+    expect(primaries()).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /Upload image/ })).not.toBeInTheDocument();
+  });
+
+  it('puts mark as sample in the sample section as a secondary button, for an admin only', async () => {
+    renderFullCase(admin);
+
+    const mark = await screen.findByRole('button', { name: /Mark as sample/ });
+    expect(mark).not.toHaveClass('ant-btn-primary');
+    expect(mark.closest('.ant-card')).toHaveTextContent('Sample case');
+    expect(primaries()).toHaveLength(1);
+    expect(primaries()[0]).toHaveTextContent('Upload image');
+  });
+
+  it('names a study picture by its modality alone when the body part is empty', async () => {
+    renderFullCase(doctor, fullCase, [{ ...study, bodyPart: '' }]);
+
+    const card = (await screen.findByRole('button', { name: /Open viewer/ })).closest('.ant-card')!;
+    expect((card as HTMLElement).querySelector('img')).toHaveAttribute('alt', 'CR');
+  });
+
+  it('shows the dark tile with the modality for a study without a picture', async () => {
+    renderFullCase(doctor, fullCase, [ctStudy]);
+
+    const card = (await screen.findByRole('button', { name: /Open viewer/ })).closest('.ant-card')!;
+    const tile = within(card as HTMLElement).getByRole('img', { name: 'CT ABDOMEN' });
+    expect(tile).toHaveClass('study-card__thumb--modality');
+    expect(tile).toHaveTextContent('CT');
+    expect(tile).toHaveTextContent('ABDOMEN');
   });
 });

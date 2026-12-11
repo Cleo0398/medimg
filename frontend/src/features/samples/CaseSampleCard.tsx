@@ -87,7 +87,6 @@ export function CaseSampleCard({ patient }: { patient: PatientDto }) {
           <Space wrap>
             <Button
               size="small"
-              type={sample ? 'default' : 'primary'}
               icon={sample ? <EditOutlined /> : <StarOutlined />}
               onClick={() => setEditing(true)}
             >

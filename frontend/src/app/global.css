@@ -945,6 +945,60 @@ body {
 }
 
 /* ---------- Case detail ---------- */
+.case-summary {
+  margin-bottom: var(--ant-padding);
+  padding: var(--ant-padding) calc(var(--ant-size-unit) * 5);
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: var(--ant-border-radius-lg);
+  background: var(--ant-color-bg-container);
+  box-shadow: var(--ant-box-shadow-tertiary);
+}
+
+.case-summary dl,
+.case-summary dd {
+  margin: 0;
+}
+
+.case-summary__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ant-padding-sm) var(--ant-padding-lg);
+}
+
+.case-summary__fact {
+  min-width: 0;
+}
+
+.case-summary__label {
+  color: var(--ant-color-text-secondary);
+  font-size: var(--ant-font-size-sm);
+  line-height: 20px;
+}
+
+.case-summary__value {
+  font-weight: 600;
+}
+
+.case-summary__note {
+  margin-top: var(--ant-padding-sm);
+  padding-top: var(--ant-padding-sm);
+  border-top: 1px solid var(--ant-color-border-secondary);
+}
+
+.case-summary__note .case-summary__value {
+  font-weight: 400;
+  overflow-wrap: normal;
+}
+
+@media (max-width: 575px) {
+  .case-summary__facts {
+    gap: var(--ant-padding-sm);
+  }
+  .case-summary__fact {
+    flex: 1 1 calc(50% - var(--ant-padding-xs));
+  }
+}
+
 /* The picture of a case or study: never cropped, and a named tile when there is none. */
 .case-thumb {
   display: block;
@@ -976,6 +1030,10 @@ body {
 
 .case-thumb--no-study .anticon {
   font-size: var(--ant-font-size-heading-4);
+}
+
+.case-thumb__part {
+  display: none;
 }
 
 .case-thumb--modality {
@@ -1015,12 +1073,30 @@ body {
   height: 160px;
   object-fit: contain;
   background: #000;
-  border-radius: 6px;
+  border-radius: var(--ant-border-radius);
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--ant-color-text-tertiary);
   font-size: 32px;
+}
+
+.study-card__thumb--modality {
+  flex-direction: column;
+  border: 0;
+  border-radius: var(--ant-border-radius);
+  background: var(--viewer-panel);
+  color: var(--viewer-text);
+  font-size: calc(var(--ant-size-unit) * 7);
+  font-weight: 600;
+  line-height: 36px;
+}
+
+.study-card__thumb__part {
+  display: block;
+  font-size: var(--ant-font-size-sm);
+  font-weight: 400;
+  line-height: 20px;
 }
 
 .study-card__meta {
