@@ -81,29 +81,31 @@ export function DailyChart({ daily }: DailyChartProps) {
           </LineChart>
         </ResponsiveContainer>
       </div>
-      <table className="sr-only">
-        <caption>{t('dashboard.tableCaption', { title })}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{t('dashboard.daily.date')}</th>
-            {series.map((s) => (
-              <th scope="col" key={s.key}>
-                {s.name}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {daily.map((d) => (
-            <tr key={d.date}>
-              <th scope="row">{formatDay(d.date, lang, 'medium')}</th>
-              <td>{formatNumber(d.cases, lang)}</td>
-              <td>{formatNumber(d.jobs, lang)}</td>
-              <td>{formatNumber(d.failedJobs, lang)}</td>
+      <div className="sr-only">
+        <table>
+          <caption>{t('dashboard.tableCaption', { title })}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t('dashboard.daily.date')}</th>
+              {series.map((s) => (
+                <th scope="col" key={s.key}>
+                  {s.name}
+                </th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {daily.map((d) => (
+              <tr key={d.date}>
+                <th scope="row">{formatDay(d.date, lang, 'medium')}</th>
+                <td>{formatNumber(d.cases, lang)}</td>
+                <td>{formatNumber(d.jobs, lang)}</td>
+                <td>{formatNumber(d.failedJobs, lang)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }
@@ -176,23 +178,25 @@ export function LabelChart({ labels }: LabelChartProps) {
           </BarChart>
         </ResponsiveContainer>
       </div>
-      <table className="sr-only">
-        <caption>{t('dashboard.tableCaption', { title })}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{t('dashboard.labels.label')}</th>
-            <th scope="col">{t('dashboard.labels.accepted')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((l) => (
-            <tr key={l.label}>
-              <th scope="row">{l.model ? `${l.name}. ${l.model}` : l.name}</th>
-              <td>{formatNumber(l.accepted, lang)}</td>
+      <div className="sr-only">
+        <table>
+          <caption>{t('dashboard.tableCaption', { title })}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t('dashboard.labels.label')}</th>
+              <th scope="col">{t('dashboard.labels.accepted')}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((l) => (
+              <tr key={l.label}>
+                <th scope="row">{l.model ? `${l.name}. ${l.model}` : l.name}</th>
+                <td>{formatNumber(l.accepted, lang)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }

@@ -339,6 +339,22 @@ test('admin creates a user who must change the temporary password, then locks th
   await expect(page.getByTestId('label-chart').getByText('Left kidney')).toBeVisible();
   await page.screenshot({ path: path.join(SCREENSHOTS, 'dashboard.png'), fullPage: true });
 
+  // The page never scrolls sideways, including the chart data tables kept for screen readers.
+  for (const width of [1440, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    // The charts resize a frame later, so wait for the page to settle.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          ),
+        { message: `dashboard at ${width}` },
+      )
+      .toBe(0);
+  }
+  await page.setViewportSize({ width: 1600, height: 900 });
+
   // ---- create a user: the temporary password is shown once ----
   await page.getByRole('menuitem', { name: /Users/ }).click();
   await expect(page).toHaveURL(/\/admin\/users$/);
