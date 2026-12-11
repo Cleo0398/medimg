@@ -1,7 +1,7 @@
 import { PictureOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { hasText } from '@/features/viewer/lib/hasText';
+import { hasText } from '@/shared/lib/hasText';
 
 /** What shows where there is no picture: a case without studies, or a study's modality. */
 export type ThumbnailPlaceholder = 'noStudy' | { modality: string | null; bodyPart: string | null };

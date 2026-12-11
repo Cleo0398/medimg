@@ -38,7 +38,7 @@ import { AiPanelAside } from './components/PanelHandle';
 import { SeriesSidebar } from './components/SeriesSidebar';
 import { ToolbarGroup } from './components/ToolbarGroup';
 import { ViewerBar } from './components/ViewerBar';
-import { hasText } from './lib/hasText';
+import { hasText } from '@/shared/lib/hasText';
 import { toolOption } from './lib/toolOption';
 import { BAR_LADDER } from './toolbarMode';
 import type { RefreshBudget } from './lib/useRefreshBudget';

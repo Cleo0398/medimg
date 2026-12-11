@@ -17,7 +17,7 @@ import { CaseSampleCard } from '@/features/samples/CaseSampleCard';
 import { PausedNote } from '@/features/workers/PausedNote';
 import { PresignedThumbnail } from '@/shared/components/PresignedThumbnail';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
-import { hasText } from '@/features/viewer/lib/hasText';
+import { hasText } from '@/shared/lib/hasText';
 import { formatDateTime } from '@/shared/lib/format';
 import { CaseSummary } from './CaseSummary';
 
