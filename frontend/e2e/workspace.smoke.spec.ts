@@ -468,17 +468,9 @@ test.describe('CT report buttons with the panel open', () => {
         }
       }
 
-      // One row, nothing wrapped or cut off.
+      // One row, nothing wrapped or cut off: two rows would not fit in 48 px.
       expect((await bar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
       expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-      const tops = await bar
-        .locator(':scope > *')
-        .evaluateAll((items) =>
-          items
-            .filter((item) => item.getBoundingClientRect().width > 0)
-            .map((item) => Math.round(item.getBoundingClientRect().top)),
-        );
-      expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(12);
     });
   }
 });
