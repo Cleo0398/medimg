@@ -27,6 +27,7 @@ function sentencesWith(language: string, word: string): string[] {
 describe('safety texts', () => {
   it('are word for word in ja', () => {
     const messages = new Map(flatten(BUNDLES.ja));
+    expect(SAFETY_TEXTS).toHaveLength(2);
     for (const { key, ja } of SAFETY_TEXTS) {
       expect(messages.get(key), key).toBe(ja);
     }

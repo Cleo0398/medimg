@@ -9,43 +9,47 @@ export interface GlossaryEntry {
   ja: string;
   /** Written when the Korean copy is. */
   ko?: string;
-  /** The public list or society the term was checked against, or "kept international: <reason>". */
+  /**
+   * The public list or society the term was checked against, where one was; otherwise where the
+   * term comes from, or "kept international: <reason>".
+   */
   source: string;
 }
 
-const LABEL_TABLE = 'fixed by the label table; consistent with usual Japanese chest radiology';
-const PLANE = 'fixed by the label table';
+const LABEL =
+  'the term usually used for this chest X-ray finding label in Japanese chest radiology; not checked against a published list';
+const PLANE = 'standard Japanese name of the imaging plane; not checked against a published list';
 const STANDARD = 'standard Japanese clinical term; not checked against a published list';
 const ANATOMICAL = 'Japanese Association of Anatomists, 解剖学用語; not checked entry by entry';
 
 /** The 18 labels of the X-ray model. */
 export const FINDING_LABELS: readonly GlossaryEntry[] = [
-  { key: 'findingLabels.Atelectasis', ja: '無気肺', source: LABEL_TABLE },
+  { key: 'findingLabels.Atelectasis', ja: '無気肺', source: LABEL },
   {
     key: 'findingLabels.Consolidation',
     ja: 'コンソリデーション',
     source:
       'kept international: the word Japanese chest radiology uses; 浸潤影 is already the name of Infiltration, so it cannot be reused',
   },
-  { key: 'findingLabels.Infiltration', ja: '浸潤影', source: LABEL_TABLE },
-  { key: 'findingLabels.Pneumothorax', ja: '気胸', source: LABEL_TABLE },
-  { key: 'findingLabels.Edema', ja: '肺水腫', source: LABEL_TABLE },
-  { key: 'findingLabels.Emphysema', ja: '肺気腫', source: LABEL_TABLE },
-  { key: 'findingLabels.Fibrosis', ja: '肺線維症', source: LABEL_TABLE },
-  { key: 'findingLabels.Effusion', ja: '胸水', source: LABEL_TABLE },
-  { key: 'findingLabels.Pneumonia', ja: '肺炎', source: LABEL_TABLE },
-  { key: 'findingLabels.Pleural_Thickening', ja: '胸膜肥厚', source: LABEL_TABLE },
-  { key: 'findingLabels.Cardiomegaly', ja: '心拡大', source: LABEL_TABLE },
-  { key: 'findingLabels.Nodule', ja: '結節影', source: LABEL_TABLE },
-  { key: 'findingLabels.Mass', ja: '腫瘤影', source: LABEL_TABLE },
-  { key: 'findingLabels.Hernia', ja: '横隔膜ヘルニア', source: LABEL_TABLE },
-  { key: 'findingLabels.Lung Lesion', ja: '肺病変', source: LABEL_TABLE },
-  { key: 'findingLabels.Fracture', ja: '骨折', source: LABEL_TABLE },
-  { key: 'findingLabels.Lung Opacity', ja: '肺野陰影', source: LABEL_TABLE },
+  { key: 'findingLabels.Infiltration', ja: '浸潤影', source: LABEL },
+  { key: 'findingLabels.Pneumothorax', ja: '気胸', source: LABEL },
+  { key: 'findingLabels.Edema', ja: '肺水腫', source: LABEL },
+  { key: 'findingLabels.Emphysema', ja: '肺気腫', source: LABEL },
+  { key: 'findingLabels.Fibrosis', ja: '肺線維症', source: LABEL },
+  { key: 'findingLabels.Effusion', ja: '胸水', source: LABEL },
+  { key: 'findingLabels.Pneumonia', ja: '肺炎', source: LABEL },
+  { key: 'findingLabels.Pleural_Thickening', ja: '胸膜肥厚', source: LABEL },
+  { key: 'findingLabels.Cardiomegaly', ja: '心拡大', source: LABEL },
+  { key: 'findingLabels.Nodule', ja: '結節影', source: LABEL },
+  { key: 'findingLabels.Mass', ja: '腫瘤影', source: LABEL },
+  { key: 'findingLabels.Hernia', ja: '横隔膜ヘルニア', source: LABEL },
+  { key: 'findingLabels.Lung Lesion', ja: '肺病変', source: LABEL },
+  { key: 'findingLabels.Fracture', ja: '骨折', source: LABEL },
+  { key: 'findingLabels.Lung Opacity', ja: '肺野陰影', source: LABEL },
   {
     key: 'findingLabels.Enlarged Cardiomediastinum',
     ja: '心縦隔陰影拡大',
-    source: 'fixed by the label table; not an established single term',
+    source: 'a descriptive rendering of this chest X-ray finding label; not an established single term',
   },
 ];
 
