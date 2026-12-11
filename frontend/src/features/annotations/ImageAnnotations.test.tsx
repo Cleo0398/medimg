@@ -21,6 +21,7 @@ import {
   technician,
   tokens,
 } from '@/test/fixtures';
+import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import { findModal } from '@/test/modal';
@@ -178,6 +179,21 @@ describe('2D annotations in the viewer', () => {
       'aria-pressed',
       'true',
     );
+  });
+
+  it('writes the pixel spacing with the decimal sign of the language', async () => {
+    const calibrated: StudyDto = {
+      ...dicomXrayStudy,
+      series: dicomXrayStudy.series.map((s) => ({ ...s, pixelSpacing: [0.3, 0.3] })),
+    };
+    serve(calibrated, []);
+    await i18n.changeLanguage('vi');
+    try {
+      await open(calibrated);
+      expect(screen.getByTestId('pixel-spacing')).toHaveTextContent('0,300 × 0,300 mm');
+    } finally {
+      await i18n.changeLanguage('en');
+    }
   });
 
   it('measures a length in mm on a DICOM X-ray with pixel spacing', async () => {

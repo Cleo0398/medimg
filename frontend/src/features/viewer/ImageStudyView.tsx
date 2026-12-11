@@ -25,7 +25,7 @@ import { useCan } from '@/features/auth/permissions';
 import { useWorkspaceStore } from '@/features/layout/workspaceStore';
 import { AddToReportButton, ReportLink } from '@/features/reports/AddToReport';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
-import { downloadBlob } from '@/shared/lib/format';
+import { downloadBlob, formatSpacing } from '@/shared/lib/format';
 import {
   ImageViewer2D,
   type ImageViewerHandle,
@@ -163,7 +163,7 @@ export function ImageStudyView({ study, refetchStudy, refreshBudget }: StudyView
                   data-testid="pixel-spacing"
                 >
                   {series?.pixelSpacing
-                    ? `${series.pixelSpacing.map((v) => v.toFixed(3)).join(' × ')} mm`
+                    ? formatSpacing(series.pixelSpacing, 3, i18n.language)
                     : t('viewer.pixelsOnly')}
                 </Tag>
               </Tooltip>

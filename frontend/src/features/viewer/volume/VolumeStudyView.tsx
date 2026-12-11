@@ -15,7 +15,7 @@ import { useCan } from '@/features/auth/permissions';
 import { useWorkspaceStore } from '@/features/layout/workspaceStore';
 import { AddToReportButton, ReportLink } from '@/features/reports/AddToReport';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
-import { formatPoint } from '@/shared/lib/format';
+import { formatPoint, formatSpacing } from '@/shared/lib/format';
 import { AiPanelAside } from '../components/PanelHandle';
 import { SeriesSidebar } from '../components/SeriesSidebar';
 import { ViewerBarLead } from '../components/ViewerBar';
@@ -162,7 +162,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
       {series?.spacing && (
         <Tooltip title={series.spacingAssumed ? t('viewer.spacingAssumed') : undefined}>
           <Tag color={series.spacingAssumed ? 'warning' : undefined}>
-            {series.spacing.map((v) => v.toFixed(2)).join(' × ')} mm
+            {formatSpacing(series.spacing, 2, i18n.language)}
             {series.spacingAssumed && ` (${t('viewer.spacingAssumedTag')})`}
           </Tag>
         </Tooltip>
