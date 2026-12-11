@@ -402,7 +402,6 @@ export const en: Messages = {
     backToCase: 'Back to case',
     webglRequired: 'This browser cannot display 3D images (WebGL 2 is required).',
     spacingAssumed: 'Slice spacing assumed to be 1 mm – measurements are not accurate.',
-    spacingAssumedTag: 'assumed',
     tabs: {
       mpr: 'MPR',
       mesh: '3D',
