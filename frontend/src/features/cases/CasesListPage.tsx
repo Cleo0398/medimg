@@ -175,7 +175,11 @@ export default function CasesListPage() {
             dataIndex: 'note',
             ellipsis: true,
             onCell: labelled(t('cases.columns.note')),
-            render: (v: string | null) => <span className="cases-table__clamp">{v ?? ''}</span>,
+            render: (v: string | null) => (
+              <span className="cases-table__clamp" title={v ?? undefined}>
+                {v ?? ''}
+              </span>
+            ),
           },
         ]
       : []),

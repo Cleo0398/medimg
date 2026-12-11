@@ -227,6 +227,7 @@ describe('CasesListPage note', () => {
       expect(noteCopies()).toHaveLength(1);
       expect(noteCopies()[0]!.closest('td')).not.toBe(within(row).getByRole('link').closest('td'));
       expect(screen.getByRole('columnheader', { name: 'Note' })).toBeInTheDocument();
+      expect(noteCopies()[0]).toHaveAttribute('title', NOTE);
     } finally {
       restore();
     }

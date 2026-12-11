@@ -576,6 +576,10 @@ for (const lang of ['en', 'vi'] as const) {
     await expect(
       page.getByRole('columnheader', { name: lang === 'en' ? 'Note' : 'Ghi chú' }),
     ).toBeVisible();
+    const note = row.locator('.cases-table__clamp');
+    expect(await note.evaluate((el) => getComputedStyle(el).textOverflow)).toBe('ellipsis');
+    expect(await note.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect(note).toHaveAttribute('title', LONG_NOTE);
   });
 
   test(`the cases list shows a long seeded code in full at 1280 px (${lang})`, async ({ page }) => {
