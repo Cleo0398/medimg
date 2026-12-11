@@ -10,7 +10,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import {
   createCase,
   signInToDashboard,
@@ -391,6 +391,116 @@ test('vi screens at 1440 and 1280', async ({ browser }) => {
     await viPage.setViewportSize({ width: 1440, height: 900 });
     await shot(viPage, 'vi-ct-mpr-1440', viProblems, {}, reviewDir);
     expect(viProblems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+/** A browser context in Vietnamese with the doctor signed in, for the review pictures. */
+async function viDoctorContext(browser: Browser): Promise<BrowserContext> {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1,
+    locale: 'vi-VN',
+    timezoneId: 'Asia/Ho_Chi_Minh',
+    colorScheme: 'light',
+    reducedMotion: 'reduce',
+  });
+  await context.addInitScript(() => localStorage.setItem('medimg.lang', 'vi'));
+  return context;
+}
+
+async function signInVi(page: Page): Promise<void> {
+  await page.goto('/login');
+  await page.getByLabel('Tên đăng nhập', { exact: true }).fill('doctor');
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(tourPassword());
+  await page.getByRole('button', { name: 'Đăng nhập' }).click();
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 });
+}
+
+const REVIEW_SIZES = [
+  { width: 1440, height: 900 },
+  { width: 1280, height: 800 },
+  { width: 768, height: 900 },
+  { width: 320, height: 720 },
+] as const;
+
+test('vi cases list, case page and dashboard', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const context = await viDoctorContext(browser);
+  const page = await context.newPage();
+  const problems = watchForErrors(page);
+  try {
+    reviewDir();
+    await signInVi(page);
+
+    // The cases list with the seeded samples, at the four review widths.
+    for (const size of REVIEW_SIZES) {
+      await page.setViewportSize(size);
+      await page.goto('/cases');
+      await expect(page.getByRole('link', { name: XRAY_CODE })).toBeVisible({ timeout: 30_000 });
+      await shot(
+        page,
+        `vi-cases-${size.width}`,
+        problems,
+        { fullPage: size.width <= 768 },
+        reviewDir,
+      );
+    }
+
+    // A search that matches nothing.
+    for (const size of REVIEW_SIZES) {
+      await page.setViewportSize(size);
+      await page.goto('/cases?q=khong-co-ca-nao-ten-nhu-vay');
+      await expect(page.getByRole('button', { name: 'Xoá tìm kiếm' })).toBeVisible();
+      await shot(page, `vi-cases-no-match-${size.width}`, problems, {}, reviewDir);
+    }
+
+    // The dashboard.
+    for (const size of REVIEW_SIZES.slice(0, 2)) {
+      await page.setViewportSize(size);
+      await page.goto('/dashboard');
+      await expect(page.locator('.stat-card')).toHaveCount(5);
+      await expect(page.getByTestId('daily-chart')).toBeVisible({ timeout: 30_000 });
+      await shot(page, `vi-dashboard-${size.width}`, problems, { fullPage: true }, reviewDir);
+    }
+
+    // The case page of the X-ray sample.
+    for (const size of [REVIEW_SIZES[0], REVIEW_SIZES[3]]) {
+      await page.setViewportSize(size);
+      await page.goto(`/cases?q=${XRAY_CODE}`);
+      await page.getByRole('link', { name: XRAY_CODE }).click();
+      await expect(page.getByRole('region', { name: 'Thông tin ca' })).toBeVisible();
+      await expect(page.locator('.study-card')).toBeVisible({ timeout: 30_000 });
+      await shot(page, `vi-case-page-${size.width}`, problems, { fullPage: true }, reviewDir);
+    }
+    expect(problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('vi cases list with no cases at all', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const context = await viDoctorContext(browser);
+  // Only this review picture needs a list with no cases; the stack always has its samples.
+  await context.route(/\/api\/v1\/patients(\?.*)?$/, (route) =>
+    route.fulfill({
+      json: { content: [], page: 0, size: 10, totalElements: 0, totalPages: 0 },
+    }),
+  );
+  const page = await context.newPage();
+  const problems = watchForErrors(page);
+  try {
+    reviewDir();
+    await signInVi(page);
+    for (const size of [REVIEW_SIZES[0], REVIEW_SIZES[3]]) {
+      await page.setViewportSize(size);
+      await page.goto('/cases');
+      await expect(page.getByText('Chưa có ca nào')).toBeVisible();
+      await shot(page, `vi-cases-empty-${size.width}`, problems, {}, reviewDir);
+    }
+    expect(problems).toEqual([]);
   } finally {
     await context.close();
   }
