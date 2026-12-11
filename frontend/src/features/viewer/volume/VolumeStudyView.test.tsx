@@ -151,6 +151,20 @@ describe('VolumeStudyView viewer bar', () => {
     expect(describedBy(dimsTag(bar))).toHaveTextContent('0,78 × 0,78 × 1,50 mm');
   });
 
+  it('describes the tag by its spacing and keeps the icon out of the accessibility tree', async () => {
+    await i18n.changeLanguage('vi');
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const tag = dimsTag(bar);
+    expect(tag).toHaveAccessibleDescription(/0,78 × 0,78 × 1,50 mm/);
+    const icon = tag.querySelector('.anticon-info-circle')!;
+    expect(icon).toHaveAttribute('aria-hidden', 'true');
+    expect(icon).not.toHaveAttribute('aria-label');
+    expect(within(bar).queryByLabelText('info-circle')).toBeNull();
+  });
+
   it('shows an assumed spacing as a warning without hovering', async () => {
     const [first] = ctStudy.series;
     if (!first) throw new Error('fixture without a series');

@@ -181,7 +181,13 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
               tabIndex={0}
               aria-describedby={spacingId}
               color={assumed ? 'warning' : undefined}
-              icon={assumed ? <WarningOutlined /> : <InfoCircleOutlined />}
+              icon={
+                assumed ? (
+                  <WarningOutlined aria-hidden aria-label={undefined} />
+                ) : (
+                  <InfoCircleOutlined aria-hidden aria-label={undefined} />
+                )
+              }
             >
               {series.dims.join('×')}
             </Tag>
