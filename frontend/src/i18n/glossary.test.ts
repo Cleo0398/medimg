@@ -12,8 +12,16 @@ describe('glossary', () => {
     expect(GLOSSARY.filter((entry) => entry.source.trim() === '')).toEqual([]);
   });
 
-  it('has a Japanese and a Korean text for every entry', () => {
-    expect(GLOSSARY.filter((entry) => entry.ja.trim() === '' || entry.ko.trim() === '')).toEqual(
+  it('has a Japanese text for every entry, and a Korean one wherever it is written', () => {
+    expect(GLOSSARY.filter((entry) => entry.ja.trim() === '')).toEqual([]);
+    expect(GLOSSARY.filter((entry) => entry.ko !== undefined && entry.ko.trim() === '')).toEqual(
+      [],
+    );
+  });
+
+  it('has a Korean text for every entry once a Korean bundle exists', () => {
+    if (!('ko' in BUNDLES)) return;
+    expect(GLOSSARY.filter((entry) => entry.ko === undefined).map((entry) => entry.key)).toEqual(
       [],
     );
   });
@@ -22,7 +30,9 @@ describe('glossary', () => {
     if (language !== 'ja' && language !== 'ko') continue;
     it(`is kept to by the ${language} messages`, () => {
       const texts = new Map(flatten(messages));
-      const drifted = GLOSSARY.filter((entry) => texts.get(entry.key) !== entry[language]);
+      const drifted = GLOSSARY.filter(
+        (entry) => entry[language] !== undefined && texts.get(entry.key) !== entry[language],
+      );
       expect(drifted.map((entry) => entry.key)).toEqual([]);
     });
   }

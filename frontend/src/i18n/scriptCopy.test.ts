@@ -13,7 +13,34 @@ const SCRIPTS: Readonly<Record<string, RegExp>> = {
  * the test until it is translated or listed here.
  */
 export const SAME_AS_EN: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  ja: {},
+  ja: {
+    'common.appName': 'product name',
+    'common.none': 'a dash',
+    'caseDetail.volume': 'a dimension count and the digits of a size',
+    'caseDetail.inputTypes.NIFTI': 'file format name',
+    'viewer.tabs.mpr': 'international abbreviation (multiplanar reformat)',
+    'viewer.tabs.mesh': 'a dimension count',
+    'viewer.mpr.window': 'W and L, the window width and level shown on every viewer',
+    'review.aiLabel': 'AI and a placeholder',
+    'annotations.sd': 'international abbreviation (standard deviation)',
+    'reports.templates.CT': 'modality code',
+    'reports.languages.en': 'the language name written in that language',
+    'reports.keyImages.count': 'two numbers',
+    'reports.versionShort': 'a version number',
+    'admin.resources.cpu': 'international abbreviation',
+  },
+  ko: {},
+};
+
+/**
+ * Messages that carry no Japanese or Korean script and differ from English, per language, each
+ * with the reason.
+ */
+const OTHER_SCRIPT: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  ja: {
+    'reports.languages.vi': 'the language name written in that language',
+    'admin.resources.memoryOf': 'two quantities with their units',
+  },
   ko: {},
 };
 
@@ -36,11 +63,12 @@ describe('writing system of the translated files', () => {
     const script = SCRIPTS[language];
     if (!script) continue;
     const allowed = SAME_AS_EN[language] ?? {};
+    const written = OTHER_SCRIPT[language] ?? {};
     const entries = flatten(messages);
 
     it(`writes every ${language} message in its own script unless it is listed`, () => {
       const untranslated = entries
-        .filter(([key, text]) => !script.test(text) && !(key in allowed))
+        .filter(([key, text]) => !script.test(text) && !(key in allowed) && !(key in written))
         .map(([key]) => key);
       expect(untranslated).toEqual([]);
     });
