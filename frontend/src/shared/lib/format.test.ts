@@ -7,6 +7,7 @@ import {
   formatRate,
   formatScore,
   formatSinceInZone,
+  formatSpacing,
 } from './format';
 
 describe('formatScore', () => {
@@ -97,5 +98,17 @@ describe('formatSinceInZone', () => {
   it('gives a dash for a missing or invalid time', () => {
     expect(formatSinceInZone(null, zone, 'en')).toBe('—');
     expect(formatSinceInZone('nope', zone, 'en')).toBe('—');
+  });
+});
+
+describe('formatSpacing', () => {
+  it('writes a voxel spacing with the decimal sign of the language', () => {
+    expect(formatSpacing([1.5, 1.5, 2.5], 2, 'vi')).toBe('1,50 × 1,50 × 2,50 mm');
+    expect(formatSpacing([1.5, 1.5, 2.5], 2, 'en')).toBe('1.50 × 1.50 × 2.50 mm');
+  });
+
+  it('writes a pixel spacing with three decimals', () => {
+    expect(formatSpacing([0.3, 0.3], 3, 'vi')).toBe('0,300 × 0,300 mm');
+    expect(formatSpacing([0.3, 0.3], 3, 'en')).toBe('0.300 × 0.300 mm');
   });
 });

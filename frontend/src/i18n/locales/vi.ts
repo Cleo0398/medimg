@@ -400,7 +400,6 @@ export const vi = {
     backToCase: 'Về ca bệnh',
     webglRequired: 'Trình duyệt này không hiển thị được ảnh 3D (cần WebGL 2).',
     spacingAssumed: 'Khoảng cách lát giả định 1 mm – số đo không chính xác.',
-    spacingAssumedTag: 'giả định',
     tabs: {
       mpr: 'MPR',
       mesh: '3D',

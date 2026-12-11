@@ -53,6 +53,15 @@ export function formatScore(value: number, language: string): string {
   }).format(cut);
 }
 
+/** A voxel or pixel spacing in millimetres, with the decimal sign of the language ("1,50 × 1,50 mm"). */
+export function formatSpacing(values: readonly number[], digits: number, language: string): string {
+  const format = new Intl.NumberFormat(numberLocale(language), {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return `${values.map((v) => format.format(v)).join(' × ')} mm`;
+}
+
 /** Volume in millilitres: one decimal under 10 ml, whole millilitres above ("1,520 ml"). */
 export function formatVolumeMl(ml: number, language: string): string {
   const digits = Math.abs(ml) < 10 ? 1 : 0;

@@ -300,6 +300,34 @@ describe('X-ray viewer bar fit', () => {
   });
 });
 
+describe('X-ray compact opacity slider', () => {
+  let size: ReturnType<typeof stubToolbarSize> | null = null;
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+  afterEach(async () => {
+    size?.restore();
+    size = null;
+    await i18n.changeLanguage('en');
+  });
+
+  it.each([
+    ['en', 'Heatmap opacity'],
+    ['vi', 'Độ mờ bản đồ nhiệt'],
+  ])('keeps its name when the label is hidden (%s)', async (language, name) => {
+    await i18n.changeLanguage(language);
+    size = stubToolbarSize(500, { inline: 700, more: 400 });
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    expect(toolbar).toHaveClass('viewer-toolbar--more');
+    expect(within(toolbar).queryByText(name)).not.toBeInTheDocument();
+    expect(within(toolbar).getByRole('slider', { name })).toBeInTheDocument();
+  });
+});
+
 describe('X-ray toolbar', () => {
   let size: ReturnType<typeof stubToolbarSize> | null = null;
   beforeEach(() => {
@@ -325,6 +353,27 @@ describe('X-ray toolbar', () => {
       expect(within(view).getByRole('button', { name })).toBeInTheDocument();
     }
     expect(within(toolbar).queryByRole('button', { name: 'More tools' })).not.toBeInTheDocument();
+  });
+
+  it('draws reset as an undo arrow, in the toolbar and in the More menu', async () => {
+    size = stubToolbarSize(800, { inline: 700, more: 400 });
+    const user = userEvent.setup();
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    expect(
+      within(toolbar).getByRole('button', { name: 'Reset' }).querySelector('.anticon-undo'),
+    ).not.toBeNull();
+
+    size.resize(500);
+    await user.click(within(toolbar).getByRole('button', { name: 'More tools' }));
+    const menu = await screen.findByRole('menu');
+    expect(
+      within(menu)
+        .getByRole('menuitem', { name: /Reset$/ })
+        .querySelector('.anticon-undo'),
+    ).not.toBeNull();
   });
 
   it('moves the view actions into a More tools menu when the row overflows', async () => {

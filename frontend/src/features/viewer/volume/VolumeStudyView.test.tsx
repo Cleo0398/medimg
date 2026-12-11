@@ -86,8 +86,9 @@ describe('VolumeStudyView viewer bar', () => {
     useWorkspaceStore.getState().resetWorkspace();
     restore = useWideScreen();
   });
-  afterEach(() => {
+  afterEach(async () => {
     restore();
+    await i18n.changeLanguage('en');
   });
 
   const follows = (a: Element, b: Element) =>
@@ -115,6 +116,105 @@ describe('VolumeStudyView viewer bar', () => {
     expect(
       bar.querySelector('.ant-tabs-nav-operations:not(.ant-tabs-nav-operations-hidden)'),
     ).toBeNull();
+  });
+
+  const dimsTag = (bar: HTMLElement) =>
+    within(bar).getByText('512×512×220').closest<HTMLElement>('.ant-tag')!;
+  const describedBy = (tag: HTMLElement) =>
+    document.getElementById(tag.getAttribute('aria-describedby') ?? '');
+
+  it('keeps the spacing out of the bar: the dims tag carries it as a focusable description', async () => {
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const tag = dimsTag(bar);
+    expect(tag).toHaveAttribute('tabindex', '0');
+    expect(describedBy(tag)).toHaveTextContent('0.78 × 0.78 × 1.50 mm');
+    for (const other of Array.from(bar.querySelectorAll('.ant-tag'))) {
+      expect(other.textContent).not.toMatch(/0\.78/);
+    }
+    expect(tag.querySelector('.anticon-info-circle')).not.toBeNull();
+    expect(within(bar).getByText('ABDOMEN')).toBeVisible();
+
+    await user.hover(tag);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('0.78 × 0.78 × 1.50 mm');
+  });
+
+  it('writes the spacing with a comma in Vietnamese', async () => {
+    await i18n.changeLanguage('vi');
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    expect(describedBy(dimsTag(bar))).toHaveTextContent('0,78 × 0,78 × 1,50 mm');
+  });
+
+  it('describes the tag by its spacing and keeps the icon out of the accessibility tree', async () => {
+    await i18n.changeLanguage('vi');
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const tag = dimsTag(bar);
+    expect(tag).toHaveAccessibleDescription(/0,78 × 0,78 × 1,50 mm/);
+    const icon = tag.querySelector('.anticon-info-circle')!;
+    expect(icon).toHaveAttribute('aria-hidden', 'true');
+    expect(icon).not.toHaveAttribute('aria-label');
+    expect(within(bar).queryByLabelText('info-circle')).toBeNull();
+  });
+
+  it('keeps the body part tag on the bar', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    expect(within(bar).getByText('ABDOMEN').closest('.ant-tag')).not.toBeNull();
+  });
+
+  it('shows the spacing as a tag of its own when the series has no dims', async () => {
+    const [first] = ctStudy.series;
+    if (!first) throw new Error('fixture without a series');
+    const { dims: _dims, ...noDims } = first;
+    const study = { ...ctStudy, series: [{ ...noDims, spacingAssumed: true }] };
+    serve();
+    server.use(mock.get(`${API}/studies/${ctStudy.id}`, () => HttpResponse.json(study)));
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const tag = within(bar).getByText('0.78 × 0.78 × 1.50 mm').closest('.ant-tag')!;
+    expect(tag).toHaveClass('ant-tag-warning');
+  });
+
+  it('shows an assumed spacing as a warning without hovering', async () => {
+    const [first] = ctStudy.series;
+    if (!first) throw new Error('fixture without a series');
+    const assumed = { ...ctStudy, series: [{ ...first, spacingAssumed: true }] };
+    serve();
+    server.use(mock.get(`${API}/studies/${ctStudy.id}`, () => HttpResponse.json(assumed)));
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const tag = dimsTag(bar);
+    expect(tag).toHaveClass('ant-tag-warning');
+    expect(tag.querySelector('.anticon-warning')).not.toBeNull();
+    expect(tag.querySelector('.anticon-info-circle')).toBeNull();
+    expect(describedBy(tag)).toHaveTextContent('0.78 × 0.78 × 1.50 mm');
+    expect(describedBy(tag)).toHaveTextContent('Slice spacing assumed to be 1 mm');
+  });
+
+  it('draws the report actions as small buttons with a file-add and a file-text icon', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const add = await within(bar).findByRole('button', { name: /Add to report/ });
+    const open = within(bar).getByRole('button', { name: 'Open report' });
+    expect(add).toHaveClass('ant-btn-sm');
+    expect(open).toHaveClass('ant-btn-sm');
+    expect(add.querySelector('.anticon-file-add')).not.toBeNull();
+    expect(open.querySelector('.anticon-file-text')).not.toBeNull();
   });
 
   it('turns the report actions into icons before the bar wraps', async () => {
@@ -246,6 +346,29 @@ describe('VolumeStudyView readouts and pane names', () => {
   });
 });
 
+describe('VolumeStudyView compact opacity slider', () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it.each([
+    ['en', 'Segmentation opacity'],
+    ['vi', 'Độ mờ phân đoạn'],
+  ])('is named by its aria-label, with no visible label (%s)', async (language, name) => {
+    await i18n.changeLanguage(language);
+    serve();
+    await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(within(toolbar).queryByText(name)).not.toBeInTheDocument();
+    expect(within(toolbar).getByRole('slider', { name })).toBeInTheDocument();
+  });
+});
+
 describe('VolumeStudyView toolbar', () => {
   let size: ReturnType<typeof stubToolbarSize> | null = null;
   beforeEach(() => {
@@ -317,6 +440,27 @@ describe('VolumeStudyView toolbar', () => {
     expect(toolbar).toHaveClass('viewer-toolbar--wrap');
     expect(within(toolbar).getByRole('combobox', { name: 'CT window presets' })).toBeVisible();
     expect(within(toolbar).queryByRole('radio', { name: 'Bone' })).not.toBeInTheDocument();
+  });
+
+  it('draws reset as an undo arrow, in the toolbar and in the More menu', async () => {
+    const user = userEvent.setup();
+    size = stubToolbarSize(900, { inline: 760, compact: 650, more: 400 });
+    serve();
+    await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(
+      within(toolbar).getByRole('button', { name: 'Reset' }).querySelector('.anticon-undo'),
+    ).not.toBeNull();
+
+    size.resize(500);
+    await user.click(within(toolbar).getByRole('button', { name: 'More tools' }));
+    const menu = await screen.findByRole('menu');
+    expect(
+      within(menu)
+        .getByRole('menuitem', { name: /Reset$/ })
+        .querySelector('.anticon-undo'),
+    ).not.toBeNull();
   });
 
   it('moves the presets and reset into a More tools menu when the row is narrow', async () => {
