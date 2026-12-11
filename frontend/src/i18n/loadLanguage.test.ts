@@ -6,6 +6,7 @@ import { createI18n } from '.';
 import {
   antdLocaleFor,
   createLanguageLoader,
+  forgetLoadedLanguages,
   LAZY_LOADERS,
   type LanguageLoaders,
   type LoadedLanguage,
@@ -35,6 +36,7 @@ function handleWith(loaders: LanguageLoaders, language?: string) {
 
 describe('language loading', () => {
   afterEach(() => {
+    forgetLoadedLanguages();
     dayjs.locale('en');
   });
 
@@ -110,6 +112,20 @@ describe('language loading', () => {
 
     expect(instance.language).toBe('ja');
     expect(instance.hasResourceBundle('ja', 'translation')).toBe(true);
+    expect(instance.t('header.language')).toBe('言語');
+  });
+
+  it('can still switch to a stored language that failed to load at start', async () => {
+    const load = vi
+      .fn<() => Promise<LoadedLanguage>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(japanese);
+    const { instance, ready, setLanguage } = handleWith({ ja: load }, 'ja');
+    await ready;
+    expect(instance.language).toBe('vi');
+
+    await setLanguage('ja');
+    expect(instance.language).toBe('ja');
     expect(instance.t('header.language')).toBe('言語');
   });
 

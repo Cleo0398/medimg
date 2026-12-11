@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import i18n, { SUPPORTED_LANGUAGES } from '.';
-import { BUNDLES, flatten } from './testBundles';
+import { BUNDLES, flatten } from '@/test/bundles';
 
 const placeholders = (text: string) =>
   [...text.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]!).sort();

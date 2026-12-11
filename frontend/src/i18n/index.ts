@@ -90,7 +90,11 @@ export function createI18n(options: I18nOptions): I18nHandle {
     instance,
     ready,
     async setLanguage(language) {
-      await loader.load(language);
+      const messages = await loader.load(language);
+      // i18next does not ask the backend again for a bundle that failed once, so it is handed over.
+      if (messages && !instance.hasResourceBundle(language, 'translation')) {
+        instance.addResourceBundle(language, 'translation', messages, true, true);
+      }
       await instance.changeLanguage(language);
     },
   };

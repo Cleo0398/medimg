@@ -20,11 +20,19 @@ export type LanguageLoaders = Readonly<Record<string, () => Promise<LoadedLangua
  */
 export const LAZY_LOADERS: LanguageLoaders = {};
 
-const antdLocales = new Map<string, AntdLocale>([
+const BUNDLED_ANTD: ReadonlyArray<readonly [string, AntdLocale]> = [
   ['vi', viVN],
   ['en', enUS],
-]);
+];
+const antdLocales = new Map<string, AntdLocale>(BUNDLED_ANTD);
 const dayjsLocales = new Map<string, string>();
+
+/** Drops what lazy languages registered, so a test starts from the first page load. */
+export function forgetLoadedLanguages(): void {
+  antdLocales.clear();
+  BUNDLED_ANTD.forEach(([language, locale]) => antdLocales.set(language, locale));
+  dayjsLocales.clear();
+}
 
 /** antd's own texts for a language; English for one that is not loaded. */
 export function antdLocaleFor(language: string): AntdLocale {
@@ -32,8 +40,11 @@ export function antdLocaleFor(language: string): AntdLocale {
 }
 
 export interface LanguageLoader {
-  /** Resolves when everything the language needs is in; a language that is bundled needs nothing. */
-  load: (language: string) => Promise<void>;
+  /**
+   * Resolves with the messages once everything the language needs is in; a language that is
+   * bundled needs nothing and gives none.
+   */
+  load: (language: string) => Promise<object | undefined>;
   /** Makes dayjs name months and weekdays in the language, or in English when it has no locale. */
   applyDayjsLocale: (language: string) => void;
   /** Serves the messages of a lazy language to i18next. */
@@ -61,13 +72,16 @@ export function createLanguageLoader(loaders: LanguageLoaders = LAZY_LOADERS): L
 
   return {
     async load(language) {
-      if (Object.hasOwn(loaders, language)) await fetchLanguage(language);
+      return Object.hasOwn(loaders, language)
+        ? (await fetchLanguage(language)).messages
+        : undefined;
     },
     applyDayjsLocale(language) {
       dayjs.locale(dayjsLocales.get(language) ?? 'en');
     },
     backend: {
       type: 'backend',
+      callbackApi: true,
       init() {},
       read(language, _namespace, callback) {
         fetchLanguage(language).then(

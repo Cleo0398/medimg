@@ -1,6 +1,6 @@
 /**
- * The fixed wording of the Japanese and Korean copy: the terms the owner's rule names and the
- * safety texts. Only `glossary.test.ts` imports it, so it never reaches the app; it checks that
+ * The fixed wording of the Japanese and Korean copy: the terms that must read the same on every
+ * screen, and the safety texts. Only `glossary.test.ts` imports it, so it never reaches the app; it checks that
  * the message files keep to it.
  */
 export interface GlossaryEntry {

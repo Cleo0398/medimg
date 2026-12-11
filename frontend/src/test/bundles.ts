@@ -1,6 +1,6 @@
-import type { Language } from '.';
-import { en } from './locales/en';
-import { vi, type Messages } from './locales/vi';
+import type { Language } from '@/i18n';
+import { en } from '@/i18n/locales/en';
+import { vi, type Messages } from '@/i18n/locales/vi';
 
 /**
  * Every language the app has a message file for, for the tests that compare the files. A language

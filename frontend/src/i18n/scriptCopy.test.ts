@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUNDLES, flatten } from './testBundles';
+import { BUNDLES, flatten } from '@/test/bundles';
 
 /** The writing system each translated language has to use. */
 const SCRIPTS: Readonly<Record<string, RegExp>> = {
@@ -28,7 +28,7 @@ describe('writing system of the translated files', () => {
     expect(SCRIPTS.ko!.test('Save')).toBe(false);
   });
 
-  it('lists no message as the same as English for a language that has no file', () => {
+  it('keeps an allowlist for exactly the languages it checks', () => {
     expect(Object.keys(SAME_AS_EN).sort()).toEqual(Object.keys(SCRIPTS).sort());
   });
 

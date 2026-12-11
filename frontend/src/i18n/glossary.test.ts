@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GLOSSARY } from './glossary';
-import { BUNDLES, flatten } from './testBundles';
+import { BUNDLES, flatten } from '@/test/bundles';
 
 const vietnamese = new Map(flatten(BUNDLES.vi));
 

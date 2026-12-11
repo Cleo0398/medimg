@@ -12,12 +12,14 @@ if (!container) throw new Error('#root element missing');
 
 // The first language is in before anything is drawn, so a stored choice never shows the default
 // for a frame.
-void i18nReady.then(() => {
-  createRoot(container).render(
-    <StrictMode>
-      <AppProviders>
-        <RouterProvider router={router} />
-      </AppProviders>
-    </StrictMode>,
-  );
-});
+void i18nReady
+  .catch(() => undefined)
+  .then(() => {
+    createRoot(container).render(
+      <StrictMode>
+        <AppProviders>
+          <RouterProvider router={router} />
+        </AppProviders>
+      </StrictMode>,
+    );
+  });
