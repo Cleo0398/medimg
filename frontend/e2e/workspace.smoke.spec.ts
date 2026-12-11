@@ -435,6 +435,23 @@ async function boxOf(page: Page, selector: string) {
   return box;
 }
 
+test.describe('CT report buttons with the panel open', () => {
+  for (const lang of ['en', 'vi'] as const) {
+    test(`show their text at 1280 x 800 (${lang})`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await OPEN_VIEWER.ct(page, lang);
+
+      const bar = page.locator('.viewer-bar').first();
+      const add = bar.getByRole('button', { name: /(Add to report|Thêm vào báo cáo)$/ });
+      await expect(add).toBeVisible();
+      await expect(add).toContainText(lang === 'en' ? 'Add to report' : 'Thêm vào báo cáo');
+      const open = bar.getByRole('button', { name: /(Open report|Mở báo cáo)$/ });
+      await expect(open).toBeVisible();
+      await expect(open).toContainText(lang === 'en' ? 'Report' : 'Báo cáo');
+    });
+  }
+});
+
 for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
   const area = kind === 'xray' ? '.viewer-page__canvas' : '.mpr-view__grid';
 
