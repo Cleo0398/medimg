@@ -1,7 +1,8 @@
 import type { Measurement } from '@/api/types';
+import { localeTag } from '@/shared/lib/locale';
 
 function number(value: number, language: string, digits: number): string {
-  return new Intl.NumberFormat(language === 'vi' ? 'vi-VN' : 'en-GB', {
+  return new Intl.NumberFormat(localeTag(language), {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(value);

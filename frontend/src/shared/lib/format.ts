@@ -1,13 +1,15 @@
 /** Formatting helpers shared by features. Locale follows the active UI language. */
 import { dayInZone } from './appToday';
+import { listSeparator, localeTag } from './locale';
 
 export function formatDateTime(iso: string | null | undefined, locale: string): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat(locale === 'vi' ? 'vi-VN' : 'en-GB', {
+  return new Intl.DateTimeFormat(localeTag(locale), {
     dateStyle: 'short',
     timeStyle: 'short',
+    hourCycle: 'h23',
   }).format(date);
 }
 
@@ -37,17 +39,13 @@ export function downloadBlob(blob: Blob, fileName: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function numberLocale(language: string): string {
-  return language === 'vi' ? 'vi-VN' : 'en-GB';
-}
-
 /**
  * A model score from 0 to 1 with two decimals, cut toward zero (0.4999 reads "0.49", never "0.50")
  * and written with the decimal sign of the language ("0.87", "0,87").
  */
 export function formatScore(value: number, language: string): string {
   const cut = Math.floor(value * 100 + 1e-9) / 100;
-  return new Intl.NumberFormat(numberLocale(language), {
+  return new Intl.NumberFormat(localeTag(language), {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(cut);
@@ -55,7 +53,7 @@ export function formatScore(value: number, language: string): string {
 
 /** A voxel or pixel spacing in millimetres, with the decimal sign of the language ("1,50 × 1,50 mm"). */
 export function formatSpacing(values: readonly number[], digits: number, language: string): string {
-  const format = new Intl.NumberFormat(numberLocale(language), {
+  const format = new Intl.NumberFormat(localeTag(language), {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
@@ -65,7 +63,7 @@ export function formatSpacing(values: readonly number[], digits: number, languag
 /** Volume in millilitres: one decimal under 10 ml, whole millilitres above ("1,520 ml"). */
 export function formatVolumeMl(ml: number, language: string): string {
   const digits = Math.abs(ml) < 10 ? 1 : 0;
-  const value = new Intl.NumberFormat(numberLocale(language), {
+  const value = new Intl.NumberFormat(localeTag(language), {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(ml);
@@ -74,18 +72,16 @@ export function formatVolumeMl(ml: number, language: string): string {
 
 /** LPS millimetres, one decimal: "12.3, -4.0, 101.5". */
 export function formatPoint(point: readonly number[], language: string): string {
-  const format = new Intl.NumberFormat(numberLocale(language), {
+  const format = new Intl.NumberFormat(localeTag(language), {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
-  return point
-    .map((v) => format.format(Math.abs(v) < 0.05 ? 0 : v))
-    .join(language === 'vi' ? '; ' : ', ');
+  return point.map((v) => format.format(Math.abs(v) < 0.05 ? 0 : v)).join(listSeparator(language));
 }
 
 /** Integer or decimal count in the UI language ("1.234" in Vietnamese, "1,234" in English). */
 export function formatNumber(value: number, language: string, maximumFractionDigits = 0): string {
-  return new Intl.NumberFormat(numberLocale(language), { maximumFractionDigits }).format(value);
+  return new Intl.NumberFormat(localeTag(language), { maximumFractionDigits }).format(value);
 }
 
 /** Bytes in binary units: "512 MB", "4.7 GB" ("4,7 GB" in Vietnamese); null gives a dash. */
@@ -104,7 +100,7 @@ export function formatBytes(bytes: number | null | undefined, language: string):
 /** 0..1 → "87.3%" / "87,3%"; null → "—". */
 export function formatRate(fraction: number | null | undefined, language: string): string {
   if (fraction === null || fraction === undefined || Number.isNaN(fraction)) return '—';
-  return new Intl.NumberFormat(numberLocale(language), {
+  return new Intl.NumberFormat(localeTag(language), {
     style: 'percent',
     maximumFractionDigits: 1,
   }).format(fraction);
@@ -135,7 +131,7 @@ export function formatDay(
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
   if (!match) return day;
   const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return new Intl.DateTimeFormat(language === 'vi' ? 'vi-VN' : 'en-GB', {
+  return new Intl.DateTimeFormat(localeTag(language), {
     day: '2-digit',
     month: '2-digit',
     ...(style === 'medium' ? { year: 'numeric' } : {}),
@@ -157,7 +153,7 @@ export function formatSinceInZone(
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  const locale = language === 'vi' ? 'vi-VN' : 'en-GB';
+  const locale = localeTag(language);
   const time = new Intl.DateTimeFormat(locale, {
     timeZone: zone,
     hour: '2-digit',
@@ -167,7 +163,7 @@ export function formatSinceInZone(
   if (dayInZone(zone, date) === dayInZone(zone, now)) return time;
   const day =
     language === 'vi'
-      ? new Intl.DateTimeFormat('en-GB', {
+      ? new Intl.DateTimeFormat(localeTag('en'), {
           timeZone: zone,
           day: '2-digit',
           month: '2-digit',
