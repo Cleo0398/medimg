@@ -10,9 +10,9 @@ report. Ready-made sample cases let anyone try it without data of their own.
 
 ## Screenshots
 
-![Chest X-ray viewer with AI findings, confidence bars and a heatmap over the heart](.github/assets/01-xray-viewer.png)
+![Dark chest X-ray viewer with AI findings, score bars and a heatmap over the heart](.github/assets/01-xray-viewer.png)
 
-Chest X-ray viewer: AI findings with confidence, and a Grad-CAM heatmap on the heart.
+Chest X-ray viewer: AI findings with their scores, and a Grad-CAM heatmap on the heart.
 
 ![CT scan in axial, coronal and sagittal planes with coloured organ outlines](.github/assets/02-ct-mpr.png)
 
@@ -26,7 +26,7 @@ CT in three planes with the AI organ segmentation overlaid and organ volumes in 
 
 Review and report: accepted findings fill the draft; signing makes the PDF.
 
-![Sample case gallery with five public cases: two CT scans and three chest X-rays](.github/assets/05-samples.png)
+![Sample case gallery with six public cases: two CT scans and four chest X-rays](.github/assets/05-samples.png)
 
 Sample gallery: ready-made public cases to open without uploading anything.
 
