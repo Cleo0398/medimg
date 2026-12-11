@@ -107,7 +107,8 @@ export const ja: Messages = {
       ts: {
         name: 'TotalSegmentatorデータセットの一部 (サンプルCT)',
         usedFor: 'サンプルのCTスキャン。',
-        termsGloss: '記録上のライセンスは、クリエイティブ・コモンズ 表示 4.0 国際です。',
+        termsGloss:
+          '記録上のライセンスは、クリエイティブ・コモンズ・ライセンス 表示 4.0 国際です。',
         ack: '記録上の作者はJakob Wasserthalです。CC BY 4.0は帰属表示を求めています。',
       },
       stats: {
@@ -153,7 +154,7 @@ export const ja: Messages = {
     logout: 'ログアウト',
     account: 'アカウントメニュー',
     changePassword: 'パスワードを変更',
-    about: '概要',
+    about: 'MedImgについて',
   },
   roles: {
     ADMIN: '管理者',
@@ -200,7 +201,7 @@ export const ja: Messages = {
     noAiRun: 'AI実行はまだありません',
     clearSearch: '検索をクリア',
     trySamples: 'サンプル症例を試す',
-    trySamplesHint: '画像が手元にありませんか? 用意済みのサンプル症例を開けます。',
+    trySamplesHint: '画像が手元にありませんか？用意済みのサンプル症例を開けます。',
     created: '症例{{code}}を作成しました',
     total: '全{{count}}件',
     columns: {
@@ -276,7 +277,7 @@ export const ja: Messages = {
       mark: 'サンプルに設定',
       edit: 'サンプルの詳細を編集',
       unmark: 'サンプルから外す',
-      unmarkConfirm: 'この症例をサンプルギャラリーから外しますか?',
+      unmarkConfirm: 'この症例をサンプルギャラリーから外しますか？',
       remove: '外す',
       marked: '症例をサンプルに設定しました',
       unmarked: '症例をサンプルから外しました',
@@ -316,7 +317,7 @@ export const ja: Messages = {
       stack: '画像スタック (3D)',
     },
     zip: {
-      label: 'ZIPには何が入っていますか?',
+      label: 'ZIPには何が入っていますか？',
       dicomSeries: 'DICOMシリーズ1つ (CT/MR)',
       imageStack: 'PNG/JPGのスライス (1スライスにつき1枚、20枚以上)',
       imageStackHint:
@@ -535,7 +536,7 @@ export const ja: Messages = {
     attempt: '{{n}}回目の試行',
     transport: {
       sse: 'ライブ (SSE)',
-      polling: '代替: 2 sごとにポーリング',
+      polling: '代替: 2秒ごとにポーリング',
     },
     status: {
       QUEUED: '待機中',
@@ -546,7 +547,7 @@ export const ja: Messages = {
     },
     started: 'AIジョブを送信しました',
     selectRun: '実行を選択すると、所見が表示されます',
-    disclaimer: 'AIの出力は研究上の参考情報です。',
+    disclaimer: 'AIの出力は研究上の参考情報にすぎません。',
     inputCheck: {
       titleNotChest: 'この画像は胸部X線画像ではない可能性があります',
       descNotChest:
@@ -556,7 +557,7 @@ export const ja: Messages = {
       reason: {
         NOT_CHEST_XRAY: '胸部X線画像に見えません。',
         LOW_RESOLUTION:
-          '画像が小さい ({{width}} × {{height}} px) です。胸部X線画像は通常、各辺256 px以上です。',
+          '画像が小さい ({{width}} × {{height}} px)。胸部X線画像は通常、各辺256 px以上です。',
         TOO_DARK: '非常に暗いため、細部が失われている可能性があります。',
         TOO_BRIGHT: '非常に明るいため、細部が失われている可能性があります。',
       },
@@ -569,9 +570,9 @@ export const ja: Messages = {
     column: '確認',
     status: {
       PENDING: '未確認',
-      ACCEPTED: '承認',
+      ACCEPTED: '承認済み',
       EDITED: '修正済み',
-      REJECTED: '却下',
+      REJECTED: '却下済み',
     },
     manual: '医師',
     reviewedBy: '{{name}}が確認、{{time}}',
@@ -606,7 +607,7 @@ export const ja: Messages = {
     showAnnotationNamed: '{{name}}の注釈を表示',
     delete: '削除',
     deleteNamed: '{{name}}を削除',
-    deleteConfirm: 'この所見を削除しますか?',
+    deleteConfirm: 'この所見を削除しますか？',
   },
   annotations: {
     title: '注釈',
@@ -647,7 +648,7 @@ export const ja: Messages = {
     editTitle: '注釈',
     delete: '削除',
     deleteNamed: '{{name}}を削除',
-    deleteConfirm: 'この注釈を削除しますか?',
+    deleteConfirm: 'この注釈を削除しますか？',
     save: '保存',
     label: 'ラベル',
     note: '備考',
@@ -721,7 +722,7 @@ export const ja: Messages = {
       title: 'キー画像',
       none: 'キー画像なし',
       count: '{{n}} / {{max}}',
-      hint: 'ビューアの「レポート追加」から、キー画像を追加します。',
+      hint: 'ビューアの「キー画像追加」から、キー画像を追加します。',
       alt: 'キー画像 {{n}}',
       caption: 'キャプション',
       captionOf: 'キー画像{{n}}のキャプション',
@@ -732,7 +733,7 @@ export const ja: Messages = {
       downNamed: 'キー画像{{n}}を下へ移動',
       delete: '削除',
       deleteNamed: 'キー画像{{n}}を削除',
-      deleteConfirm: 'このキー画像をレポートから削除しますか?',
+      deleteConfirm: 'このキー画像をレポートから削除しますか？',
     },
     preview: {
       button: 'PDFをプレビュー',
@@ -743,7 +744,7 @@ export const ja: Messages = {
       hint: '署名後はレポートを変更できません。訂正は修正版として作成します。',
       needsImpression: '先に結論を入力してください',
       imagesMissing: 'キー画像のアップロードが完了していません。先に削除してください',
-      confirmTitle: 'このレポートに署名して確定しますか?',
+      confirmTitle: 'このレポートに署名して確定しますか？',
       confirmBody:
         'バージョン{{version}}に、あなたの名前と現在の日時で署名し、PDFを生成します。以後は編集できなくなります。',
       confirm: '署名',
@@ -753,7 +754,7 @@ export const ja: Messages = {
     refill: {
       button: '確認済みの所見から再入力',
       tooltip: '現在の確認済みの所見と注釈から、撮影技法と所見を書き直します',
-      confirmTitle: '撮影技法と所見を置き換えますか?',
+      confirmTitle: '撮影技法と所見を置き換えますか？',
       confirmBody:
         '「所見」と「撮影技法」の項目は、現在の承認・修正済みの所見と注釈から書いた文章に置き換えられます。この2項目に書いた内容は失われます。「臨床情報」と「結論」はそのまま残ります。',
       confirm: '再入力',
@@ -767,7 +768,7 @@ export const ja: Messages = {
     },
     discard: {
       button: '下書きを破棄',
-      confirm: 'この下書きとキー画像を破棄しますか?',
+      confirm: 'この下書きとキー画像を破棄しますか？',
       done: '下書きを破棄しました',
     },
     pdf: {
@@ -788,7 +789,7 @@ export const ja: Messages = {
     signedLine: '{{name}}が署名、{{time}}',
     updatedLine: '最終保存 {{time}}',
     addImage: {
-      button: 'レポート追加',
+      button: 'キー画像追加',
       tooltip: '現在の表示 (表示中の注釈を含む) を、レポートのキー画像として取り込みます',
       title: 'レポートにキー画像を追加',
       submit: '追加',
@@ -899,7 +900,7 @@ export const ja: Messages = {
       custom: 'カスタム',
       picker: 'カスタム期間',
       tooLong: '{{max}}日以内で選択してください',
-      invalid: 'アドレスの期間が正しくないため、直近30日間を表示しています。',
+      invalid: 'URLの期間指定が正しくないため、直近30日間を表示しています。',
     },
     cards: {
       cases: '新規症例',
@@ -1043,10 +1044,10 @@ export const ja: Messages = {
         confirmOk: '一時停止',
         stateRunning: '実行中',
         statePaused: '一時停止中',
-        aiTitle: 'AIキューを一時停止しますか?',
+        aiTitle: 'AIキューを一時停止しますか？',
         aiBody:
           'ワーカーは実行中のジョブを終えますが、新しいジョブは受け付けません。待機中のジョブは、再開するまでキューに残り、一時停止中に失敗することはありません。',
-        ingestTitle: '取り込みキューを一時停止しますか?',
+        ingestTitle: '取り込みキューを一時停止しますか？',
         ingestBody:
           'ワーカーは処理中のアップロードを終えますが、新しいアップロードは受け付けません。待機中のアップロードは、再開するまでキューに残り、一時停止中に失敗することはありません。',
         since: '{{time}}から{{name}}が一時停止中',
@@ -1074,10 +1075,10 @@ export const ja: Messages = {
       status: '状態',
       allStatuses: 'すべての状態',
       newUser: '新規ユーザー',
-      total: '全{{count}}件',
+      total: '全{{count}}人',
       empty: 'この条件に一致するユーザーはいません',
       you: '自分',
-      never: 'なし',
+      never: '未ログイン',
       mustChange: 'パスワード変更が必要',
       statuses: {
         ACTIVE: '有効',
@@ -1128,12 +1129,12 @@ export const ja: Messages = {
         gone: 'このユーザーは一覧にありません。ダイアログを閉じて、もう一度検索してください。',
       },
       confirm: {
-        lockTitle: '{{username}}をロックしますか?',
+        lockTitle: '{{username}}をロックしますか？',
         lockBody:
           'ログインやセッションの更新ができなくなります。すでに開いているセッションは、アクセストークンの有効期限が切れる15分以内に終了します。',
-        unlockTitle: '{{username}}のロックを解除しますか?',
+        unlockTitle: '{{username}}のロックを解除しますか？',
         unlockBody: '現在のパスワードで、再びログインできるようになります。',
-        resetTitle: '{{username}}のパスワードをリセットしますか?',
+        resetTitle: '{{username}}のパスワードをリセットしますか？',
         resetBody:
           '現在のパスワードはただちに使えなくなり、セッションも更新できなくなります。引き渡し用の仮パスワードが表示されます。ユーザーは次回のログイン時に変更する必要があります。',
       },
@@ -1190,10 +1191,10 @@ export const ja: Messages = {
       enable: '有効にする',
       disable: '無効にする',
       confirm: {
-        disableTitle: '{{name}}を無効にしますか?',
+        disableTitle: '{{name}}を無効にしますか？',
         disableBody:
           'AIパネルに表示されなくなり、新しい実行は受け付けられません。すでにキューにあるジョブや実行中のジョブは、そのまま完了します。',
-        enableTitle: '{{name}}を有効にしますか?',
+        enableTitle: '{{name}}を有効にしますか？',
         enableBody: 'AIパネルに再び表示されます。',
       },
       done: {
@@ -1219,7 +1220,7 @@ export const ja: Messages = {
       reset: 'リセット',
       rangeRequired: '期間を選択してください',
       rangeTooLong: '{{max}}日以内で選択してください',
-      rangeInvalid: 'アドレスの期間が正しくないため、直近7日間を表示しています。',
+      rangeInvalid: 'URLの期間指定が正しくないため、直近7日間を表示しています。',
       outcomes: {
         SUCCESS: '成功',
         FAILURE: '失敗',
@@ -1239,9 +1240,9 @@ export const ja: Messages = {
         none: '詳細なし',
         scope: '範囲',
         scopes: {
-          ACCOUNT_ADDRESS: '1つのアドレスからのアカウント',
-          ADDRESS: '1つのアドレスから複数のアカウント',
-          ACCOUNT: '複数のアドレスからのアカウント',
+          ACCOUNT_ADDRESS: '1つのIPアドレスからのアカウント',
+          ADDRESS: '1つのIPアドレスから複数のアカウント',
+          ACCOUNT: '複数のIPアドレスからのアカウント',
           PASSWORD_CHANGE: 'パスワード変更',
         },
         changes: '変更内容',
