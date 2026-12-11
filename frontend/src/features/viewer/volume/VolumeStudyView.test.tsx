@@ -246,6 +246,29 @@ describe('VolumeStudyView readouts and pane names', () => {
   });
 });
 
+describe('VolumeStudyView compact opacity slider', () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it.each([
+    ['en', 'Segmentation opacity'],
+    ['vi', 'Độ mờ phân đoạn'],
+  ])('is named by its aria-label, with no visible label (%s)', async (language, name) => {
+    await i18n.changeLanguage(language);
+    serve();
+    await renderVolumeViewer();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(within(toolbar).queryByText(name)).not.toBeInTheDocument();
+    expect(within(toolbar).getByRole('slider', { name })).toBeInTheDocument();
+  });
+});
+
 describe('VolumeStudyView toolbar', () => {
   let size: ReturnType<typeof stubToolbarSize> | null = null;
   beforeEach(() => {

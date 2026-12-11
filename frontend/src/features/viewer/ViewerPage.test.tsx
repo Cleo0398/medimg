@@ -300,6 +300,34 @@ describe('X-ray viewer bar fit', () => {
   });
 });
 
+describe('X-ray compact opacity slider', () => {
+  let size: ReturnType<typeof stubToolbarSize> | null = null;
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+  afterEach(async () => {
+    size?.restore();
+    size = null;
+    await i18n.changeLanguage('en');
+  });
+
+  it.each([
+    ['en', 'Heatmap opacity'],
+    ['vi', 'Độ mờ bản đồ nhiệt'],
+  ])('keeps its name when the label is hidden (%s)', async (language, name) => {
+    await i18n.changeLanguage(language);
+    size = stubToolbarSize(500, { inline: 700, more: 400 });
+    serve(study);
+    renderViewer(study);
+
+    const toolbar = await screen.findByRole('toolbar');
+    expect(toolbar).toHaveClass('viewer-toolbar--more');
+    expect(within(toolbar).queryByText(name)).not.toBeInTheDocument();
+    expect(within(toolbar).getByRole('slider', { name })).toBeInTheDocument();
+  });
+});
+
 describe('X-ray toolbar', () => {
   let size: ReturnType<typeof stubToolbarSize> | null = null;
   beforeEach(() => {
