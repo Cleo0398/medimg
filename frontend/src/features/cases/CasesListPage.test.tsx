@@ -344,6 +344,25 @@ describe('CasesListPage layout', () => {
     );
   });
 
+  it('right-aligns the study count in the table but not in the stacked cards', async () => {
+    serveList(withStudy);
+    const wide = screenIs('(min-width: 1200px)');
+    try {
+      const first = renderList();
+      expect((await screen.findByText('2', { selector: 'td' })).style.textAlign).toBe('right');
+      first.unmount();
+    } finally {
+      wide();
+    }
+    const stacked = screenIs('(max-width: 800px)');
+    try {
+      renderList();
+      expect((await screen.findByText('2', { selector: 'td' })).style.textAlign).toBe('');
+    } finally {
+      stacked();
+    }
+  });
+
   it('keeps the full width columns from 1200 px', async () => {
     const restore = screenIs('(min-width: 1200px)');
     try {

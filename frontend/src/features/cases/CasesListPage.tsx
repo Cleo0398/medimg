@@ -151,7 +151,7 @@ export default function CasesListPage() {
       title: t('cases.columns.studies'),
       dataIndex: 'studyCount',
       width: compact ? 72 : 88,
-      align: 'right',
+      align: stacked ? undefined : 'right',
       onCell: labelled(t('cases.columns.studies')),
     },
     {
