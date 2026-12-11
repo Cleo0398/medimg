@@ -54,6 +54,8 @@ const patient = {
   studyCount: 1,
   createdAt: '2026-11-25T08:00:00Z',
   sample: null,
+  latestStudy: null,
+  lastAiRun: null,
 };
 
 const COPY = {

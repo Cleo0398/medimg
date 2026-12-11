@@ -52,6 +52,8 @@ const patient = {
   studyCount: 1,
   createdAt: '2026-11-25T08:00:00Z',
   sample: null,
+  latestStudy: null,
+  lastAiRun: null,
 };
 
 /** Serves `api` for /api/ paths and `files` for signed /medimg/ paths; the rest is not mocked. */

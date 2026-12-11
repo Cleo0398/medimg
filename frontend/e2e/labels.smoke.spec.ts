@@ -139,6 +139,8 @@ async function mockBackend(page: Page, lang: Lang) {
       studyCount: 1,
       createdAt: '2026-11-25T08:00:00Z',
       sample: null,
+      latestStudy: null,
+      lastAiRun: null,
     },
     [`GET /api/v1/patients/${PATIENT_ID}/studies`]: [study],
     'GET /api/v1/models': [

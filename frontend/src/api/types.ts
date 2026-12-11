@@ -97,9 +97,9 @@ export interface PatientDto {
   /** Set when an admin marked the case as a sample case; null otherwise. */
   sample: SampleInfo | null;
   /** The newest study; null for a case without studies. */
-  latestStudy?: CaseLatestStudy | null;
+  latestStudy: CaseLatestStudy | null;
   /** The most recently queued AI job of the case; null when none was run. */
-  lastAiRun?: CaseLastAiRun | null;
+  lastAiRun: CaseLastAiRun | null;
 }
 
 export interface CaseLatestStudy {

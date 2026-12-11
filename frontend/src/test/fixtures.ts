@@ -60,6 +60,8 @@ export const patient: PatientDto = {
   studyCount: 0,
   createdAt: '2026-11-20T08:00:00Z',
   sample: null,
+  latestStudy: null,
+  lastAiRun: null,
 };
 
 export const study: StudyDto = {
