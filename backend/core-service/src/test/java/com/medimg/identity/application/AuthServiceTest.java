@@ -166,6 +166,7 @@ class AuthServiceTest {
     private RefreshToken stored(String raw) {
         RefreshToken t = new RefreshToken(user.getId(), AuthService.sha256(raw), NOW.plusSeconds(3600), NOW.minusSeconds(60));
         when(tokens.findByTokenHash(AuthService.sha256(raw))).thenReturn(Optional.of(t));
+        when(tokens.findByTokenHashForUpdate(AuthService.sha256(raw))).thenReturn(Optional.of(t));
         return t;
     }
 
@@ -207,7 +208,7 @@ class AuthServiceTest {
     @Test
     void anExpiredTokenIsRefused() {
         RefreshToken t = new RefreshToken(user.getId(), AuthService.sha256("old"), NOW.minusSeconds(1), NOW.minusSeconds(99));
-        when(tokens.findByTokenHash(AuthService.sha256("old"))).thenReturn(Optional.of(t));
+        when(tokens.findByTokenHashForUpdate(AuthService.sha256("old"))).thenReturn(Optional.of(t));
         assertThatThrownBy(() -> service.refresh("old")).hasMessage("Refresh token expired");
     }
 
