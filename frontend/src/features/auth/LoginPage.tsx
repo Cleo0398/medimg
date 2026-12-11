@@ -26,6 +26,7 @@ export default function LoginPage() {
   const isAuthenticated = useAuthStore(selectIsAuthenticated);
   const sessionExpired = useAuthStore((s) => s.sessionExpired);
   const sessionRevoked = useAuthStore((s) => s.sessionRevoked);
+  const signedOutElsewhere = useAuthStore((s) => s.signedOutElsewhere);
   const passwordChangedSignIn = useAuthStore((s) => s.passwordChangedSignIn);
   const target = returnTarget(location.state);
 
@@ -110,6 +111,14 @@ export default function LoginPage() {
                 type="warning"
                 showIcon
                 title={t('auth.sessionRevoked')}
+                style={{ marginBottom: 16 }}
+              />
+            )}
+            {signedOutElsewhere && !login.isError && (
+              <Alert
+                type="info"
+                showIcon
+                title={t('auth.signedOutElsewhere')}
                 style={{ marginBottom: 16 }}
               />
             )}
