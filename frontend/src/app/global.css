@@ -2210,6 +2210,33 @@ body {
   margin-bottom: 16px;
 }
 
+.stat-card {
+  min-height: 104px;
+}
+
+.stat-card .ant-statistic-title {
+  color: var(--ant-color-text-secondary);
+}
+
+.stat-card .ant-statistic-content {
+  display: flex;
+  align-items: center;
+  gap: var(--ant-padding-xs);
+  line-height: 36px;
+}
+
+.stat-card__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--ant-border-radius);
+  background: color-mix(in srgb, var(--ant-color-primary) 12%, var(--ant-color-bg-container));
+  color: var(--ant-color-primary);
+  font-size: 20px;
+}
+
 .dashboard-grid {
   display: grid;
   gap: 12px;

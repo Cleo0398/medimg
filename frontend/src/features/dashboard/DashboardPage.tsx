@@ -12,6 +12,13 @@ import {
   Tag,
   Typography,
 } from 'antd';
+import {
+  CheckSquareOutlined,
+  ExperimentOutlined,
+  FileDoneOutlined,
+  FolderOpenOutlined,
+  PictureOutlined,
+} from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { Dayjs } from 'dayjs';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
@@ -64,9 +71,36 @@ function ChartFallback() {
   );
 }
 
-/** A figure already formatted for the locale (Statistic would re-format "1.234" as a decimal). */
-function Stat({ title, display }: { title: string; display: string }) {
-  return <Statistic title={title} value={display} formatter={() => display} />;
+/**
+ * One stat card: the title, the icon tile with the figure already formatted for the locale
+ * (Statistic would re-format "1.234" as a decimal), and an optional sub-line.
+ */
+function StatCard({
+  title,
+  display,
+  icon,
+  sub,
+}: {
+  title: string;
+  display: string;
+  icon: ReactNode;
+  sub?: ReactNode;
+}) {
+  return (
+    <Card size="small" className="stat-card">
+      <Statistic
+        title={title}
+        value={display}
+        formatter={() => display}
+        prefix={
+          <span className="stat-card__icon" aria-hidden="true">
+            {icon}
+          </span>
+        }
+      />
+      {sub}
+    </Card>
+  );
 }
 
 function Panel({
@@ -230,35 +264,48 @@ function DashboardContent({ data }: { data: DashboardDto }) {
   return (
     <>
       <section className="dashboard-cards" aria-label={t('dashboard.title')}>
-        <Card size="small">
-          <Stat title={t('dashboard.cards.cases')} display={n(totals.cases)} />
-        </Card>
-        <Card size="small">
-          <Stat title={t('dashboard.cards.studies')} display={n(totals.studies)} />
-        </Card>
-        <Card size="small">
-          <Stat title={t('dashboard.cards.jobs')} display={n(totals.jobs)} />
-          <Typography.Text type={totals.jobsByStatus.FAILED ? 'danger' : 'secondary'}>
-            {t('dashboard.cards.failed', { count: totals.jobsByStatus.FAILED ?? 0 })}
-          </Typography.Text>
-        </Card>
-        <Card size="small">
-          <Stat title={t('dashboard.cards.reports')} display={n(totals.reports.final)} />
-          <Typography.Text type="secondary">
-            {t('dashboard.cards.drafts', { count: totals.reports.draft })}
-          </Typography.Text>
-        </Card>
-        <Card size="small">
-          <Stat
-            title={t('dashboard.cards.acceptance')}
-            display={formatRate(review.acceptanceRate, lang)}
-          />
-          <Typography.Text type="secondary">
-            {review.reviewed > 0
-              ? t('dashboard.cards.reviewed', { count: review.reviewed })
-              : t('dashboard.cards.noReviews')}
-          </Typography.Text>
-        </Card>
+        <StatCard
+          title={t('dashboard.cards.cases')}
+          display={n(totals.cases)}
+          icon={<FolderOpenOutlined />}
+        />
+        <StatCard
+          title={t('dashboard.cards.studies')}
+          display={n(totals.studies)}
+          icon={<PictureOutlined />}
+        />
+        <StatCard
+          title={t('dashboard.cards.jobs')}
+          display={n(totals.jobs)}
+          icon={<ExperimentOutlined />}
+          sub={
+            <Typography.Text type={totals.jobsByStatus.FAILED ? 'danger' : 'secondary'}>
+              {t('dashboard.cards.failed', { count: totals.jobsByStatus.FAILED ?? 0 })}
+            </Typography.Text>
+          }
+        />
+        <StatCard
+          title={t('dashboard.cards.reports')}
+          display={n(totals.reports.final)}
+          icon={<FileDoneOutlined />}
+          sub={
+            <Typography.Text type="secondary">
+              {t('dashboard.cards.drafts', { count: totals.reports.draft })}
+            </Typography.Text>
+          }
+        />
+        <StatCard
+          title={t('dashboard.cards.acceptance')}
+          display={formatRate(review.acceptanceRate, lang)}
+          icon={<CheckSquareOutlined />}
+          sub={
+            <Typography.Text type="secondary">
+              {review.reviewed > 0
+                ? t('dashboard.cards.reviewed', { count: review.reviewed })
+                : t('dashboard.cards.noReviews')}
+            </Typography.Text>
+          }
+        />
       </section>
 
       {empty ? (

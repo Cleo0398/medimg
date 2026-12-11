@@ -106,6 +106,43 @@ describe('DashboardPage', () => {
     expect(within(card('AI findings accepted')).getByText('of 40 reviewed')).toBeInTheDocument();
   });
 
+  const CARD_ICONS: Array<[string, string]> = [
+    ['New cases', 'folder-open'],
+    ['Studies', 'picture'],
+    ['AI jobs', 'experiment'],
+    ['Signed reports', 'file-done'],
+    ['AI findings accepted', 'check-square'],
+  ];
+
+  it('gives each stat card its icon in a tile hidden from screen readers', async () => {
+    dashboardEndpoint();
+    renderDashboard();
+
+    await screen.findByText('New cases');
+    for (const [title, icon] of CARD_ICONS) {
+      const tile = card(title).querySelector('.stat-card__icon');
+      expect(tile, title).toHaveAttribute('aria-hidden', 'true');
+      expect(tile?.querySelector(`.anticon-${icon}`), title).not.toBeNull();
+    }
+    expect(document.querySelectorAll('.stat-card__icon')).toHaveLength(5);
+    // The tile is decoration: neither the icon nor a link is a stop for assistive technology.
+    expect(screen.queryByRole('img', { name: /folder-open|picture|experiment/ })).toBeNull();
+    expect(card('New cases').querySelector('a, button')).toBeNull();
+    expect(within(card('New cases')).getByText('12')).toBeInTheDocument();
+  });
+
+  it('keeps the icons and shows 0 on the cards of a period with no data', async () => {
+    dashboardEndpoint(() => emptyDashboard);
+    renderDashboard();
+
+    await screen.findByText('No activity in this period');
+    for (const [title, icon] of CARD_ICONS) {
+      expect(card(title).querySelector(`.stat-card__icon .anticon-${icon}`), title).not.toBeNull();
+    }
+    expect(within(card('New cases')).getByText('0')).toBeInTheDocument();
+    expect(within(card('AI jobs')).getByText('0 failed')).toBeInTheDocument();
+  });
+
   it('formats numbers for the Vietnamese locale', async () => {
     await i18n.changeLanguage('vi');
     dashboardEndpoint();
