@@ -69,7 +69,11 @@ describe('non-CT volume', () => {
     expect(
       screen.getByText('Slice spacing assumed to be 1 mm – measurements are not accurate.'),
     ).toBeInTheDocument();
-    expect(screen.getByText(/1\.00 × 1\.00 × 1\.00 mm \(assumed\)/)).toBeInTheDocument();
+    const tag = screen.getByText('256×256×40').closest<HTMLElement>('.ant-tag')!;
+    expect(tag).toHaveClass('ant-tag-warning');
+    expect(tag).toHaveAccessibleDescription(
+      /1\.00 × 1\.00 × 1\.00 mm\. Slice spacing assumed to be 1 mm/,
+    );
     expect(await screen.findByText('No AI model for this image type')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Run/ })).not.toBeInTheDocument();
   });
