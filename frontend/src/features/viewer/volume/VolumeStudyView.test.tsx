@@ -165,6 +165,28 @@ describe('VolumeStudyView viewer bar', () => {
     expect(within(bar).queryByLabelText('info-circle')).toBeNull();
   });
 
+  it('keeps the body part tag on the bar', async () => {
+    serve();
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    expect(within(bar).getByText('ABDOMEN').closest('.ant-tag')).not.toBeNull();
+  });
+
+  it('shows the spacing as a tag of its own when the series has no dims', async () => {
+    const [first] = ctStudy.series;
+    if (!first) throw new Error('fixture without a series');
+    const { dims: _dims, ...noDims } = first;
+    const study = { ...ctStudy, series: [{ ...noDims, spacingAssumed: true }] };
+    serve();
+    server.use(mock.get(`${API}/studies/${ctStudy.id}`, () => HttpResponse.json(study)));
+    await renderVolumeViewer();
+
+    const bar = document.querySelector<HTMLElement>('.volume-tabs > .viewer-bar')!;
+    const tag = within(bar).getByText('0.78 × 0.78 × 1.50 mm').closest('.ant-tag')!;
+    expect(tag).toHaveClass('ant-tag-warning');
+  });
+
   it('shows an assumed spacing as a warning without hovering', async () => {
     const [first] = ctStudy.series;
     if (!first) throw new Error('fixture without a series');

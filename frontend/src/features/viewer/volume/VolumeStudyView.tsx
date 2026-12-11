@@ -197,7 +197,10 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
           </span>
         </>
       ) : (
-        series?.dims && <Tag>{series.dims.join('×')}</Tag>
+        <>
+          {series?.dims && <Tag>{series.dims.join('×')}</Tag>}
+          {series?.spacing && <Tag color={assumed ? 'warning' : undefined}>{spacingText}</Tag>}
+        </>
       )}
     </span>
   );
