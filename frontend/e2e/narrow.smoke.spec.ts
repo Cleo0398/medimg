@@ -54,6 +54,8 @@ const patient = {
   studyCount: 1,
   createdAt: '2026-11-25T08:00:00Z',
   sample: null,
+  latestStudy: null,
+  lastAiRun: null,
 };
 
 const COPY = {
@@ -449,5 +451,271 @@ for (const lang of ['en', 'vi'] as const) {
 
     await expect(page.locator('.study-card__body')).toBeVisible();
     await expectNoSidewaysScroll(page);
+  });
+}
+
+const OTHER_PATIENT_ID = '59595959-5959-4959-8959-595959595959';
+const EMPTY_PATIENT_ID = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
+const SEEDED_CODE = 'SAMPLE-CXR-00000045_000';
+const SEEDED_PATIENT_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const LONG_NOTE =
+  'Dry cough for two weeks, no fever, no weight loss, follow-up chest film requested by the family doctor';
+
+/** A page of cases: one with a picture, a CT without one, and one with no study. */
+async function mockCases(page: Page, lang: Lang) {
+  const thumb = `/medimg/studies/${STUDY_ID}/series/${SERIES_ID}/thumb.png`;
+  const files = new Map<string, Buffer>([[thumb, syntheticChestXray(64)]]);
+  const base = {
+    birthYear: 1970,
+    sex: 'M',
+    studyCount: 1,
+    createdAt: '2026-11-25T08:00:00Z',
+    sample: null,
+  };
+  const content = [
+    {
+      ...base,
+      id: PATIENT_ID,
+      code: 'CASE-E2E',
+      note: LONG_NOTE,
+      latestStudy: { modality: 'DX', bodyPart: 'CHEST', thumbnailUrl: `${thumb}?${SIGNED}` },
+      lastAiRun: { status: 'DONE', at: '2026-11-25T08:10:00Z' },
+    },
+    {
+      ...base,
+      id: OTHER_PATIENT_ID,
+      code: 'CASE-CT',
+      note: null,
+      latestStudy: { modality: 'CT', bodyPart: 'ABDOMEN', thumbnailUrl: null },
+      lastAiRun: { status: 'RUNNING', at: '2026-11-25T08:20:00Z' },
+    },
+    {
+      ...base,
+      id: EMPTY_PATIENT_ID,
+      code: 'CASE-NONE',
+      note: null,
+      studyCount: 0,
+      latestStudy: null,
+      lastAiRun: null,
+    },
+    {
+      ...base,
+      id: SEEDED_PATIENT_ID,
+      code: SEEDED_CODE,
+      note: 'Chest film, frontal view',
+      latestStudy: { modality: 'DX', bodyPart: 'CHEST', thumbnailUrl: null },
+      lastAiRun: null,
+    },
+  ];
+  await serve(
+    page,
+    lang,
+    {
+      ...authApi,
+      'GET /api/v1/patients': {
+        content,
+        page: 0,
+        size: 10,
+        totalElements: content.length,
+        totalPages: 1,
+      },
+    },
+    files,
+  );
+}
+
+const LABEL = {
+  en: { birthYear: 'Birth year', lastAi: 'Last AI run' },
+  vi: { birthYear: 'Năm sinh', lastAi: 'Lần chạy AI gần nhất' },
+} as const;
+
+for (const lang of ['en', 'vi'] as const) {
+  for (const width of [768, 320]) {
+    test(`the cases list stacks one block per case at ${width} px (${lang})`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await mockCases(page, lang);
+      await page.goto('/cases');
+
+      await expect(page.getByRole('link', { name: 'CASE-E2E' })).toBeVisible();
+      await expectNoSidewaysScroll(page);
+
+      const row = page.locator('.cases-table tbody tr').first();
+      expect(await row.evaluate((el) => getComputedStyle(el).display)).toBe('grid');
+      // The picture is 64 px and stays beside the values.
+      const picture = row.locator('img');
+      await expect(picture).toBeVisible();
+      const box = await picture.boundingBox();
+      expect(Math.round(box?.width ?? 0)).toBe(64);
+      expect(Math.round(box?.height ?? 0)).toBe(64);
+      // Each value starts with its column title, and the heading row is still in the table.
+      const prefix = await row
+        .locator('td[data-label]')
+        .first()
+        .evaluate((el) => getComputedStyle(el, '::before').content);
+      expect(prefix).toContain(LABEL[lang].birthYear);
+      expect(await page.getByRole('columnheader').count()).toBeGreaterThanOrEqual(8);
+      // The tile of a CT and the text of a case with no study are in their own rows.
+      await expect(page.getByRole('img', { name: 'CT ABDOMEN' })).toBeVisible();
+      await expect(
+        page.getByRole('img', { name: lang === 'en' ? 'No studies yet' : 'Chưa có ca chụp' }),
+      ).toBeVisible();
+    });
+  }
+
+  test(`the cases list keeps its columns, and the note beside them, at 1280 px (${lang})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await mockCases(page, lang);
+    await page.goto('/cases');
+
+    await expect(page.getByRole('link', { name: 'CASE-E2E' })).toBeVisible();
+    await expectNoSidewaysScroll(page);
+    const row = page.locator('.cases-table tbody tr').first();
+    expect(await row.evaluate((el) => getComputedStyle(el).display)).toBe('table-row');
+    await expect(
+      page.getByRole('columnheader', { name: lang === 'en' ? 'Note' : 'Ghi chú' }),
+    ).toBeVisible();
+  });
+
+  test(`the cases list shows a long seeded code in full at 1280 px (${lang})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await mockCases(page, lang);
+    await page.goto('/cases');
+
+    const link = page.getByRole('link', { name: SEEDED_CODE });
+    await expect(link).toBeVisible();
+    const shown = await link.evaluate((el) => {
+      const cell = el.closest('td')!;
+      return {
+        text: (el as HTMLElement).innerText.replace(/\s+/g, ''),
+        overflowX: el.scrollWidth - el.clientWidth,
+        textOverflow: getComputedStyle(el).textOverflow,
+        cellHeight: cell.clientHeight,
+        linkHeight: el.getBoundingClientRect().height,
+      };
+    });
+    expect(shown.text).toBe(SEEDED_CODE);
+    expect(shown.overflowX).toBeLessThanOrEqual(0);
+    expect(shown.textOverflow).not.toBe('ellipsis');
+    expect(shown.cellHeight).toBeGreaterThanOrEqual(shown.linkHeight);
+  });
+}
+
+for (const lang of ['en', 'vi'] as const) {
+  for (const width of [1100, 900]) {
+    test(`the cases list fits beside the rail at ${width} px with the note under the code (${lang})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await mockCases(page, lang);
+      await page.goto('/cases');
+
+      await expect(page.getByRole('link', { name: 'CASE-E2E' })).toBeVisible();
+      await expectNoSidewaysScroll(page);
+      const row = page.locator('.cases-table tbody tr').first();
+      expect(await row.evaluate((el) => getComputedStyle(el).display)).toBe('table-row');
+      // The note stays on one line under the code.
+      const note = row.locator('.cases-table__note');
+      await expect(note).toBeVisible();
+      expect((await note.boundingBox())?.height ?? 99).toBeLessThanOrEqual(24);
+      const table = await page.locator('.cases-table table').boundingBox();
+      const last = await row.locator('td').last().boundingBox();
+      expect((last?.x ?? 0) + (last?.width ?? 0)).toBeLessThanOrEqual(
+        (table?.x ?? 0) + (table?.width ?? 0) + 1,
+      );
+    });
+  }
+}
+
+/** A dashboard with a little of everything, so the cards, charts and tables are all drawn. */
+function dashboardBody() {
+  const days = ['2026-11-23', '2026-11-24', '2026-11-25'];
+  return {
+    from: days[0],
+    to: days[2],
+    zone: 'Asia/Ho_Chi_Minh',
+    totals: {
+      cases: 12,
+      studies: 15,
+      studiesByInputType: { IMAGE_2D: 9, NIFTI: 6 },
+      jobs: 1234,
+      jobsByStatus: { DONE: 1200, FAILED: 4, QUEUED: 30 },
+      reports: { draft: 2, final: 7 },
+    },
+    processing: {
+      perModel: [
+        {
+          modelCode: 'cxr-multilabel',
+          jobs: 1100,
+          avgMs: 2150,
+          p50Ms: 1800,
+          p95Ms: 5400,
+          avgInferenceMs: 640,
+        },
+        {
+          modelCode: 'ct-totalseg',
+          jobs: 134,
+          avgMs: 95_000,
+          p50Ms: 90_000,
+          p95Ms: 130_000,
+          avgInferenceMs: 71_000,
+        },
+      ],
+    },
+    review: { reviewed: 40, accepted: 30, edited: 5, rejected: 5, acceptanceRate: 0.75 },
+    labels: [],
+    daily: days.map((date, i) => ({ date, cases: i, jobs: i * 3, failedJobs: 0 })),
+    recentJobs: [
+      {
+        jobId: JOB_ID,
+        studyId: STUDY_ID,
+        modelCode: 'cxr-multilabel',
+        status: 'DONE',
+        queuedAt: '2026-11-25T08:10:00Z',
+        finishedAt: '2026-11-25T08:10:03Z',
+      },
+    ],
+  };
+}
+
+for (const lang of ['en', 'vi'] as const) {
+  test(`the dashboard has no sideways scroll and its cards reflow from columns to one (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, { ...authApi, 'GET /api/v1/dashboard': dashboardBody() }, new Map());
+    const columns: Record<number, number> = {};
+    for (const width of [768, 576, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('/dashboard');
+      await expect(page.locator('.stat-card')).toHaveCount(5);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          ),
+        )
+        .toBe(0);
+      columns[width] = await page
+        .locator('.stat-card')
+        .evaluateAll(
+          (cards) => new Set(cards.map((c) => Math.round(c.getBoundingClientRect().x))).size,
+        );
+      const right = await page
+        .locator('.stat-card')
+        .evaluateAll((cards) => Math.max(...cards.map((c) => c.getBoundingClientRect().right)));
+      expect(right).toBeLessThanOrEqual(width);
+      if (width === 576) {
+        // Wide enough to wrap the cells, so the tables do not need their own scroll.
+        const tables = page.locator('.ant-card .ant-table-content');
+        await expect(tables).toHaveCount(2);
+        for (const table of await tables.all()) {
+          await expect.poll(() => table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+        }
+      }
+    }
+    expect(columns[768]).toBeGreaterThanOrEqual(2);
+    expect(columns[576]).toBe(2);
+    expect(columns[320]).toBe(1);
   });
 }

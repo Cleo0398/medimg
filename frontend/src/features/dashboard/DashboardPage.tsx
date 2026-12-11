@@ -5,6 +5,7 @@ import {
   DatePicker,
   Empty,
   Segmented,
+  Select,
   Skeleton,
   Spin,
   Statistic,
@@ -37,6 +38,7 @@ import { PredictionStatusTag } from '@/features/ai/PredictionStatusTag';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { parseDay, toDay } from '@/shared/lib/dateRange';
 import { useAppToday } from '@/shared/lib/appToday';
+import { useMediaQuery } from '@/shared/lib/useMediaQuery';
 import {
   formatDateTime,
   formatDay,
@@ -167,6 +169,15 @@ export default function DashboardPage() {
     setParams(new URLSearchParams({ from: toDay(from), to: toDay(to) }));
   };
 
+  const narrow = useMediaQuery('(max-width: 575px)');
+  const rangeOptions = [
+    ...DASHBOARD_PRESETS.map((d) => ({
+      value: `${d}` as PresetChoice,
+      label: t(`dashboard.range.days${d}`),
+    })),
+    { value: 'custom' as PresetChoice, label: t('dashboard.range.custom') },
+  ];
+
   const today = appToday.endOf('day');
 
   return (
@@ -180,20 +191,24 @@ export default function DashboardPage() {
         </div>
         <div
           className="page__actions dashboard__range"
-          role="group"
-          aria-label={t('dashboard.range.label')}
+          role={narrow ? undefined : 'group'}
+          aria-label={narrow ? undefined : t('dashboard.range.label')}
         >
-          <Segmented<PresetChoice>
-            value={choice}
-            onChange={choosePreset}
-            options={[
-              ...DASHBOARD_PRESETS.map((d) => ({
-                value: `${d}` as PresetChoice,
-                label: t(`dashboard.range.days${d}`),
-              })),
-              { value: 'custom', label: t('dashboard.range.custom') },
-            ]}
-          />
+          {narrow ? (
+            <Select<PresetChoice>
+              value={choice}
+              onChange={choosePreset}
+              options={rangeOptions}
+              aria-label={t('dashboard.range.label')}
+              className="dashboard__range-select"
+            />
+          ) : (
+            <Segmented<PresetChoice>
+              value={choice}
+              onChange={choosePreset}
+              options={rangeOptions}
+            />
+          )}
           {choice === 'custom' && (
             <DatePicker.RangePicker
               aria-label={t('dashboard.range.picker')}
@@ -456,6 +471,7 @@ function ProcessingPanel({ rows }: { rows: DashboardModelProcessing[] }) {
         columns={columns}
         dataSource={rows}
         pagination={false}
+        scroll={{ x: true }}
         locale={{ emptyText: t('dashboard.processing.empty') }}
       />
     </Panel>
@@ -503,6 +519,7 @@ function RecentJobsPanel({ jobs }: { jobs: DashboardRecentJob[] }) {
         columns={columns}
         dataSource={jobs}
         pagination={false}
+        scroll={{ x: true }}
         locale={{ emptyText: t('dashboard.recent.empty') }}
       />
     </Panel>

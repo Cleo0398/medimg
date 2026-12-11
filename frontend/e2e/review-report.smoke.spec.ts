@@ -153,6 +153,8 @@ async function mockBackend(page: Page): Promise<Recorded> {
         studyCount: 1,
         createdAt: '2026-11-25T08:00:00Z',
         sample: null,
+        latestStudy: null,
+        lastAiRun: null,
       }),
     ],
     ['GET', new RegExp(`^/api/v1/studies/${STUDY_ID}/findings$`), () => findings],

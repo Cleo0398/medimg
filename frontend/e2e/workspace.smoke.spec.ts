@@ -52,6 +52,8 @@ const patient = {
   studyCount: 1,
   createdAt: '2026-11-25T08:00:00Z',
   sample: null,
+  latestStudy: null,
+  lastAiRun: null,
 };
 
 /** Serves `api` for /api/ paths and `files` for signed /medimg/ paths; the rest is not mocked. */
@@ -432,6 +434,46 @@ async function boxOf(page: Page, selector: string) {
   if (!box) throw new Error(`${selector} has no box`);
   return box;
 }
+
+test.describe('CT report buttons with the panel open', () => {
+  for (const lang of ['en', 'vi'] as const) {
+    test(`stay on one row at 1280 x 800, ${lang === 'en' ? 'labelled' : 'labelled or as named icons'} (${lang})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await OPEN_VIEWER.ct(page, lang);
+
+      const bar = page.locator('.viewer-bar').first();
+      const add = bar.getByRole('button', { name: /(Add to report|Thêm vào báo cáo)$/ });
+      const open = bar.getByRole('button', { name: /(Open report|Mở báo cáo)$/ });
+      await expect(add).toBeVisible();
+      await expect(open).toBeVisible();
+
+      const addText = lang === 'en' ? 'Add to report' : 'Thêm vào báo cáo';
+      const openText = lang === 'en' ? 'Report' : 'Báo cáo';
+      if (lang === 'en') {
+        await expect(add).toContainText(addText);
+        await expect(open).toContainText(openText);
+      } else {
+        // Vietnamese is the longest copy: the labels, or the same two buttons as named icons.
+        const labelled = ((await add.textContent()) ?? '').includes(addText);
+        if (labelled) {
+          await expect(add).toContainText(addText);
+          await expect(open).toContainText(openText);
+        } else {
+          await expect(add).toHaveAccessibleName(/Thêm vào báo cáo$/);
+          await expect(open).toHaveAccessibleName(/Mở báo cáo$/);
+          await expect(add.locator('.anticon-file-add')).toHaveCount(1);
+          await expect(open.locator('.anticon-file-text')).toHaveCount(1);
+        }
+      }
+
+      // One row, nothing wrapped or cut off: two rows would not fit in 48 px.
+      expect((await bar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
+      expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    });
+  }
+});
 
 for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
   const area = kind === 'xray' ? '.viewer-page__canvas' : '.mpr-view__grid';

@@ -1,18 +1,6 @@
 import { ArrowLeftOutlined, CloudUploadOutlined, StarFilled } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import {
-  Button,
-  Card,
-  Descriptions,
-  Empty,
-  Grid,
-  Result,
-  Skeleton,
-  Table,
-  Tag,
-  Tooltip,
-  Typography,
-} from 'antd';
+import { Button, Card, Empty, Grid, Result, Skeleton, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -29,11 +17,13 @@ import { CaseSampleCard } from '@/features/samples/CaseSampleCard';
 import { PausedNote } from '@/features/workers/PausedNote';
 import { PresignedThumbnail } from '@/shared/components/PresignedThumbnail';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
+import { hasText } from '@/shared/lib/hasText';
 import { formatDateTime } from '@/shared/lib/format';
+import { CaseSummary } from './CaseSummary';
 
 export default function CaseDetailPage() {
   const { caseId = '' } = useParams();
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const can = useCan();
   const uploadPath = `/upload?caseId=${caseId}`;
@@ -92,40 +82,7 @@ export default function CaseDetailPage() {
 
       {patient.isError && <ProblemAlert error={patient.error} style={{ marginBottom: 16 }} />}
 
-      <Card title={t('caseDetail.info')} size="small" style={{ marginBottom: 16 }}>
-        {p ? (
-          <Descriptions
-            size="small"
-            column={{ xs: 1, sm: 2, lg: 4 }}
-            items={[
-              { key: 'code', label: t('cases.columns.code'), children: p.code },
-              {
-                key: 'birthYear',
-                label: t('cases.columns.birthYear'),
-                children: p.birthYear ?? t('common.none'),
-              },
-              {
-                key: 'sex',
-                label: t('cases.columns.sex'),
-                children: p.sex ? t(`cases.sex.${p.sex}`) : t('common.none'),
-              },
-              {
-                key: 'createdAt',
-                label: t('cases.columns.createdAt'),
-                children: formatDateTime(p.createdAt, i18n.language),
-              },
-              {
-                key: 'note',
-                label: t('cases.columns.note'),
-                span: 'filled',
-                children: p.note || t('common.none'),
-              },
-            ]}
-          />
-        ) : (
-          <Skeleton active paragraph={{ rows: 2 }} />
-        )}
-      </Card>
+      <CaseSummary patient={p} />
 
       {p && <CaseSampleCard patient={p} />}
 
@@ -170,8 +127,9 @@ function StudyCard({ study, onThumbError }: { study: StudyDto; onThumbError: () 
         <Link to={viewerPath} className="study-card__media" aria-label={t('caseDetail.openViewer')}>
           <PresignedThumbnail
             url={study.series[0]?.thumbnailUrl}
-            alt={`${study.modality} ${study.bodyPart}`}
+            alt={[study.modality, study.bodyPart].filter(hasText).join(' ')}
             className="study-card__thumb"
+            placeholder={{ modality: study.modality, bodyPart: study.bodyPart }}
             onError={onThumbError}
           />
         </Link>

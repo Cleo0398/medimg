@@ -21,7 +21,7 @@ import { AiPanelAside } from '../components/PanelHandle';
 import { SeriesSidebar } from '../components/SeriesSidebar';
 import { ViewerBarLead } from '../components/ViewerBar';
 import type { StudyViewProps } from '../ImageStudyView';
-import { hasText } from '../lib/hasText';
+import { hasText } from '@/shared/lib/hasText';
 import { BAR_LADDER } from '../toolbarMode';
 import { useStudyRun } from '../useStudyRun';
 import { useToolbarMode } from '../useToolbarMode';
