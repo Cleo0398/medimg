@@ -2566,6 +2566,15 @@ body {
   height: 100%;
 }
 
+/* On a narrow screen the tables in the cards give up some cell padding so their columns wrap
+   to the card before the table has to scroll. */
+@media (max-width: 767px) {
+  .dashboard-panel .ant-table-thead > tr > th,
+  .dashboard-panel .ant-table-tbody > tr > td {
+    padding-inline: var(--ant-padding-xs);
+  }
+}
+
 .dashboard-section {
   margin-bottom: 16px;
 }
