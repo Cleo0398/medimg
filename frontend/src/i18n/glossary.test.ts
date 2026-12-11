@@ -19,6 +19,13 @@ describe('glossary', () => {
     );
   });
 
+  it('has a Korean text for every entry once a Korean bundle exists', () => {
+    if (!('ko' in BUNDLES)) return;
+    expect(GLOSSARY.filter((entry) => entry.ko === undefined).map((entry) => entry.key)).toEqual(
+      [],
+    );
+  });
+
   for (const [language, messages] of Object.entries(BUNDLES)) {
     if (language !== 'ja' && language !== 'ko') continue;
     it(`is kept to by the ${language} messages`, () => {

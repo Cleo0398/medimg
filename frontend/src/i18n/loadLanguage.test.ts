@@ -41,7 +41,7 @@ describe('language loading', () => {
     dayjs.locale('en');
   });
 
-  it('keeps Japanese out of the first load until it is asked for', () => {
+  it('registers Japanese as the only lazy language', () => {
     expect(Object.keys(LAZY_LOADERS)).toEqual(['ja']);
     expect(antdLocaleFor('vi').locale).toBe('vi');
     expect(antdLocaleFor('en').locale).toBe('en');
