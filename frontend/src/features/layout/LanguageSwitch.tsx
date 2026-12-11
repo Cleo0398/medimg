@@ -1,12 +1,13 @@
 import { GlobalOutlined } from '@ant-design/icons';
-import { Segmented } from 'antd';
+import { App, Segmented } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { SUPPORTED_LANGUAGES, type Language } from '@/i18n';
+import { setLanguage, SUPPORTED_LANGUAGES, type Language } from '@/i18n';
 
 const LABELS: Record<Language, string> = { vi: 'VI', en: 'EN' };
 
 export function LanguageSwitch() {
   const { t, i18n } = useTranslation();
+  const { message } = App.useApp();
   const value: Language = i18n.language === 'en' ? 'en' : 'vi';
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -15,7 +16,11 @@ export function LanguageSwitch() {
         size="small"
         value={value}
         options={SUPPORTED_LANGUAGES.map((l) => ({ label: LABELS[l], value: l }))}
-        onChange={(lng) => void i18n.changeLanguage(lng)}
+        onChange={(lng) => {
+          setLanguage(lng).catch(() => {
+            void message.error(t('header.languageLoadFailed'));
+          });
+        }}
       />
     </span>
   );

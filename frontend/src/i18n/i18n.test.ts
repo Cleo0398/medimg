@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import i18n from '.';
+import i18n, { SUPPORTED_LANGUAGES } from '.';
+import { BUNDLES, flatten } from '@/test/bundles';
+
+const placeholders = (text: string) =>
+  [...text.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]!).sort();
+const tags = (text: string) => [...text.matchAll(/<\/?(\d+)\s*\/?>/g)].map((m) => m[0]).sort();
+
+const reference = new Map(flatten(BUNDLES.vi));
 
 describe('i18n document sync', () => {
   afterEach(async () => {
@@ -15,5 +22,39 @@ describe('i18n document sync', () => {
     await i18n.changeLanguage('en');
     expect(document.documentElement.lang).toBe('en');
     expect(document.title).toBe('MedImg – Medical imaging AI');
+  });
+});
+
+describe('message bundles', () => {
+  it('has a bundle for every supported language', () => {
+    expect(Object.keys(BUNDLES).sort()).toEqual([...SUPPORTED_LANGUAGES].sort());
+  });
+
+  describe.each(Object.entries(BUNDLES))('%s', (_language, messages) => {
+    const entries = flatten(messages);
+
+    it('has exactly the keys of the Vietnamese file', () => {
+      expect(entries.map(([key]) => key).sort()).toEqual([...reference.keys()].sort());
+    });
+
+    it('has no empty string', () => {
+      expect(entries.filter(([, text]) => text.trim() === '').map(([key]) => key)).toEqual([]);
+    });
+
+    it('keeps every placeholder of the Vietnamese text', () => {
+      const drifted = entries
+        .filter(
+          ([key, text]) => placeholders(text).join() !== placeholders(reference.get(key)!).join(),
+        )
+        .map(([key]) => key);
+      expect(drifted).toEqual([]);
+    });
+
+    it('keeps every numbered tag of the Vietnamese text', () => {
+      const drifted = entries
+        .filter(([key, text]) => tags(text).join() !== tags(reference.get(key)!).join())
+        .map(([key]) => key);
+      expect(drifted).toEqual([]);
+    });
   });
 });

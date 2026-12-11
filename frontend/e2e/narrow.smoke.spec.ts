@@ -459,7 +459,9 @@ const EMPTY_PATIENT_ID = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
 const SEEDED_CODE = 'SAMPLE-CXR-00000045_000';
 const SEEDED_PATIENT_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const LONG_NOTE =
-  'Dry cough for two weeks, no fever, no weight loss, follow-up chest film requested by the family doctor';
+  'Dry cough for two weeks, no fever, no weight loss, follow-up chest film requested by the family doctor. ' +
+  'Seen again after ten days with the same complaint; the family doctor asks for a second opinion on the ' +
+  'left lower zone before any treatment is started.';
 
 /** A page of cases: one with a picture, a CT without one, and one with no study. */
 async function mockCases(page: Page, lang: Lang) {
@@ -554,6 +556,22 @@ for (const lang of ['en', 'vi'] as const) {
         .evaluate((el) => getComputedStyle(el, '::before').content);
       expect(prefix).toContain(LABEL[lang].birthYear);
       expect(await page.getByRole('columnheader').count()).toBeGreaterThanOrEqual(8);
+      // The note keeps at most two lines; the rest is cut.
+      const clamp = row.locator('.cases-table__clamp');
+      const clampStyle = await clamp.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return {
+          whiteSpace: style.whiteSpace,
+          lines: style.getPropertyValue('-webkit-line-clamp'),
+          lineHeight: parseFloat(style.lineHeight),
+          height: el.clientHeight,
+          cut: el.scrollHeight > el.clientHeight,
+        };
+      });
+      expect(clampStyle.whiteSpace).toBe('normal');
+      expect(clampStyle.lines).toBe('2');
+      expect(clampStyle.height).toBeLessThanOrEqual(clampStyle.lineHeight * 2 + 1);
+      expect(clampStyle.cut).toBe(true);
       // The tile of a CT and the text of a case with no study are in their own rows.
       await expect(page.getByRole('img', { name: 'CT ABDOMEN' })).toBeVisible();
       await expect(
@@ -623,6 +641,12 @@ for (const lang of ['en', 'vi'] as const) {
       const note = row.locator('.cases-table__note');
       await expect(note).toBeVisible();
       expect((await note.boundingBox())?.height ?? 99).toBeLessThanOrEqual(24);
+      const noteStyle = await note.evaluate((el) => ({
+        textOverflow: getComputedStyle(el).textOverflow,
+        cut: el.scrollWidth > el.clientWidth,
+      }));
+      expect(noteStyle.textOverflow).toBe('ellipsis');
+      expect(noteStyle.cut).toBe(true);
       const table = await page.locator('.cases-table table').boundingBox();
       const last = await row.locator('td').last().boundingBox();
       expect((last?.x ?? 0) + (last?.width ?? 0)).toBeLessThanOrEqual(

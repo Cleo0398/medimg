@@ -1,10 +1,9 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { App as AntApp, ConfigProvider } from 'antd';
-import enUS from 'antd/locale/en_US';
-import viVN from 'antd/locale/vi_VN';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '@/features/auth/authStore';
+import { antdLocaleFor } from '@/i18n/loadLanguage';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { createQueryClient } from './queryClient';
 import { theme } from './theme';
@@ -31,7 +30,7 @@ export function AppProviders({ children, queryClient }: AppProvidersProps) {
   return (
     <ErrorBoundary>
       <QueryClientProvider client={client}>
-        <ConfigProvider locale={i18n.language === 'en' ? enUS : viVN} theme={theme}>
+        <ConfigProvider locale={antdLocaleFor(i18n.language)} theme={theme}>
           <AntApp>{children}</AntApp>
         </ConfigProvider>
       </QueryClientProvider>

@@ -517,8 +517,17 @@ jobs:
       - run: npm run typecheck
       - run: npm test -- --run
       - run: npm run build
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+      # Japanese and Korean screens need a font of their own on the runner. Both lists are printed,
+      # and the step fails if either language has none.
+      - name: CJK fonts present
+        run: |
+          echo "ja:"; fc-list :lang=ja family
+          echo "ko:"; fc-list :lang=ko family
+          test -n "$(fc-list :lang=ja family)" && test -n "$(fc-list :lang=ko family)"
       - name: Browser smoke tests (production build, mocked API)
-        run: npx playwright install --with-deps chromium && npm run e2e
+        run: npm run e2e
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -617,6 +626,13 @@ jobs:
       - name: Install Playwright
         working-directory: frontend
         run: npm ci && npx playwright install --with-deps chromium
+      # Japanese and Korean screens need a font of their own on the runner. Both lists are printed,
+      # and the step fails if either language has none.
+      - name: CJK fonts present
+        run: |
+          echo "ja:"; fc-list :lang=ja family
+          echo "ko:"; fc-list :lang=ko family
+          test -n "$(fc-list :lang=ja family)" && test -n "$(fc-list :lang=ko family)"
       - name: End-to-end tests
         working-directory: frontend
         run: npm run e2e:stack

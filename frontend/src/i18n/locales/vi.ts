@@ -149,6 +149,7 @@ export const vi = {
   },
   header: {
     language: 'Ngôn ngữ',
+    languageLoadFailed: 'Không tải được ngôn ngữ này. Hãy thử lại.',
     logout: 'Đăng xuất',
     account: 'Menu tài khoản',
     changePassword: 'Đổi mật khẩu',

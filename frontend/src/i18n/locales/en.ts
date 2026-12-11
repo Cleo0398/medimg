@@ -150,6 +150,7 @@ export const en: Messages = {
   },
   header: {
     language: 'Language',
+    languageLoadFailed: 'Could not load this language. Try again.',
     logout: 'Log out',
     account: 'Account menu',
     changePassword: 'Change password',
