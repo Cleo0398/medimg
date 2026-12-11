@@ -61,7 +61,7 @@ class SampleServiceTest {
 
     private static PatientDto sample(String title) {
         return new PatientDto(UUID.randomUUID(), "CASE-1", null, null, null, 0, NOW,
-                new PatientDto.Sample(title, title + ", described", "Zenodo, CC BY 4.0"));
+                new PatientDto.Sample(title, title + ", described", "Zenodo, CC BY 4.0"), null, null);
     }
 
     private static StudyDto study(UUID id, UUID patientId, SeriesDto... series) {
