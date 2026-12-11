@@ -128,6 +128,8 @@ describe('app theme in the page', () => {
     expect(css).toContain('--ant-color-text:#14222e');
     expect(css).toContain('--ant-color-text-tertiary:#5b6b78');
     expect(css).toContain('--ant-border-radius:8px');
+    for (const name of ['--ant-size-unit:', '--ant-font-size-heading-4:'])
+      expect(css).toContain(name);
     expect(document.querySelector('.ant-card')).toHaveClass('app-theme');
   });
 
