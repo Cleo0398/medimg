@@ -59,6 +59,7 @@ public class PatientService {
     public PageResponse<PatientDto> search(String q, Pageable pageable) {
         String pattern = LikePatterns.contains(q);
         Page<Patient> page = pattern == null ? patients.findLive(pageable) : patients.search(pattern, pageable);
+        // built by hand: PageResponse.of maps one element at a time and cannot take a batch mapper
         return new PageResponse<>(toDtos(page.getContent()), page.getNumber(), page.getSize(), page.getTotalElements(),
                 page.getTotalPages());
     }

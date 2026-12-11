@@ -105,7 +105,7 @@ export interface PatientDto {
 export interface CaseLatestStudy {
   modality: string | null;
   bodyPart: string | null;
-  /** A signed, time-limited URL; null when the study has no thumbnail (a CT volume). */
+  /** A signed, time-limited URL; null when the study's first series has no thumbnail. */
   thumbnailUrl: string | null;
 }
 

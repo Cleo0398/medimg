@@ -14,7 +14,7 @@ public record PatientDto(UUID id, String code, Short birthYear, String sex, Stri
     public record Sample(String title, String description, String source) {
     }
 
-    /** {@code thumbnailUrl} is null when the study has no thumbnail (a CT volume, for one). */
+    /** {@code thumbnailUrl} is null when the study's first series has no thumbnail. */
     public record LatestStudy(String modality, String bodyPart, URI thumbnailUrl) {
     }
 
