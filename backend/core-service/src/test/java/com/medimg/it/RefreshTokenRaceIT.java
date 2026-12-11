@@ -1,0 +1,102 @@
+package com.medimg.it;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import com.medimg.support.IntegrationTest;
+
+class RefreshTokenRaceIT extends IntegrationTest {
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    /**
+     * The token's row is held by the test, so that both refreshes are certainly in flight at the same time: they
+     * are released together, and only one of them may rotate the token. The other one sees it as already rotated,
+     * which is theft.
+     */
+    @Test
+    void ofTwoParallelRefreshesOfOneTokenExactlyOneSucceedsAndTheOtherCountsAsReuse() throws Exception {
+        String username = uniqueUsername("race");
+        Session session = createActiveUser(username, "DOCTOR");
+        String userId = session.user().get("id").asString();
+        String token = session.refreshToken();
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<Integer> statuses = new ArrayList<>();
+        String newToken = null;
+        try (Connection holder = superuserConnection()) {
+            holder.setAutoCommit(false);
+            try (Statement st = holder.createStatement()) {
+                st.execute("SET LOCAL search_path = medimg");
+                st.execute("SELECT id FROM refresh_token WHERE user_id = '" + userId + "' FOR UPDATE");
+            }
+            CountDownLatch go = new CountDownLatch(1);
+            Callable<Response> refresh = () -> {
+                go.await();
+                return post("/auth/refresh", null, Map.of("refreshToken", token));
+            };
+            Future<Response> a = pool.submit(refresh);
+            Future<Response> b = pool.submit(refresh);
+            go.countDown();
+
+            // both requests are now stuck behind the row held here; only then is it released
+            await().atMost(Duration.ofSeconds(15)).until(() -> waitingBackends() >= 2);
+            holder.commit();
+
+            for (Future<Response> f : List.of(a, b)) {
+                Response r = f.get();
+                statuses.add(r.status());
+                if (r.status() == 200) {
+                    newToken = r.body().get("refreshToken").asString();
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        Collections.sort(statuses);
+        assertThat(statuses).containsExactly(200, 401);
+        await().atMost(Duration.ofSeconds(5)).until(() -> jdbc.queryForObject(
+                "select count(*) from audit_log where action = 'REFRESH_TOKEN_REUSE' and username = ?",
+                Long.class, username) == 1);
+        // the reuse ended every session, the token that was just issued included
+        assertThat(post("/auth/refresh", null, Map.of("refreshToken", newToken)).status()).isEqualTo(401);
+        // no token is written to the audit log
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where username = ? and detail::text like ?",
+                Long.class, username, "%" + token + "%")).isZero();
+    }
+
+    /** Backends waiting for a lock: the two refreshes, once they are queued behind the held row. */
+    private static long waitingBackends() throws SQLException {
+        try (Connection c = superuserConnection();
+                PreparedStatement ps = c.prepareStatement("""
+                        select count(*) from pg_stat_activity
+                        where datname = current_database() and wait_event_type = 'Lock'
+                        """);
+                ResultSet rs = ps.executeQuery()) {
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+}
