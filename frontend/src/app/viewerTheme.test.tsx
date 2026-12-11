@@ -8,6 +8,8 @@ import {
   Input,
   Modal,
   Result,
+  Select,
+  Statistic,
   Table,
   Tag,
   theme,
@@ -17,6 +19,7 @@ import { useEffect } from 'react';
 import { describe, expect, it } from 'vitest';
 import { theme as appTheme } from './theme';
 import { viewerTheme } from './viewerTheme';
+import type { ThemeConfig } from 'antd';
 
 function Probe({ id }: { id: string }) {
   const { token } = theme.useToken();
@@ -194,8 +197,8 @@ describe('viewer theme inside the app theme', () => {
     const table = document.querySelector('.ant-table-wrapper');
     expect(table).toHaveClass('viewer-theme');
     const viewerRules = declarationsFor(css, 'viewer-theme');
-    expect(viewerRules).toContain('--ant-table-header-bg:#142231');
-    expect(viewerRules).toContain('--ant-table-header-color:#9fb3c2');
+    expect(viewerRules).toContain('--ant-table-header-bg:#171f29');
+    expect(viewerRules).toContain('--ant-table-header-color:#d5e1ea');
     expect(viewerRules).toContain('--ant-table-border-color:#1d2a36');
     expect(viewerRules).toContain('--ant-color-border-secondary:#1d2a36');
     expect(viewerRules).toContain('--ant-color-border:#2a3a48');
@@ -213,5 +216,94 @@ describe('viewer theme inside the app theme', () => {
       expect(viewerRules, light).not.toContain(light);
     }
     expect(document.querySelector('.ant-tag:not(.ant-tag-success)')).toHaveClass('viewer-theme');
+  });
+
+  it('resolves every component to the dark theme values, whatever component tokens the app sets', () => {
+    // An app theme with no component tokens of its own, and the viewer theme over the dark algorithm alone.
+    const previousApp: ThemeConfig = {
+      token: {
+        colorPrimary: '#0e7c86',
+        colorInfo: '#0e7c86',
+        colorLink: '#0e7c86',
+        borderRadius: 6,
+        fontFamily: appTheme.token?.fontFamily,
+      },
+      components: { Layout: appTheme.components?.Layout, Menu: appTheme.components?.Menu },
+    };
+    const previousViewer: ThemeConfig = {
+      algorithm: theme.darkAlgorithm,
+      token: {
+        colorBgBase: '#0d1620',
+        colorBgContainer: '#0d1620',
+        colorBgLayout: '#05080b',
+        colorBgElevated: '#142231',
+        colorBorder: '#2a3a48',
+        colorBorderSecondary: '#1d2a36',
+        colorText: '#d5e1ea',
+        colorTextSecondary: '#9fb3c2',
+        colorTextTertiary: '#8aa0b1',
+        colorPrimary: '#0e7c86',
+        colorLink: '#5cc8cf',
+        colorPrimaryText: '#5cc8cf',
+        colorError: '#ff7a45',
+        colorWarning: '#f5a524',
+        colorSuccess: '#52c41a',
+      },
+      components: { Layout: { headerBg: '#0d1620', bodyBg: '#05080b' } },
+    };
+    const parts = (
+      <>
+        <Card title="Card" size="small">
+          body
+        </Card>
+        <Table columns={[{ title: 'Name', dataIndex: 'n' }]} dataSource={[]} />
+        <Button type="primary">Go</Button>
+        <Tag>tag</Tag>
+        <Tag color="success">done</Tag>
+        <Tag color="processing">run</Tag>
+        <Statistic title="Count" value={3} />
+        <Input aria-label="name" />
+        <Select aria-label="pick" />
+      </>
+    );
+    render(
+      <>
+        <ConfigProvider theme={previousApp}>
+          <ConfigProvider theme={{ ...previousViewer, cssVar: { key: 'viewer-before' } }}>
+            {parts}
+          </ConfigProvider>
+        </ConfigProvider>
+        <ConfigProvider theme={appTheme}>
+          <ConfigProvider theme={{ ...viewerTheme, cssVar: { key: 'viewer-after' } }}>
+            {parts}
+          </ConfigProvider>
+        </ConfigProvider>
+      </>,
+    );
+
+    const css = injectedCss();
+    const rulesOf = (key: string) => {
+      const found = new Map<string, string>();
+      for (const rule of css.match(new RegExp(`\\.${key}[^{}]*\\{[^}]*\\}`, 'g')) ?? []) {
+        const [selector = '', body = ''] = rule.split('{');
+        found.set(selector.replace(key, 'K'), body);
+      }
+      return found;
+    };
+    const before = rulesOf('viewer-before');
+    const after = rulesOf('viewer-after');
+    expect(before.size).toBeGreaterThan(5);
+    for (const [selector, body] of before) {
+      const got = new Set((after.get(selector) ?? '').split(';'));
+      const wanted = new Set(body.split(';'));
+      expect(
+        [...wanted].filter((d) => !got.has(d)),
+        selector,
+      ).toEqual([]);
+      expect(
+        [...got].filter((d) => !wanted.has(d)),
+        selector,
+      ).toEqual([]);
+    }
   });
 });
