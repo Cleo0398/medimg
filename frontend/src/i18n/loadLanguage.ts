@@ -1,0 +1,81 @@
+import enUS from 'antd/locale/en_US';
+import viVN from 'antd/locale/vi_VN';
+import type { Locale as AntdLocale } from 'antd/es/locale';
+import dayjs from 'dayjs';
+import type { BackendModule } from 'i18next';
+
+/** What a language that is not in the first page load brings with it. */
+export interface LoadedLanguage {
+  messages: object;
+  antd: AntdLocale;
+  /** The name the language's dayjs locale registered under. */
+  dayjsLocale: string;
+}
+
+export type LanguageLoaders = Readonly<Record<string, () => Promise<LoadedLanguage>>>;
+
+/**
+ * The only place a language bundle is imported dynamically, each with its antd and dayjs locale,
+ * so none of them is part of the first page load. Vietnamese and English are bundled.
+ */
+export const LAZY_LOADERS: LanguageLoaders = {};
+
+const antdLocales = new Map<string, AntdLocale>([
+  ['vi', viVN],
+  ['en', enUS],
+]);
+const dayjsLocales = new Map<string, string>();
+
+/** antd's own texts for a language; English for one that is not loaded. */
+export function antdLocaleFor(language: string): AntdLocale {
+  return antdLocales.get(language) ?? enUS;
+}
+
+export interface LanguageLoader {
+  /** Resolves when everything the language needs is in; a language that is bundled needs nothing. */
+  load: (language: string) => Promise<void>;
+  /** Makes dayjs name months and weekdays in the language, or in English when it has no locale. */
+  applyDayjsLocale: (language: string) => void;
+  /** Serves the messages of a lazy language to i18next. */
+  backend: BackendModule;
+}
+
+export function createLanguageLoader(loaders: LanguageLoaders = LAZY_LOADERS): LanguageLoader {
+  const pending = new Map<string, Promise<LoadedLanguage>>();
+
+  function fetchLanguage(language: string): Promise<LoadedLanguage> {
+    const loader = Object.hasOwn(loaders, language) ? loaders[language] : undefined;
+    if (!loader) return Promise.reject(new Error(`No bundle for language "${language}"`));
+    const cached = pending.get(language);
+    if (cached) return cached;
+    const started = loader().then((loaded) => {
+      antdLocales.set(language, loaded.antd);
+      dayjsLocales.set(language, loaded.dayjsLocale);
+      return loaded;
+    });
+    pending.set(language, started);
+    // A failed load is tried again next time, for example after the connection is back.
+    started.catch(() => pending.delete(language));
+    return started;
+  }
+
+  return {
+    async load(language) {
+      if (Object.hasOwn(loaders, language)) await fetchLanguage(language);
+    },
+    applyDayjsLocale(language) {
+      dayjs.locale(dayjsLocales.get(language) ?? 'en');
+    },
+    backend: {
+      type: 'backend',
+      init() {},
+      read(language, _namespace, callback) {
+        fetchLanguage(language).then(
+          (loaded) => callback(null, loaded.messages),
+          (error: unknown) =>
+            callback(error instanceof Error ? error : new Error(String(error)), undefined),
+        );
+      },
+    },
+  };
+}

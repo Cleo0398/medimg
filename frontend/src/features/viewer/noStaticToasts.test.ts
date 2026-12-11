@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = join(process.cwd(), 'src', 'features');
-/** Folders whose components can appear on a viewer route. */
-const FOLDERS = ['viewer', 'ai', 'review', 'annotations', 'reports'];
+/** Folders whose components can appear on a viewer route, and the header that sits over it. */
+const FOLDERS = ['viewer', 'ai', 'review', 'annotations', 'reports', 'layout'];
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
