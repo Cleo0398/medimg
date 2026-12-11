@@ -471,7 +471,7 @@ function ProcessingPanel({ rows }: { rows: DashboardModelProcessing[] }) {
         columns={columns}
         dataSource={rows}
         pagination={false}
-        scroll={{ x: 'max-content' }}
+        scroll={{ x: true }}
         locale={{ emptyText: t('dashboard.processing.empty') }}
       />
     </Panel>
@@ -519,7 +519,7 @@ function RecentJobsPanel({ jobs }: { jobs: DashboardRecentJob[] }) {
         columns={columns}
         dataSource={jobs}
         pagination={false}
-        scroll={{ x: 'max-content' }}
+        scroll={{ x: true }}
         locale={{ emptyText: t('dashboard.recent.empty') }}
       />
     </Panel>

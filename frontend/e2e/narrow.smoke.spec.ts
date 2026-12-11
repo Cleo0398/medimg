@@ -672,6 +672,14 @@ for (const lang of ['en', 'vi'] as const) {
         .locator('.stat-card')
         .evaluateAll((cards) => Math.max(...cards.map((c) => c.getBoundingClientRect().right)));
       expect(right).toBeLessThanOrEqual(width);
+      if (width === 576) {
+        // Wide enough to wrap the cells, so the tables do not need their own scroll.
+        const tables = page.locator('.ant-card .ant-table-content');
+        await expect(tables).toHaveCount(2);
+        for (const table of await tables.all()) {
+          await expect.poll(() => table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+        }
+      }
     }
     expect(columns[768]).toBeGreaterThanOrEqual(2);
     expect(columns[576]).toBe(2);
