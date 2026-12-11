@@ -384,6 +384,10 @@ test('vi screens at 1440 and 1280', async ({ browser }) => {
     await expect(viPage.getByTestId('mpr-crosshair')).toBeVisible();
     await viPage.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
     await shot(viPage, 'vi-ct-mpr-1280', viProblems, {}, reviewDir);
+    // The bar above the CT image on its own, to check the labelled report buttons fit.
+    const barBox = await viPage.locator('.viewer-bar--tabs').boundingBox();
+    expect(barBox).not.toBeNull();
+    if (barBox) await shot(viPage, 'vi-ct-bar-1280', viProblems, { clip: barBox }, reviewDir);
     await viPage.setViewportSize({ width: 1440, height: 900 });
     await shot(viPage, 'vi-ct-mpr-1440', viProblems, {}, reviewDir);
     expect(viProblems).toEqual([]);
