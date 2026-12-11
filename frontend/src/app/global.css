@@ -9,6 +9,7 @@
   --viewer-bg: #05080b;
   --viewer-panel: #0d1620;
   --viewer-border: #1d2a36;
+  --viewer-text: #d5e1ea;
 }
 
 * {
@@ -758,6 +759,46 @@ body {
 }
 
 /* ---------- Case detail ---------- */
+/* The picture of a case or study: never cropped, and a named tile when there is none. */
+.case-thumb {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: var(--ant-border-radius);
+  background: var(--viewer-panel);
+}
+
+.case-thumb--empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px;
+  text-align: center;
+  overflow: hidden;
+}
+
+.case-thumb--no-study {
+  background: color-mix(in srgb, var(--ant-color-text) 8%, var(--ant-color-bg-container));
+  color: var(--ant-color-text-secondary);
+  font-size: var(--ant-font-size-sm);
+  line-height: 16px;
+}
+
+.case-thumb--no-study .anticon {
+  font-size: var(--ant-font-size-heading-4);
+}
+
+.case-thumb--modality {
+  color: var(--viewer-text);
+  font-size: var(--ant-font-size-lg);
+  font-weight: 600;
+  line-height: 24px;
+}
+
 .study-list {
   display: grid;
   gap: 16px;
