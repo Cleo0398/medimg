@@ -191,8 +191,8 @@ export default function DashboardPage() {
         </div>
         <div
           className="page__actions dashboard__range"
-          role="group"
-          aria-label={t('dashboard.range.label')}
+          role={narrow ? undefined : 'group'}
+          aria-label={narrow ? undefined : t('dashboard.range.label')}
         >
           {narrow ? (
             <Select<PresetChoice>

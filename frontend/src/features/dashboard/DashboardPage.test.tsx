@@ -189,6 +189,9 @@ describe('DashboardPage', () => {
       await screen.findByText('New cases');
 
       expect(screen.queryByRole('radio', { name: '30 days' })).not.toBeInTheDocument();
+      // One name for the control: the surrounding group is not labelled again.
+      expect(screen.queryByRole('group', { name: 'Period' })).not.toBeInTheDocument();
+      expect(screen.getAllByLabelText('Period')).toHaveLength(1);
       const select = screen.getByRole('combobox', { name: 'Period' });
       await user.click(select);
       await user.click(await screen.findByTitle('7 days'));
