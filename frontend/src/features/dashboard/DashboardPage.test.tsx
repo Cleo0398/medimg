@@ -168,6 +168,37 @@ describe('DashboardPage', () => {
     await waitFor(() => expect(asked.at(-1)).toEqual(lastDays(90)));
   });
 
+  it('offers the period as a drop-down on a narrow screen, which cannot fit four buttons', async () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: (query: string) => ({
+        matches: query === '(max-width: 575px)',
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      }),
+    });
+    try {
+      const user = userEvent.setup();
+      const asked = dashboardEndpoint();
+      const { router } = renderDashboard();
+      await screen.findByText('New cases');
+
+      expect(screen.queryByRole('radio', { name: '30 days' })).not.toBeInTheDocument();
+      const select = screen.getByRole('combobox', { name: 'Period' });
+      await user.click(select);
+      await user.click(await screen.findByTitle('7 days'));
+      await waitFor(() => expect(asked.at(-1)).toEqual(lastDays(7)));
+      expect(router.state.location.search).toBe('?days=7');
+    } finally {
+      if (original) Object.defineProperty(window, 'matchMedia', original);
+    }
+  });
+
   it('keeps the previous numbers on screen while a new period loads', async () => {
     const user = userEvent.setup();
     let release: () => void = () => undefined;
