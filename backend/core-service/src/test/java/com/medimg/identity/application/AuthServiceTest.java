@@ -219,6 +219,18 @@ class AuthServiceTest {
         assertThat(t.getRevokedReason()).isEqualTo(RevokedReason.LOGOUT);
     }
 
+    @Test
+    void logoutLoadsTheTokenUnderTheRowLockAndKeepsTheReasonOfARotatedOne() {
+        RefreshToken t = stored("r1");
+        t.revoke(NOW, RevokedReason.ROTATED);
+
+        service.logout("r1");
+
+        verify(tokens).findByTokenHashForUpdate(AuthService.sha256("r1"));
+        verify(tokens, never()).findByTokenHash(any());
+        assertThat(t.getRevokedReason()).isEqualTo(RevokedReason.ROTATED);
+    }
+
     // --- access ------------------------------------------------------------------------------------------------------
 
     private static AccountState state(String status, boolean changeRequired) {

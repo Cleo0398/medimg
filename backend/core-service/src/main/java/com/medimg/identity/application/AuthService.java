@@ -149,7 +149,8 @@ public class AuthService {
      */
     @Transactional
     public void logout(String rawRefreshToken) {
-        refreshTokens.findByTokenHash(sha256(rawRefreshToken)).ifPresent(token -> {
+        // locked like in refresh(): logging out must not overwrite the reason of a token that is being rotated
+        refreshTokens.findByTokenHashForUpdate(sha256(rawRefreshToken)).ifPresent(token -> {
             token.revoke(clock.instant(), RevokedReason.LOGOUT);
             String username = users.findById(token.getUserId()).map(AppUser::getUsername).orElse(null);
             events.publishEvent(AuditEvents.of("LOGOUT", "USER", token.getUserId(), Outcome.SUCCESS,
