@@ -1204,6 +1204,7 @@ export const en: Messages = {
       actionLabels: {
         WORKER_SETTINGS_CHANGED: 'Worker settings changed',
         LOGIN_THROTTLED: 'Sign-in throttled',
+        REFRESH_TOKEN_RECOVERED: 'Session recovered after a lost refresh reply',
       },
       entityType: 'Entity type',
       entityId: 'Entity id',

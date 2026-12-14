@@ -1211,6 +1211,7 @@ export const ja: Messages = {
       actionLabels: {
         WORKER_SETTINGS_CHANGED: 'ワーカー設定の変更',
         LOGIN_THROTTLED: 'ログインの制限',
+        REFRESH_TOKEN_RECOVERED: '更新の応答が失われた後のセッション復元',
       },
       entityType: '対象の種類',
       entityId: '対象ID',
