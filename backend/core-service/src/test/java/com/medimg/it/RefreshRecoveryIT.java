@@ -149,6 +149,46 @@ class RefreshRecoveryIT extends IntegrationTest {
         }
     }
 
+    @Test
+    void noErrorAnswerEchoesATokenASecretOrAHash() {
+        // 400: a malformed hash and a malformed secret, each made of text no other value could contain
+        Session session = createActiveUser(uniqueUsername("recover"), "DOCTOR");
+        String token = session.refreshToken();
+        String malformedHash = "malformed-hash-" + secret();
+        String malformedSecret = "malformed secret! " + secret();
+        Response badHash = refresh(token, malformedHash, null);
+        Response badSecret = refresh(token, null, malformedSecret);
+        assertThat(badHash.status()).isEqualTo(400);
+        assertThat(badSecret.status()).isEqualTo(400);
+
+        // 401, a wrong secret: the reuse path
+        String secret = secret();
+        String hash = sha256(secret);
+        assertThat(refresh(token, hash, null).status()).isEqualTo(200);
+        String wrongSecret = secret();
+        String hashSentWithIt = sha256(secret());
+        Response wrong = refresh(token, hashSentWithIt, wrongSecret);
+        assertThat(wrong.status()).isEqualTo(401);
+
+        // 401, the window has closed
+        Session other = createActiveUser(uniqueUsername("recover"), "DOCTOR");
+        String lateSecret = secret();
+        String lateHash = sha256(lateSecret);
+        assertThat(refresh(other.refreshToken(), lateHash, null).status()).isEqualTo(200);
+        jdbc.update("update refresh_token set revoked_at = now() - interval '3 minutes' where token_hash = ?",
+                sha256(other.refreshToken()));
+        String hashSentLate = sha256(secret());
+        Response late = refresh(other.refreshToken(), hashSentLate, lateSecret);
+        assertThat(late.status()).isEqualTo(401);
+
+        List<String> submitted = List.of(token, other.refreshToken(), malformedHash, malformedSecret, secret, hash,
+                wrongSecret, hashSentWithIt, lateSecret, lateHash, hashSentLate);
+        for (Response answer : List.of(badHash, badSecret, wrong, late)) {
+            assertThat(answer.body()).isNotNull();
+            assertThat(String.valueOf(answer.body())).doesNotContain(submitted);
+        }
+    }
+
     private Response refresh(String token, String recoveryHash, String recoverySecret) {
         Map<String, Object> body = new HashMap<>();
         body.put("refreshToken", token);
