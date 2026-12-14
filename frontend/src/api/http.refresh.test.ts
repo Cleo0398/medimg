@@ -54,6 +54,18 @@ function serveRefresh(bodies: unknown[] = []) {
   return bodies;
 }
 
+/** Records the bodies of `/auth/logout`, which is how an unused refresh token is given back. */
+function serveLogout() {
+  const bodies: unknown[] = [];
+  server.use(
+    mock.post(`${API}/auth/logout`, async ({ request }) => {
+      bodies.push(await request.json());
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  return bodies;
+}
+
 afterEach(() => {
   Reflect.deleteProperty(navigator, 'locks');
   setUserChangedHandler(null);
@@ -139,6 +151,7 @@ describe('refreshing while another tab rotated the token', () => {
     const goHome = vi.fn();
     setUserChangedHandler(goHome);
     useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const revoked = serveLogout();
     server.use(
       mock.post(`${API}/auth/refresh`, () => {
         storeFromOtherTab('T9', admin);
@@ -148,6 +161,7 @@ describe('refreshing while another tab rotated the token', () => {
 
     await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
 
+    await expect.poll(() => revoked).toEqual([{ refreshToken: 'ref-new' }]);
     expect(goHome).toHaveBeenCalledTimes(1);
     expect(JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}')).toMatchObject({
       state: { refreshToken: 'T9', user: { id: admin.id } },
@@ -156,6 +170,7 @@ describe('refreshing while another tab rotated the token', () => {
 
   it('does not write its session back after another tab signed out while the refresh was pending', async () => {
     useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const revoked = serveLogout();
     server.use(
       mock.post(`${API}/auth/refresh`, () => {
         storeFromOtherTab(null, null);
@@ -164,6 +179,8 @@ describe('refreshing while another tab rotated the token', () => {
     );
 
     await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+    await expect.poll(() => revoked).toEqual([{ refreshToken: 'ref-new' }]);
 
     const s = useAuthStore.getState();
     expect(s.refreshToken).toBeNull();

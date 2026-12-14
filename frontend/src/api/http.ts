@@ -45,6 +45,8 @@ function doRefresh(): Promise<string> {
       const now = readStoredSession();
       if (now && (now.refreshToken === null || now.user?.id !== useAuthStore.getState().user?.id)) {
         applyStoredSession(now);
+        // The server issued a token nobody will store: give it back, without waiting for it.
+        authHttp.post('/auth/logout', { refreshToken: data.refreshToken }).catch(() => undefined);
         throw new SessionExpiredError();
       }
       // Signed out (or in as someone else) in this tab while the refresh was in flight.

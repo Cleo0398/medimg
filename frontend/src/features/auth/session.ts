@@ -29,9 +29,11 @@ export function useLogout() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return useCallback(async () => {
-    const { refreshToken: held, clear } = useAuthStore.getState();
-    // Another tab may have rotated the token since; the one it stored is the live one.
-    const refreshToken = readStoredSession()?.refreshToken ?? held;
+    const { refreshToken: held, user, clear } = useAuthStore.getState();
+    // Another tab may have rotated the token since; the one it stored is the live one. If it
+    // belongs to someone else who signed in meanwhile, it is not this tab's to revoke.
+    const stored = readStoredSession();
+    const refreshToken = stored?.user?.id === user?.id ? (stored?.refreshToken ?? held) : held;
     clear();
     queryClient.clear();
     const revoke = refreshToken ? authApi.logout(refreshToken).catch(() => undefined) : null;

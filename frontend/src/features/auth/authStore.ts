@@ -141,7 +141,7 @@ function parseStoredSession(raw: string | null): StoredSession | undefined {
 
 /**
  * What storage holds now. No record means another tab removed it, so the session is over;
- * `undefined` only when storage cannot be read at all.
+ * `undefined` only when storage cannot be read or parsed.
  */
 export function readStoredSession(): StoredSession | undefined {
   try {
