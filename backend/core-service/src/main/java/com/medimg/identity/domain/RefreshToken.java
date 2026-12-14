@@ -1,5 +1,8 @@
 package com.medimg.identity.domain;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -51,6 +54,14 @@ public class RefreshToken {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    /** Hash of the one-time secret that lets the client of a rotation recover its successor; null if none was sent. */
+    @Column(name = "recovery_hash", columnDefinition = "bpchar(64)")
+    private String recoveryHash;
+
+    /** The token this one was rotated into, while that is the one the client may still be missing. */
+    @Column(name = "replaced_by")
+    private UUID replacedBy;
+
     public RefreshToken(UUID userId, String tokenHash, Instant expiresAt, Instant now) {
         this.id = UUID.randomUUID();
         this.userId = userId;
@@ -80,5 +91,30 @@ public class RefreshToken {
             revokedAt = at;
             revokedReason = reason;
         }
+    }
+
+    /** Exchanges this token for {@code successor}; {@code recoveryHash} is kept so that a lost answer can be recovered. */
+    public void rotate(Instant at, UUID successor, String recoveryHash) {
+        revoke(at, RevokedReason.ROTATED);
+        this.replacedBy = successor;
+        this.recoveryHash = recoveryHash;
+    }
+
+    /**
+     * True if this token was rotated at most {@code window} ago and {@code secretHash} is the hash it was rotated
+     * with. The comparison takes the same time whatever the hashes share.
+     */
+    public boolean canRecover(String secretHash, Instant now, Duration window) {
+        if (!wasRotated() || replacedBy == null || recoveryHash == null || secretHash == null
+                || !revokedAt.plus(window).isAfter(now)) {
+            return false;
+        }
+        return MessageDigest.isEqual(recoveryHash.getBytes(StandardCharsets.UTF_8), secretHash.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The lost successor was replaced by {@code successor}; only the holder of the secret behind {@code nextRecoveryHash} may recover again. */
+    public void recoveredInto(UUID successor, String nextRecoveryHash) {
+        this.replacedBy = successor;
+        this.recoveryHash = nextRecoveryHash;
     }
 }

@@ -48,6 +48,7 @@ class AuthServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-11-26T08:00:00Z");
     private static final String ADDRESS = "203.0.113.7";
+    private static final Duration WINDOW = Duration.ofMinutes(2);
     /** Passwords of the fixtures, made up for each run. */
     private static final String CURRENT = "pw-" + UUID.randomUUID();
     private static final String NEXT = "pw-" + UUID.randomUUID();
@@ -74,7 +75,7 @@ class AuthServiceTest {
                 .build());
         when(tokens.save(any())).thenAnswer(i -> i.getArgument(0));
         service = new AuthService(users, tokens, encoder, jwtEncoder,
-                new JwtProperties("medimg-core", Duration.ofMinutes(15), Duration.ofDays(7), null, null), events,
+                new JwtProperties("medimg-core", Duration.ofMinutes(15), Duration.ofDays(7), null, null, WINDOW), events,
                 Clock.fixed(NOW, ZoneOffset.UTC), throttle, TransactionOperations.withoutTransaction());
         when(throttle.admitLogin(anyString(), anyString())).thenReturn(attempt);
         when(throttle.admitPasswordChange(any())).thenReturn(attempt);
@@ -166,14 +167,16 @@ class AuthServiceTest {
     private RefreshToken stored(String raw) {
         RefreshToken t = new RefreshToken(user.getId(), AuthService.sha256(raw), NOW.plusSeconds(3600), NOW.minusSeconds(60));
         when(tokens.findByTokenHash(AuthService.sha256(raw))).thenReturn(Optional.of(t));
+        when(tokens.findUserIdByTokenHash(AuthService.sha256(raw))).thenReturn(Optional.of(user.getId()));
         when(tokens.findByTokenHashForUpdate(AuthService.sha256(raw))).thenReturn(Optional.of(t));
+        when(users.lockById(user.getId())).thenReturn(Optional.of(user.getId()));
         return t;
     }
 
     @Test
     void refreshRotatesTheToken() {
         RefreshToken t = stored("r1");
-        service.refresh("r1");
+        service.refresh("r1", null, null);
         assertThat(t.getRevokedReason()).isEqualTo(RevokedReason.ROTATED);
     }
 
@@ -181,7 +184,7 @@ class AuthServiceTest {
     void aLockedUserCannotRefreshAndThatIsNotTakenForTheft() {
         RefreshToken t = stored("r1");
         user.lock(UUID.randomUUID(), NOW);
-        assertThatThrownBy(() -> service.refresh("r1")).satisfies(e ->
+        assertThatThrownBy(() -> service.refresh("r1", null, null)).satisfies(e ->
                 assertThat(((ApiException) e).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED));
         assertThat(t.getRevokedReason()).isEqualTo(RevokedReason.LOCKED);
         verify(tokens, never()).revokeAllForUser(any(), any(), any());
@@ -192,7 +195,7 @@ class AuthServiceTest {
     void replayingARotatedTokenRevokesEverySession() {
         RefreshToken t = stored("r1");
         t.revoke(NOW.minusSeconds(10), RevokedReason.ROTATED);
-        assertThatThrownBy(() -> service.refresh("r1")).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.refresh("r1", null, null)).isInstanceOf(ApiException.class);
         verify(tokens).revokeAllForUser(user.getId(), NOW, RevokedReason.REUSE_DETECTED);
         assertThat(lastAudit().action()).isEqualTo("REFRESH_TOKEN_REUSE");
     }
@@ -201,15 +204,17 @@ class AuthServiceTest {
     void aTokenRevokedByAPasswordChangeIsRefusedWithoutRevokingTheOtherSessions() {
         RefreshToken t = stored("r1");
         t.revoke(NOW.minusSeconds(10), RevokedReason.PASSWORD_CHANGED);
-        assertThatThrownBy(() -> service.refresh("r1")).hasMessage("Refresh token revoked");
+        assertThatThrownBy(() -> service.refresh("r1", null, null)).hasMessage("Refresh token revoked");
         verify(tokens, never()).revokeAllForUser(any(), any(), any());
     }
 
     @Test
     void anExpiredTokenIsRefused() {
         RefreshToken t = new RefreshToken(user.getId(), AuthService.sha256("old"), NOW.minusSeconds(1), NOW.minusSeconds(99));
+        when(tokens.findUserIdByTokenHash(AuthService.sha256("old"))).thenReturn(Optional.of(user.getId()));
         when(tokens.findByTokenHashForUpdate(AuthService.sha256("old"))).thenReturn(Optional.of(t));
-        assertThatThrownBy(() -> service.refresh("old")).hasMessage("Refresh token expired");
+        when(users.lockById(user.getId())).thenReturn(Optional.of(user.getId()));
+        assertThatThrownBy(() -> service.refresh("old", null, null)).hasMessage("Refresh token expired");
     }
 
     @Test
@@ -229,6 +234,167 @@ class AuthServiceTest {
         verify(tokens).findByTokenHashForUpdate(AuthService.sha256("r1"));
         verify(tokens, never()).findByTokenHash(any());
         assertThat(t.getRevokedReason()).isEqualTo(RevokedReason.ROTATED);
+    }
+
+    // --- recovery of a refresh whose answer was lost ----------------------------------------------------------------
+
+    private static final String SECRET = "secret-" + UUID.randomUUID();
+    private static final String HASH_OF_SECRET = AuthService.sha256(SECRET);
+    private static final String NEXT_HASH = AuthService.sha256("next-" + UUID.randomUUID());
+
+    /** A token rotated {@code agoSeconds} ago into an unused successor; the client left {@link #HASH_OF_SECRET}. */
+    private RefreshToken rotatedInto(String raw, RefreshToken successor, long agoSeconds) {
+        RefreshToken t = stored(raw);
+        t.rotate(NOW.minusSeconds(agoSeconds), successor.getId(), HASH_OF_SECRET);
+        when(tokens.findByIdForUpdate(successor.getId())).thenReturn(Optional.of(successor));
+        return t;
+    }
+
+    private RefreshToken unusedSuccessor() {
+        return new RefreshToken(user.getId(), AuthService.sha256("succ-" + UUID.randomUUID()), NOW.plusSeconds(3600),
+                NOW.minusSeconds(30));
+    }
+
+    @Test
+    void refreshStoresTheRecoveryHashAndTheSuccessorOnTheRotatedToken() {
+        RefreshToken t = stored("r1");
+
+        service.refresh("r1", HASH_OF_SECRET, null);
+
+        ArgumentCaptor<RefreshToken> saved = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(tokens).save(saved.capture());
+        assertThat(t.getReplacedBy()).isEqualTo(saved.getValue().getId());
+        assertThat(t.getRecoveryHash()).isEqualTo(HASH_OF_SECRET);
+        assertThat(t.getRevokedReason()).isEqualTo(RevokedReason.ROTATED);
+    }
+
+    @Test
+    void theUserRowIsLockedBeforeTheTokenRow() {
+        stored("r1");
+
+        service.refresh("r1", null, null);
+
+        var order = org.mockito.Mockito.inOrder(users, tokens);
+        order.verify(users).lockById(user.getId());
+        order.verify(tokens).findByTokenHashForUpdate(AuthService.sha256("r1"));
+    }
+
+    @Test
+    void aLostAnswerIsRecoveredWithinTheWindowAndTheUnusedSuccessorIsRevoked() {
+        RefreshToken successor = unusedSuccessor();
+        RefreshToken t = rotatedInto("r1", successor, 60);
+
+        TokenResponse response = service.refresh("r1", NEXT_HASH, SECRET);
+
+        assertThat(response.refreshToken()).isNotBlank();
+        assertThat(successor.getRevokedReason()).isEqualTo(RevokedReason.ROTATED);
+        ArgumentCaptor<RefreshToken> saved = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(tokens).save(saved.capture());
+        assertThat(t.getReplacedBy()).isEqualTo(saved.getValue().getId());
+        assertThat(t.getRecoveryHash()).isEqualTo(NEXT_HASH);
+        verify(tokens, never()).revokeAllForUser(any(), any(), any());
+        AuditEvent audit = lastAudit();
+        assertThat(audit.action()).isEqualTo("REFRESH_TOKEN_RECOVERED");
+        assertThat(audit.outcome()).isEqualTo(Outcome.SUCCESS);
+    }
+
+    @Test
+    void theRecoveryWindowRunsFromTheFirstRotation() {
+        RefreshToken successor = unusedSuccessor();
+        rotatedInto("r1", successor, WINDOW.toSeconds() - 1);
+
+        assertThat(service.refresh("r1", null, SECRET).refreshToken()).isNotBlank();
+    }
+
+    @Test
+    void afterTheWindowARotatedTokenIsReuseEvenWithTheRightSecret() {
+        RefreshToken successor = unusedSuccessor();
+        rotatedInto("r1", successor, WINDOW.toSeconds() + 1);
+
+        assertThatThrownBy(() -> service.refresh("r1", null, SECRET)).hasMessage("Refresh token already used");
+
+        verify(tokens).revokeAllForUser(user.getId(), NOW, RevokedReason.REUSE_DETECTED);
+        assertThat(lastAudit().action()).isEqualTo("REFRESH_TOKEN_REUSE");
+    }
+
+    @Test
+    void aWrongSecretIsReuse() {
+        rotatedInto("r1", unusedSuccessor(), 10);
+
+        assertThatThrownBy(() -> service.refresh("r1", null, "not-" + SECRET)).hasMessage("Refresh token already used");
+
+        verify(tokens).revokeAllForUser(user.getId(), NOW, RevokedReason.REUSE_DETECTED);
+    }
+
+    @Test
+    void aRotatedTokenWithoutASecretIsReuse() {
+        rotatedInto("r1", unusedSuccessor(), 10);
+
+        assertThatThrownBy(() -> service.refresh("r1", NEXT_HASH, null)).hasMessage("Refresh token already used");
+
+        verify(tokens).revokeAllForUser(user.getId(), NOW, RevokedReason.REUSE_DETECTED);
+    }
+
+    @Test
+    void aSuccessorThatWasAlreadyUsedMakesItReuse() {
+        RefreshToken successor = unusedSuccessor();
+        successor.revoke(NOW.minusSeconds(5), RevokedReason.ROTATED);
+        rotatedInto("r1", successor, 10);
+
+        assertThatThrownBy(() -> service.refresh("r1", null, SECRET)).hasMessage("Refresh token already used");
+
+        verify(tokens).revokeAllForUser(user.getId(), NOW, RevokedReason.REUSE_DETECTED);
+    }
+
+    @Test
+    void aSecondRecoveryWithTheSameSecretIsReuse() {
+        RefreshToken successor = unusedSuccessor();
+        rotatedInto("r1", successor, 10);
+        service.refresh("r1", NEXT_HASH, SECRET);
+
+        // the hash on the token is now the new one, so the first secret no longer opens it
+        assertThatThrownBy(() -> service.refresh("r1", null, SECRET)).hasMessage("Refresh token already used");
+    }
+
+    @Test
+    void aSecretSentWithATokenThatWasNotRotatedIsIgnored() {
+        RefreshToken t = stored("r1");
+
+        TokenResponse response = service.refresh("r1", NEXT_HASH, SECRET);
+
+        assertThat(response.refreshToken()).isNotBlank();
+        assertThat(t.getRevokedReason()).isEqualTo(RevokedReason.ROTATED);
+        assertThat(t.getRecoveryHash()).isEqualTo(NEXT_HASH);
+        verify(events, never()).publishEvent(any(AuditEvent.class));
+    }
+
+    @Test
+    void aTokenRotatedWithoutARecoveryHashCannotBeRecovered() {
+        RefreshToken t = stored("r1");
+        RefreshToken successor = unusedSuccessor();
+        t.rotate(NOW.minusSeconds(10), successor.getId(), null);
+        when(tokens.findByIdForUpdate(successor.getId())).thenReturn(Optional.of(successor));
+
+        assertThatThrownBy(() -> service.refresh("r1", null, SECRET)).hasMessage("Refresh token already used");
+    }
+
+    @Test
+    void noAuditEventCarriesATokenASecretOrAHash() {
+        RefreshToken successor = unusedSuccessor();
+        RefreshToken t = rotatedInto("r1", successor, 10);
+
+        service.refresh("r1", NEXT_HASH, SECRET);
+        assertThatThrownBy(() -> service.refresh("r1", null, SECRET));
+
+        ArgumentCaptor<AuditEvent> captor = ArgumentCaptor.forClass(AuditEvent.class);
+        verify(events, org.mockito.Mockito.atLeastOnce()).publishEvent(captor.capture());
+        for (AuditEvent e : captor.getAllValues()) {
+            String all = e.toString();
+            for (String secret : List.of(SECRET, HASH_OF_SECRET, NEXT_HASH, AuthService.sha256("r1"),
+                    t.getTokenHash())) {
+                assertThat(all).doesNotContain(secret);
+            }
+        }
     }
 
     // --- access ------------------------------------------------------------------------------------------------------

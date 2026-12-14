@@ -16,6 +16,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 @RestController
@@ -31,7 +32,14 @@ class AuthController {
                                  @NotBlank @Size(max = 200) String newPassword) {
     }
 
-    record RefreshRequest(@NotBlank @Size(max = 200) String refreshToken) {
+    /**
+     * {@code recoveryHash} (SHA-256 in lower-case hex) is stored with the rotation it asks for; {@code recoverySecret}
+     * is the secret behind the hash sent with an earlier request, to recover a successor whose answer was lost. Both
+     * are optional, and logout ignores them.
+     */
+    record RefreshRequest(@NotBlank @Size(max = 200) String refreshToken,
+                          @Pattern(regexp = "[0-9a-f]{64}") String recoveryHash,
+                          @Size(max = 64) String recoverySecret) {
     }
 
     private final AuthService auth;
@@ -52,7 +60,7 @@ class AuthController {
 
     @PostMapping("/auth/refresh")
     TokenResponse refresh(@Valid @RequestBody RefreshRequest req) {
-        return auth.refresh(req.refreshToken());
+        return auth.refresh(req.refreshToken(), req.recoveryHash(), req.recoverySecret());
     }
 
     @PostMapping("/auth/logout")
