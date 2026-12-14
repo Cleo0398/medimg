@@ -4,8 +4,11 @@ import { en } from './locales/en';
 import { vi, type Messages } from './locales/vi';
 import { createLanguageLoader, type LanguageLoader } from './loadLanguage';
 
-export const SUPPORTED_LANGUAGES = ['vi', 'en'] as const;
+export const SUPPORTED_LANGUAGES = ['vi', 'en', 'ja'] as const;
 export type Language = (typeof SUPPORTED_LANGUAGES)[number];
+
+/** The languages the switch offers; a language is added here once its copy has been reviewed. */
+export const OFFERED_LANGUAGES = ['vi', 'en'] as const satisfies readonly Language[];
 
 const LANGUAGE_STORAGE_KEY = 'medimg.lang';
 const DEFAULT_LANGUAGE = 'vi';

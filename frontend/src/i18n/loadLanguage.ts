@@ -18,7 +18,16 @@ export type LanguageLoaders = Readonly<Record<string, () => Promise<LoadedLangua
  * The only place a language bundle is imported dynamically, each with its antd and dayjs locale,
  * so none of them is part of the first page load. Vietnamese and English are bundled.
  */
-export const LAZY_LOADERS: LanguageLoaders = {};
+export const LAZY_LOADERS: LanguageLoaders = {
+  ja: async () => {
+    const [{ ja }, { default: antd }] = await Promise.all([
+      import('./locales/ja'),
+      import('antd/locale/ja_JP'),
+      import('dayjs/locale/ja'),
+    ]);
+    return { messages: ja, antd, dayjsLocale: 'ja' };
+  },
+};
 
 const BUNDLED_ANTD: ReadonlyArray<readonly [string, AntdLocale]> = [
   ['vi', viVN],

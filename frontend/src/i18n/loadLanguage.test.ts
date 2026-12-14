@@ -3,6 +3,7 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/ja';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '.';
+import { ja } from './locales/ja';
 import {
   antdLocaleFor,
   createLanguageLoader,
@@ -40,11 +41,19 @@ describe('language loading', () => {
     dayjs.locale('en');
   });
 
-  it('keeps no lazy language until one is registered', () => {
-    expect(Object.keys(LAZY_LOADERS)).toEqual([]);
+  it('registers Japanese as the only lazy language', () => {
+    expect(Object.keys(LAZY_LOADERS)).toEqual(['ja']);
     expect(antdLocaleFor('vi').locale).toBe('vi');
     expect(antdLocaleFor('en').locale).toBe('en');
     expect(antdLocaleFor('ja').locale).toBe('en');
+  });
+
+  it('loads the Japanese messages, antd texts and dayjs locale together', async () => {
+    const loader = createLanguageLoader();
+    expect(await loader.load('ja')).toBe(ja);
+    expect(antdLocaleFor('ja').locale).toBe('ja');
+    loader.applyDayjsLocale('ja');
+    expect(dayjs.locale()).toBe('ja');
   });
 
   it('changes the language only after its bundle has loaded', async () => {
