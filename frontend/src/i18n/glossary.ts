@@ -28,6 +28,8 @@ const KO_LABEL =
 const KO_LABEL_DESCRIPTIVE =
   'a descriptive rendering of this chest X-ray finding label, not an established single term; not checked against a published list';
 const KO_PLANE = 'standard Korean name of the imaging plane; not checked against a published list';
+const KO_AXIAL =
+  '축상면: fixed by the label table; 횡단면 is the other common Korean name; not checked against a published list';
 const KO_TERM = 'standard Korean clinical term; not checked against a published list';
 const KO_ANATOMICAL =
   'Korean anatomical and medical terminology as used in clinical practice; not checked entry by entry against a published list';
@@ -47,7 +49,7 @@ export const FINDING_LABELS: readonly GlossaryEntry[] = [
     ko: '경화',
     koSource: KO_LABEL,
     source:
-      'kept international: the word Japanese chest radiology uses; 浸潤影 is already the name of Infiltration, so it cannot be reused; not checked against a published list',
+      'kept international: the word Japanese chest radiology is expected to use; 浸潤影 is already the name of Infiltration, so it cannot be reused; not checked against a published list',
   },
   {
     key: 'findingLabels.Infiltration',
@@ -123,14 +125,14 @@ export const ANATOMY: readonly GlossaryEntry[] = [
   {
     key: 'structures.kidney_left',
     ja: '左腎',
-    ko: '왼쪽 신장',
+    ko: '좌측 신장',
     koSource: KO_ANATOMICAL,
     source: ANATOMICAL,
   },
   {
     key: 'structures.kidney_right',
     ja: '右腎',
-    ko: '오른쪽 신장',
+    ko: '우측 신장',
     koSource: KO_ANATOMICAL,
     source: ANATOMICAL,
   },
@@ -159,14 +161,14 @@ export const ANATOMY: readonly GlossaryEntry[] = [
   {
     key: 'structures.lung_left',
     ja: '左肺',
-    ko: '왼쪽 폐',
+    ko: '좌측 폐',
     koSource: KO_ANATOMICAL,
     source: ANATOMICAL,
   },
   {
     key: 'structures.lung_right',
     ja: '右肺',
-    ko: '오른쪽 폐',
+    ko: '우측 폐',
     koSource: KO_ANATOMICAL,
     source: ANATOMICAL,
   },
@@ -202,7 +204,7 @@ export const ANATOMY: readonly GlossaryEntry[] = [
   },
   { key: 'structures.spine', ja: '脊椎', ko: '척추', koSource: KO_ANATOMICAL, source: ANATOMICAL },
   { key: 'structures.ribs', ja: '肋骨', ko: '늑골', koSource: KO_ANATOMICAL, source: ANATOMICAL },
-  { key: 'structures.hip', ja: '寛骨', ko: '관골', koSource: KO_ANATOMICAL, source: ANATOMICAL },
+  { key: 'structures.hip', ja: '寛骨', ko: '골반뼈', koSource: KO_ANATOMICAL, source: ANATOMICAL },
   {
     key: 'structures.femur',
     ja: '大腿骨',
@@ -221,7 +223,7 @@ export const ANATOMY: readonly GlossaryEntry[] = [
     key: 'viewer.mpr.views.axial',
     ja: '横断像 (Axial)',
     ko: '축상면 (Axial)',
-    koSource: KO_PLANE,
+    koSource: KO_AXIAL,
     source: PLANE,
   },
   {
@@ -242,7 +244,7 @@ export const ANATOMY: readonly GlossaryEntry[] = [
     key: 'viewer.mpr.viewsShort.axial',
     ja: '横断像',
     ko: '축상면',
-    koSource: KO_PLANE,
+    koSource: KO_AXIAL,
     source: PLANE,
   },
   {

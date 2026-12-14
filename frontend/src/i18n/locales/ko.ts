@@ -55,7 +55,7 @@ export const ko: Messages = {
     },
     cxr: {
       name: '흉부 X선 분류기',
-      use: '흉부 X선 영상 한 장을 읽고 {{labelCount}}가지 소견의 점수를 내는 연구 및 교육용 데모입니다. 이곳에서 영상을 검토하는 의료인에게 두 번째 의견을 제공합니다. 진단이 아닙니다.',
+      use: '흉부 X선 영상 한 장을 읽고 {{labelCount}}가지 소견의 점수를 내는 연구 및 교육용 데모입니다. 이곳에서 영상을 검토하는 의료인에게 한 번 더 살펴볼 수 있도록 돕습니다. 진단이 아닙니다.',
       inputs:
         '정면 흉부 X선 영상 한 장 (PNG, JPEG 또는 DICOM), 최대 50 MB, 각 변 256 px 이상. 224 x 224 px에 맞게 크기가 조정됩니다.',
       outputs:
@@ -74,7 +74,7 @@ export const ko: Messages = {
     },
     ct: {
       name: 'CT 장기 분할',
-      use: 'CT 영상에서 장기를 자동으로 분할하는 연구 및 교육용 데모입니다. 장기와 그 부피를 3D로 볼 수 있습니다. 이곳에서 영상을 검토하는 의료인에게 두 번째 의견을 제공합니다. 진단이 아닙니다.',
+      use: 'CT 영상에서 장기를 자동으로 분할하는 연구 및 교육용 데모입니다. 장기와 그 부피를 3D로 볼 수 있습니다. 이곳에서 영상을 검토하는 의료인에게 한 번 더 살펴볼 수 있도록 돕습니다. 진단이 아닙니다.',
       inputs:
         'CT 볼륨 하나: NIfTI 파일, 또는 DICOM 시리즈나 영상 슬라이스의 ZIP 파일. 최대 500 MB, 슬라이스 {{minSlices}}장 이상.',
       outputs:
@@ -154,12 +154,12 @@ export const ko: Messages = {
     logout: '로그아웃',
     account: '계정 메뉴',
     changePassword: '비밀번호 변경',
-    about: '소개',
+    about: 'MedImg 소개',
   },
   roles: {
     ADMIN: '관리자',
     DOCTOR: '의사',
-    TECHNICIAN: '기사',
+    TECHNICIAN: '의료기사',
     RESEARCHER: '연구원',
   },
   auth: {
@@ -202,11 +202,11 @@ export const ko: Messages = {
     clearSearch: '검색 지우기',
     trySamples: '샘플 증례 사용해 보기',
     trySamplesHint: '영상이 없으신가요? 준비된 샘플 증례를 열어 보세요.',
-    created: '증례 {{code}}을(를) 만들었습니다',
+    created: '증례를 만들었습니다: {{code}}',
     total: '증례 {{count}}건',
     columns: {
       thumbnail: '영상',
-      lastAi: '최근 AI',
+      lastAi: '최근 AI 실행',
       code: '증례 코드',
       birthYear: '출생 연도',
       sex: '성별',
@@ -266,7 +266,7 @@ export const ko: Messages = {
     segmented: '분할됨',
     analysed: 'AI 결과 있음',
     open: '열기',
-    openStudy: '{{title}} ({{modality}})을(를) 뷰어에서 열기',
+    openStudy: '뷰어에서 열기: {{title}} ({{modality}})',
     caseLink: '증례 {{code}}',
     source: '출처',
     noStudies: '이 증례에는 아직 영상이 없습니다',
@@ -484,7 +484,7 @@ export const ko: Messages = {
       },
       clipFrom: '{{axis}}: 시작',
       clipTo: '{{axis}}: 끝',
-      clipWaiting: '메시를 불러오기를 기다리는 중…',
+      clipWaiting: '메시 불러오기를 기다리는 중…',
       hint: '왼쪽 드래그: 회전 · 오른쪽 드래그: 이동 · 휠: 확대/축소 · 구조 클릭: MPR에서 보기',
       noMeshes: '이 실행에는 3D 메시가 없습니다',
       runFirst: '3D 구조를 보려면 장기 분할을 실행하세요',
@@ -501,7 +501,7 @@ export const ko: Messages = {
     structures: '구조: {{count}}',
     structure: '구조',
     volume: '부피',
-    noStructures: '구조가 발견되지 않았습니다',
+    noStructures: '구조를 찾지 못했습니다',
     cancelJob: '작업 취소',
     retryJob: '작업 재시도',
     queuePosition: '대기 순서: {{position}}',
@@ -543,7 +543,7 @@ export const ko: Messages = {
     },
     started: 'AI 작업을 제출했습니다',
     selectRun: '소견을 보려면 실행 기록을 선택하세요',
-    disclaimer: 'AI 출력은 연구 참고용입니다.',
+    disclaimer: 'AI 출력은 연구 참고용일 뿐입니다.',
     inputCheck: {
       titleNotChest: '이 영상은 흉부 X선이 아닐 수 있습니다',
       descNotChest:
@@ -773,7 +773,7 @@ export const ko: Messages = {
     amend: {
       button: '정정본 만들기',
       hint: '서명된 보고서는 확정본입니다. 수정하거나 보완하려면 정정본 (다음 버전)을 만드세요.',
-      done: '정정본 v{{version}}을(를) 만들었습니다',
+      done: '정정본을 만들었습니다: v{{version}}',
     },
     author: '작성자',
     signedBy: '서명자',
@@ -784,7 +784,7 @@ export const ko: Messages = {
     signedLine: '{{name}} 서명, {{time}}',
     updatedLine: '마지막 저장 {{time}}',
     addImage: {
-      button: '보고서 추가',
+      button: '보고서에 추가',
       tooltip: '현재 화면 (보이는 주석 포함)을 보고서의 주요 영상으로 캡처합니다',
       title: '보고서에 주요 영상 추가',
       submit: '추가',
@@ -803,14 +803,14 @@ export const ko: Messages = {
   structures: {
     liver: '간',
     spleen: '비장',
-    kidney_left: '왼쪽 신장',
-    kidney_right: '오른쪽 신장',
+    kidney_left: '좌측 신장',
+    kidney_right: '우측 신장',
     pancreas: '췌장',
     stomach: '위',
     gallbladder: '담낭',
     urinary_bladder: '방광',
-    lung_left: '왼쪽 폐',
-    lung_right: '오른쪽 폐',
+    lung_left: '좌측 폐',
+    lung_right: '우측 폐',
     heart: '심장',
     aorta: '대동맥',
     esophagus: '식도',
@@ -819,7 +819,7 @@ export const ko: Messages = {
     small_bowel: '소장',
     spine: '척추',
     ribs: '늑골',
-    hip: '관골',
+    hip: '골반뼈',
     femur: '대퇴골',
     adrenal_glands: '부신',
   },
@@ -866,14 +866,15 @@ export const ko: Messages = {
     policyTitle: '새 비밀번호는 다음을 충족해야 합니다',
     policy: {
       length: '10자 이상',
-      maxBytes: '72바이트 이하 (악센트 문자와 이모지는 2~4바이트로 계산)',
+      maxBytes: '72바이트 이하 (악센트 문자와 이모지는 2~4바이트, 한글은 3바이트로 계산)',
       letterDigit: '문자와 숫자를 포함',
       differs: '현재 비밀번호와 다름',
       username: '사용자 이름을 포함하지 않음',
     },
     errors: {
       length: '10자 이상으로 입력하세요',
-      tooLong: '너무 깁니다. 최대 72바이트 (악센트 문자와 이모지는 2~4바이트로 계산)',
+      tooLong:
+        '너무 깁니다. 최대 72바이트 (악센트 문자와 이모지는 2~4바이트, 한글은 3바이트로 계산)',
       letter: '문자를 하나 이상 추가하세요',
       digit: '숫자를 하나 이상 추가하세요',
       same: '현재 비밀번호와 달라야 합니다',
@@ -891,7 +892,7 @@ export const ko: Messages = {
       custom: '직접 지정',
       picker: '기간 직접 지정',
       tooLong: '최대 {{max}}일까지 선택할 수 있습니다',
-      invalid: '주소의 기간이 올바르지 않아 최근 30일을 표시합니다.',
+      invalid: 'URL의 기간 지정이 올바르지 않아 최근 30일을 표시합니다.',
     },
     cards: {
       cases: '새 증례',
@@ -957,7 +958,7 @@ export const ko: Messages = {
     resources: {
       title: '리소스',
       intro:
-        'AI 워커와 수집 워커가 하는 작업과, 컨테이너 한도 대비 CPU 및 메모리 사용량입니다. 5초마다 갱신됩니다.',
+        'AI 워커와 가져오기 워커가 하는 작업과, 컨테이너 한도 대비 CPU 및 메모리 사용량입니다. 5초마다 갱신됩니다.',
       updatedAt: '{{time}} 갱신',
       loadError: '리소스를 불러오지 못했습니다',
       queues: {
@@ -972,7 +973,7 @@ export const ko: Messages = {
       workers: {
         title: '워커',
         ai: 'AI 워커 ({{kind}})',
-        ingest: '수집 워커',
+        ingest: '가져오기 워커',
         other: '워커',
       },
       states: {
@@ -1054,7 +1055,7 @@ export const ko: Messages = {
       stale: '{{duration}} 동안 보고가 없습니다. 워커가 멈췄거나 과부하 상태일 수 있습니다',
       noAiWorker: '실행 중인 AI 워커가 없습니다. 워커가 시작될 때까지 AI 작업은 대기합니다.',
       noIngestWorker:
-        '실행 중인 수집 워커가 없습니다. 워커가 시작될 때까지 CT, DICOM, ZIP 업로드는 대기합니다.',
+        '실행 중인 가져오기 워커가 없습니다. 워커가 시작될 때까지 CT, DICOM, ZIP 업로드는 대기합니다.',
     },
     users: {
       title: '사용자',
@@ -1067,7 +1068,7 @@ export const ko: Messages = {
       total: '사용자 {{count}}명',
       empty: '이 조건에 맞는 사용자가 없습니다',
       you: '나',
-      never: '없음',
+      never: '기록 없음',
       mustChange: '비밀번호 변경 필요',
       statuses: {
         ACTIVE: '활성',
@@ -1080,7 +1081,7 @@ export const ko: Messages = {
         status: '상태',
         lastLogin: '최근 로그인',
         createdAt: '생성일',
-        actions: '작업',
+        actions: '관리',
       },
       actions: {
         edit: '수정',
@@ -1099,9 +1100,9 @@ export const ko: Messages = {
         createTitle: '새 사용자',
         editTitle: '{{username}} 수정',
         username: '사용자 이름',
-        usernameHelp: '영문 소문자, 숫자, ".", "_", "-" 3~50자. 나중에 변경할 수 없습니다',
+        usernameHelp: '영문 소문자, 숫자, “.”, “_”, “-” 3~50자. 나중에 변경할 수 없습니다',
         usernameRequired: '사용자 이름을 입력하세요',
-        usernamePattern: '영문 소문자, 숫자, ".", "_", "-"를 3~50자로 입력하세요',
+        usernamePattern: '영문 소문자, 숫자, “.”, “_”, “-”를 3~50자로 입력하세요',
         usernameTaken: '이미 사용 중인 사용자 이름입니다',
         fullName: '이름',
         fullNameRequired: '이름을 입력하세요',
@@ -1118,7 +1119,7 @@ export const ko: Messages = {
         gone: '이 사용자는 더 이상 목록에 없습니다. 대화상자를 닫고 다시 검색하세요.',
       },
       confirm: {
-        lockTitle: '{{username}}을(를) 잠그시겠습니까?',
+        lockTitle: '“{{username}}” 사용자를 잠그시겠습니까?',
         lockBody:
           '더 이상 로그인하거나 세션을 갱신할 수 없습니다. 이미 열려 있는 세션은 액세스 토큰이 만료되는 15분 이내에 종료됩니다.',
         unlockTitle: '{{username}}의 잠금을 해제하시겠습니까?',
@@ -1128,14 +1129,14 @@ export const ko: Messages = {
           '현재 비밀번호는 즉시 사용할 수 없게 되고 세션도 갱신할 수 없게 됩니다. 전달할 임시 비밀번호가 발급되며, 사용자는 다음 로그인 때 이를 변경해야 합니다.',
       },
       done: {
-        created: '사용자 {{username}}을(를) 만들었습니다',
-        updated: '사용자 {{username}}을(를) 저장했습니다',
-        locked: '{{username}}이(가) 잠겼습니다',
+        created: '사용자를 만들었습니다: {{username}}',
+        updated: '사용자를 저장했습니다: {{username}}',
+        locked: '사용자를 잠갔습니다: {{username}}',
         unlocked: '{{username}}의 잠금이 해제되었습니다',
       },
       temp: {
         title: '임시 비밀번호',
-        createdIntro: '계정 {{username}}을(를) 다음 임시 비밀번호로 만들었습니다:',
+        createdIntro: '다음 임시 비밀번호로 계정을 만들었습니다 ({{username}}):',
         resetIntro: '{{username}}의 새 임시 비밀번호:',
         label: '임시 비밀번호',
         warning:
@@ -1162,7 +1163,7 @@ export const ko: Messages = {
       },
       columns: {
         model: '모델',
-        task: '작업',
+        task: '분석 유형',
         inputs: '입력',
         status: '상태',
         jobs: '작업 수',
@@ -1171,7 +1172,7 @@ export const ko: Messages = {
         avg: '평균 추론',
         p95: 'p95 추론',
         lastUsed: '최근 사용',
-        actions: '작업',
+        actions: '관리',
       },
       noSwitch: {
         STAGING: '스테이징 모델은 여기서 켜거나 끌 수 없습니다',
@@ -1180,15 +1181,15 @@ export const ko: Messages = {
       enable: '활성화',
       disable: '비활성화',
       confirm: {
-        disableTitle: '{{name}}을(를) 비활성화하시겠습니까?',
+        disableTitle: '“{{name}}” 모델을 비활성화하시겠습니까?',
         disableBody:
           'AI 패널에서 사라지고 새 실행이 거부됩니다. 이미 대기 중이거나 실행 중인 작업은 정상적으로 끝납니다.',
-        enableTitle: '{{name}}을(를) 활성화하시겠습니까?',
+        enableTitle: '“{{name}}” 모델을 활성화하시겠습니까?',
         enableBody: 'AI 패널에 다시 표시됩니다.',
       },
       done: {
-        enabled: '{{name}}을(를) 활성화했습니다',
-        disabled: '{{name}}을(를) 비활성화했습니다',
+        enabled: '모델을 활성화했습니다: {{name}}',
+        disabled: '모델을 비활성화했습니다: {{name}}',
       },
     },
     audit: {
@@ -1210,7 +1211,7 @@ export const ko: Messages = {
       reset: '초기화',
       rangeRequired: '기간을 선택하세요',
       rangeTooLong: '최대 {{max}}일까지 선택할 수 있습니다',
-      rangeInvalid: '주소의 기간이 올바르지 않아 최근 7일을 표시합니다.',
+      rangeInvalid: 'URL의 기간 지정이 올바르지 않아 최근 7일을 표시합니다.',
       outcomes: {
         SUCCESS: '성공',
         FAILURE: '실패',
@@ -1230,9 +1231,9 @@ export const ko: Messages = {
         none: '상세 정보 없음',
         scope: '범위',
         scopes: {
-          ACCOUNT_ADDRESS: '한 주소에서의 계정',
-          ADDRESS: '한 주소에서의 여러 계정',
-          ACCOUNT: '여러 주소에서의 계정',
+          ACCOUNT_ADDRESS: '한 IP 주소에서의 계정',
+          ADDRESS: '한 IP 주소에서의 여러 계정',
+          ACCOUNT: '여러 IP 주소에서의 계정',
           PASSWORD_CHANGE: '비밀번호 변경',
         },
         changes: '변경 내용',
@@ -1249,7 +1250,7 @@ export const ko: Messages = {
       total: '항목 {{count}}건',
       empty: '이 조건에 맞는 항목이 없습니다',
       export: 'CSV 내보내기',
-      exported: 'CSV를 {{name}}(으)로 저장했습니다',
+      exported: 'CSV를 저장했습니다: {{name}}',
       exportFailed: '내보내지 못했습니다',
     },
   },
