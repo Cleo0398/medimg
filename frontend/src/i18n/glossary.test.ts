@@ -19,11 +19,21 @@ describe('glossary', () => {
     );
   });
 
-  it('has a Korean text for every entry once a Korean bundle exists', () => {
+  it('has a Korean text and a Korean source for every entry once a Korean bundle exists', () => {
     if (!('ko' in BUNDLES)) return;
     expect(GLOSSARY.filter((entry) => entry.ko === undefined).map((entry) => entry.key)).toEqual(
       [],
     );
+    expect(
+      GLOSSARY.filter((entry) => (entry.koSource ?? '').trim() === '').map((entry) => entry.key),
+    ).toEqual([]);
+  });
+
+  it('never says a term was checked against a list unless it says it was not', () => {
+    const claims = GLOSSARY.flatMap((entry) => [entry.source, entry.koSource ?? '']).filter(
+      (text) => /checked against|checked entry/.test(text),
+    );
+    expect(claims.filter((text) => !/not checked/.test(text))).toEqual([]);
   });
 
   for (const [language, messages] of Object.entries(BUNDLES)) {
