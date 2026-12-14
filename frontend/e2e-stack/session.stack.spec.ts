@@ -34,6 +34,7 @@ test('two tabs keep their session across a refresh', async ({ page: tabA }) => {
     (r) => /\/api\/v1\/patients(\?|$)/.test(r.url()) && r.status() === 200,
   );
   await tabB.getByPlaceholder('Search by case code or note').fill('a');
+  await tabB.getByPlaceholder('Search by case code or note').press('Enter');
 
   expect((await replayedRefresh).status()).toBe(200);
   expect(refused).toBe(true);
