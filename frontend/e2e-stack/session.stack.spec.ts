@@ -8,10 +8,6 @@ test('two tabs keep their session across a refresh', async ({ page: tabA }) => {
   const context = tabA.context();
   await context.addInitScript(() => localStorage.setItem('medimg.lang', 'en'));
   const tabB = await context.newPage();
-  const refreshStatuses: number[] = [];
-  tabB.on('response', (response) => {
-    if (response.url().includes('/api/v1/auth/refresh')) refreshStatuses.push(response.status());
-  });
   await tabB.goto('/cases');
   await expect(tabB.getByRole('heading', { name: 'Cases' })).toBeVisible();
 
@@ -33,10 +29,15 @@ test('two tabs keep their session across a refresh', async ({ page: tabA }) => {
       body: JSON.stringify({ title: 'Unauthorized', status: 401, detail: 'Token expired' }),
     });
   });
+  const replayedRefresh = tabB.waitForResponse((r) => r.url().includes('/api/v1/auth/refresh'));
+  const replayedList = tabB.waitForResponse(
+    (r) => /\/api\/v1\/patients(\?|$)/.test(r.url()) && r.status() === 200,
+  );
   await tabB.getByPlaceholder('Search by case code or note').fill('a');
 
-  await expect.poll(() => refreshStatuses.length).toBeGreaterThan(0);
-  expect(refreshStatuses.every((status) => status === 200)).toBe(true);
+  expect((await replayedRefresh).status()).toBe(200);
+  expect(refused).toBe(true);
+  await replayedList;
   await expect(tabB.getByRole('heading', { name: 'Cases' })).toBeVisible();
   expect(tabB.url()).not.toContain('/login');
 
