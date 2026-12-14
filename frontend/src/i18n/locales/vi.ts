@@ -1203,6 +1203,7 @@ export const vi = {
       actionLabels: {
         WORKER_SETTINGS_CHANGED: 'Thay đổi cài đặt worker',
         LOGIN_THROTTLED: 'Đăng nhập bị tạm chặn',
+        REFRESH_TOKEN_RECOVERED: 'Khôi phục phiên sau khi mất phản hồi làm mới',
       },
       entityType: 'Loại đối tượng',
       entityId: 'Mã đối tượng',

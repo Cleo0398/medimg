@@ -41,6 +41,13 @@ public interface AppUserRepository extends JpaRepository<AppUser, UUID> {
             """, nativeQuery = true)
     Optional<AccountState> findAccountState(UUID id);
 
+    /**
+     * Locks the user's row until the end of the transaction, without loading it. Every path that locks a user and
+     * tokens locks the user first, so that two of them cannot wait for each other.
+     */
+    @Query(value = "select u.id from app_user u where u.id = :id for no key update", nativeQuery = true)
+    Optional<UUID> lockById(UUID id);
+
     /** Bulk update: a login does not change the version an admin edits against. */
     @Modifying
     @Query("update AppUser u set u.lastLoginAt = :at where u.id = :id")

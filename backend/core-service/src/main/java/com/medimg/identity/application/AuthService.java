@@ -12,6 +12,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -113,13 +114,24 @@ public class AuthService {
     /**
      * Rotates the refresh token. Re-use of an already rotated token revokes every session of the user; a token revoked
      * for another reason (logout, lock, password reset or change) is just refused, as is any token of a locked user.
-     * The token's row is locked while it is checked and rotated, so that two requests with the same token cannot both
-     * succeed: the later one finds it rotated.
+     *
+     * <p>The user's row is locked first and the token's row next, in this order wherever both are taken, so that two
+     * requests of one user are served one after the other: two requests with the same token cannot both succeed, and
+     * a replay cannot revoke the sessions in the middle of another refresh and leave its successor alive.
+     *
+     * <p>One exception to the re-use rule: a client that never received the answer of a rotation may ask for the
+     * successor again. It does so by presenting the rotated token with the secret whose hash it sent with the
+     * rotation, within {@code refreshRecoveryWindow} of that rotation and while the successor has not been used. The
+     * unused successor is then revoked and a new one issued.
      */
     @Transactional(noRollbackFor = ApiException.class)
-    public TokenResponse refresh(String rawRefreshToken) {
+    public TokenResponse refresh(String rawRefreshToken, String recoveryHash, String recoverySecret) {
         Instant now = clock.instant();
-        RefreshToken token = refreshTokens.findByTokenHashForUpdate(sha256(rawRefreshToken))
+        String tokenHash = sha256(rawRefreshToken);
+        UUID userId = refreshTokens.findUserIdByTokenHash(tokenHash)
+                .orElseThrow(() -> ApiException.unauthorized("Invalid refresh token"));
+        users.lockById(userId).orElseThrow(() -> ApiException.unauthorized("Invalid refresh token"));
+        RefreshToken token = refreshTokens.findByTokenHashForUpdate(tokenHash)
                 .orElseThrow(() -> ApiException.unauthorized("Invalid refresh token"));
         AppUser user = users.findById(token.getUserId())
                 .orElseThrow(() -> ApiException.unauthorized("Invalid refresh token"));
@@ -128,6 +140,10 @@ public class AuthService {
             throw ApiException.unauthorized("Invalid refresh token");
         }
         if (token.wasRotated()) {
+            Optional<RefreshToken> lost = unusedSuccessor(token, recoveryHash, recoverySecret, now);
+            if (lost.isPresent()) {
+                return recover(user, token, lost.get(), recoveryHash, now);
+            }
             refreshTokens.revokeAllForUser(token.getUserId(), now, RevokedReason.REUSE_DETECTED);
             events.publishEvent(AuditEvents.of("REFRESH_TOKEN_REUSE", "USER", token.getUserId(), Outcome.FAILURE,
                     token.getUserId(), user.getUsername(), null));
@@ -139,8 +155,35 @@ public class AuthService {
         if (token.isExpired(now)) {
             throw ApiException.unauthorized("Refresh token expired");
         }
-        token.revoke(now, RevokedReason.ROTATED);
-        return issue(user, now);
+        Issued issued = issueSession(user, now);
+        token.rotate(now, issued.session().getId(), recoveryHash);
+        return issued.response();
+    }
+
+    /**
+     * The successor of a rotated token, locked, when the secret opens the recovery and the successor is still unused.
+     * A request that asks for its next recovery with the hash of the secret it is using would leave that secret valid
+     * for another recovery, so it is refused like any other replay.
+     */
+    private Optional<RefreshToken> unusedSuccessor(RefreshToken rotated, String nextRecoveryHash, String recoverySecret,
+                                                   Instant now) {
+        if (recoverySecret == null) {
+            return Optional.empty();
+        }
+        String secretHash = sha256(recoverySecret);
+        if (!rotated.canRecover(secretHash, now, props.refreshRecoveryWindow()) || sameHash(secretHash, nextRecoveryHash)) {
+            return Optional.empty();
+        }
+        return refreshTokens.findByIdForUpdate(rotated.getReplacedBy()).filter(s -> !s.isRevoked());
+    }
+
+    private TokenResponse recover(AppUser user, RefreshToken rotated, RefreshToken lost, String recoveryHash, Instant now) {
+        lost.revoke(now, RevokedReason.ROTATED);
+        Issued issued = issueSession(user, now);
+        rotated.recoveredInto(issued.session().getId(), recoveryHash);
+        events.publishEvent(AuditEvents.of("REFRESH_TOKEN_RECOVERED", "USER", user.getId(), Outcome.SUCCESS,
+                user.getId(), user.getUsername(), null));
+        return issued.response();
     }
 
     /**
@@ -223,6 +266,14 @@ public class AuthService {
     }
 
     private TokenResponse issue(AppUser user, Instant now) {
+        return issueSession(user, now).response();
+    }
+
+    /** A new session: its refresh token as the client gets it, and the row that stores the hash of that token. */
+    private record Issued(TokenResponse response, RefreshToken session) {
+    }
+
+    private Issued issueSession(AppUser user, Instant now) {
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);
         String refresh = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
@@ -241,7 +292,11 @@ public class AuthService {
                 .build();
         JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).build();
         String access = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
-        return new TokenResponse(access, refresh, props.accessTokenTtl().toSeconds(), dto);
+        return new Issued(new TokenResponse(access, refresh, props.accessTokenTtl().toSeconds(), dto), session);
+    }
+
+    private static boolean sameHash(String a, String b) {
+        return b != null && MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
     }
 
     static String sha256(String value) {

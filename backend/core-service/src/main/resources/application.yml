@@ -76,6 +76,7 @@ app:
       issuer: medimg-core
       access-token-ttl: 15m
       refresh-token-ttl: 7d
+      refresh-recovery-window: 2m
       # PEM files; when empty a throwaway RSA key pair is generated at startup (tokens die on restart).
       private-key-location: ${JWT_PRIVATE_KEY:}
       public-key-location: ${JWT_PUBLIC_KEY:}
