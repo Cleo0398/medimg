@@ -1,5 +1,7 @@
+import enUS from 'antd/locale/en_US';
 import { afterEach, describe, expect, it } from 'vitest';
-import i18n, { SUPPORTED_LANGUAGES } from '.';
+import i18n, { createI18n, SUPPORTED_LANGUAGES } from '.';
+import { createLanguageLoader, forgetLoadedLanguages } from './loadLanguage';
 import { BUNDLES, flatten } from '@/test/bundles';
 
 const placeholders = (text: string) =>
@@ -22,6 +24,32 @@ describe('i18n document sync', () => {
     await i18n.changeLanguage('en');
     expect(document.documentElement.lang).toBe('en');
     expect(document.title).toBe('MedImg – Medical imaging AI');
+  });
+});
+
+describe('a key missing from ja or ko', () => {
+  afterEach(() => forgetLoadedLanguages());
+
+  it.each(['ja', 'ko'] as const)('is shown in English, not Vietnamese, in %s', async (language) => {
+    const { header, ...rest } = BUNDLES[language];
+    const { logout: _logout, ...otherHeader } = header;
+    const handle = createI18n({
+      supported: ['vi', 'en', language],
+      language,
+      loader: createLanguageLoader({
+        [language]: () =>
+          Promise.resolve({
+            messages: { ...rest, header: otherHeader },
+            antd: enUS,
+            dayjsLocale: 'en',
+          }),
+      }),
+    });
+    await handle.ready;
+
+    expect(handle.instance.language).toBe(language);
+    expect(handle.instance.t('header.logout')).toBe(BUNDLES.en.header.logout);
+    expect(handle.instance.t('header.about')).toBe(BUNDLES[language].header.about);
   });
 });
 

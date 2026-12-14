@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { listSeparator, localeTag } from './locale';
+import { listSeparator, localeTag, usesExplicitDateFields } from './locale';
+
+describe('usesExplicitDateFields', () => {
+  it('is true for Japanese and Korean only', () => {
+    expect(['vi', 'en', 'ja', 'ko', 'fr'].filter(usesExplicitDateFields)).toEqual(['ja', 'ko']);
+  });
+});
 
 describe('localeTag', () => {
   it.each([

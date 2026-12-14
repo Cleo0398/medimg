@@ -47,7 +47,7 @@ export const FINDING_LABELS: readonly GlossaryEntry[] = [
     ko: '경화',
     koSource: KO_LABEL,
     source:
-      'kept international: the word Japanese chest radiology uses; 浸潤影 is already the name of Infiltration, so it cannot be reused',
+      'kept international: the word Japanese chest radiology uses; 浸潤影 is already the name of Infiltration, so it cannot be reused; not checked against a published list',
   },
   {
     key: 'findingLabels.Infiltration',
@@ -112,7 +112,7 @@ export const FINDING_LABELS: readonly GlossaryEntry[] = [
     ko: '심종격동 확대',
     koSource: KO_LABEL_DESCRIPTIVE,
     source:
-      'a descriptive rendering of this chest X-ray finding label; not an established single term',
+      'a descriptive rendering of this chest X-ray finding label; not an established single term; not checked against a published list',
   },
 ];
 
@@ -269,14 +269,15 @@ export const TERMS: readonly GlossaryEntry[] = [
     ko: '시리즈',
     koSource:
       'kept in Korean transliteration: the word Korean DICOM viewers are expected to use; not checked against a published list',
-    source: 'kept international: the word Japanese DICOM viewers use',
+    source:
+      'kept international: the word Japanese DICOM viewers use; not checked against a published list',
   },
   {
     key: 'nav.cases',
     ja: '症例',
     ko: '증례',
     koSource: KO_TERM,
-    source: 'standard clinical term',
+    source: 'standard clinical term; not checked against a published list',
   },
   { key: 'nav.samples', ja: 'サンプル症例', ko: '샘플 증례', koSource: KO_TERM, source: STANDARD },
   {
@@ -284,7 +285,7 @@ export const TERMS: readonly GlossaryEntry[] = [
     ja: '所見',
     ko: '소견',
     koSource: KO_TERM,
-    source: 'standard clinical term',
+    source: 'standard clinical term; not checked against a published list',
   },
   {
     key: 'ai.threshold',
@@ -292,14 +293,15 @@ export const TERMS: readonly GlossaryEntry[] = [
     ko: '임계값',
     koSource: KO_TERM,
     source:
-      'kept in kana: the character 閾 is outside the 常用漢字表, so public and technical Japanese writes しきい値',
+      'kept in kana: the character 閾 is outside the 常用漢字表, so public and technical Japanese writes しきい値; not checked against a published list',
   },
   {
     key: 'ai.score',
     ja: 'スコア',
     ko: '점수',
     koSource: 'the ordinary Korean word for a model score; not checked against a published list',
-    source: 'kept international: the ordinary word for a model score',
+    source:
+      'kept international: the ordinary word for a model score; not checked against a published list',
   },
 ];
 

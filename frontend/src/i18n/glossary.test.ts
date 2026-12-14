@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { GLOSSARY } from './glossary';
 import { BUNDLES, flatten } from '@/test/bundles';
 
+/** The sentences the safety texts were agreed as; they cite no list. */
+const AGREED_WORDING = ['banner.demo', 'about.footer'];
+
+/** A source is either marked as not checked, or names a page that was opened and the day. */
+function isHonest(text: string): boolean {
+  return /not checked/.test(text) || /https?:\/\/\S+.*\d{4}-\d{2}-\d{2}/.test(text);
+}
+
 const vietnamese = new Map(flatten(BUNDLES.vi));
 
 describe('glossary', () => {
@@ -29,11 +37,25 @@ describe('glossary', () => {
     ).toEqual([]);
   });
 
-  it('never says a term was checked against a list unless it says it was not', () => {
-    const claims = GLOSSARY.flatMap((entry) => [entry.source, entry.koSource ?? '']).filter(
-      (text) => /checked against|checked entry/.test(text),
+  it('tells a check from a source that was not opened', () => {
+    expect(isHonest('standard Japanese clinical term; not checked against a published list')).toBe(
+      true,
     );
-    expect(claims.filter((text) => !/not checked/.test(text))).toEqual([]);
+    expect(
+      isHonest('Korean Society of Radiology, https://example.org/terms, opened 2026-12-20'),
+    ).toBe(true);
+    expect(isHonest('verified against the KSR glossary')).toBe(false);
+    expect(isHonest('Korean Society of Radiology terminology')).toBe(false);
+  });
+
+  it('says for every term either that it was not checked, or where and when it was', () => {
+    const unsupported = GLOSSARY.flatMap((entry) => [
+      { key: entry.key, language: 'ja', text: entry.source },
+      { key: entry.key, language: 'ko', text: entry.koSource ?? entry.source },
+    ])
+      .filter(({ key, text }) => !AGREED_WORDING.includes(key) && !isHonest(text))
+      .map(({ key, language }) => `${key} (${language})`);
+    expect(unsupported).toEqual([]);
   });
 
   for (const [language, messages] of Object.entries(BUNDLES)) {

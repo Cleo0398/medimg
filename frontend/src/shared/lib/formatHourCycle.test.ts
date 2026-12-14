@@ -11,8 +11,13 @@ describe('formatDateTime clock', () => {
   });
 });
 
-describe('formatDateTime in Japanese and Korean', () => {
+describe('formatDateTime in each language', () => {
   const afternoon = '2026-12-11T14:05:00';
+
+  it('keeps the short date style in Vietnamese and English', () => {
+    expect(formatDateTime(afternoon, 'vi')).toBe('14:05 11/12/26');
+    expect(formatDateTime(afternoon, 'en')).toBe('11/12/2026, 14:05');
+  });
 
   it('writes the year in full, then month, day and time, in the order each language reads', () => {
     expect(formatDateTime(afternoon, 'ja')).toBe('2026/12/11 14:05');

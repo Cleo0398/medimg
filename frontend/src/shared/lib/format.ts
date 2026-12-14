@@ -1,13 +1,13 @@
 /** Formatting helpers shared by features. Locale follows the active UI language. */
 import { dayInZone } from './appToday';
-import { listSeparator, localeTag } from './locale';
+import { listSeparator, localeTag, usesExplicitDateFields } from './locale';
 
 export function formatDateTime(iso: string | null | undefined, locale: string): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
   return new Intl.DateTimeFormat(localeTag(locale), {
-    ...(locale === 'ja' || locale === 'ko' ? EXPLICIT_DATE_TIME : SHORT_DATE_TIME),
+    ...(usesExplicitDateFields(locale) ? EXPLICIT_DATE_TIME : SHORT_DATE_TIME),
     hourCycle: 'h23',
   }).format(date);
 }

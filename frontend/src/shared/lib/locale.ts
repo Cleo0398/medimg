@@ -16,3 +16,8 @@ export function localeTag(language: string): string {
 export function listSeparator(language: string): string {
   return language === 'vi' ? '; ' : ', ';
 }
+
+/** Japanese and Korean read the short date style with a two-digit year, so they spell the fields. */
+export function usesExplicitDateFields(language: string): boolean {
+  return language === 'ja' || language === 'ko';
+}
