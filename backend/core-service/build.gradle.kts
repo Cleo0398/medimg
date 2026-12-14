@@ -18,7 +18,7 @@ repositories {
     mavenCentral()
 }
 
-val awsSdkVersion = "2.60.0"
+val awsSdkVersion = "2.60.3"
 val springdocVersion = "3.2.1"
 val archunitVersion = "1.5.1"
 val openHtmlToPdfVersion = "1.2.4"
