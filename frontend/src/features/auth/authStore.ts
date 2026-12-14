@@ -139,11 +139,13 @@ function parseStoredSession(raw: string | null): StoredSession | undefined {
   }
 }
 
-/** What storage holds now; `undefined` when it holds no session record or cannot be read. */
+/**
+ * What storage holds now. No record means another tab removed it, so the session is over;
+ * `undefined` only when storage cannot be read at all.
+ */
 export function readStoredSession(): StoredSession | undefined {
   try {
-    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-    return raw === null ? undefined : parseStoredSession(raw);
+    return parseStoredSession(localStorage.getItem(AUTH_STORAGE_KEY));
   } catch {
     return undefined;
   }
@@ -186,10 +188,14 @@ export function applyStoredSession(stored: StoredSession): StoredSessionOutcome 
   return 'adopted';
 }
 
-/** `storage` events fire in the other tabs of the browser when one tab changes the session. */
+/**
+ * `storage` events fire in the other tabs of the browser when one tab changes the session. What is
+ * applied is what storage holds now, not the value the event carries: a late event can name a
+ * token this tab has already rotated since.
+ */
 export function handleAuthStorageEvent(event: StorageEvent): void {
   if (event.key !== null && event.key !== AUTH_STORAGE_KEY) return;
-  const stored = event.key === null ? parseStoredSession(null) : parseStoredSession(event.newValue);
+  const stored = readStoredSession();
   if (stored) applyStoredSession(stored);
 }
 

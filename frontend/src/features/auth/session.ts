@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import { useNavigate } from 'react-router';
 import { authApi } from '@/api/endpoints';
 import type { LoginRequest, Role } from '@/api/types';
-import { useAuthStore } from './authStore';
+import { readStoredSession, useAuthStore } from './authStore';
 
 export const DEMO_PASSWORD = 'Demo@12345';
 export const DEMO_ACCOUNTS = [
@@ -29,7 +29,9 @@ export function useLogout() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return useCallback(async () => {
-    const { refreshToken, clear } = useAuthStore.getState();
+    const { refreshToken: held, clear } = useAuthStore.getState();
+    // Another tab may have rotated the token since; the one it stored is the live one.
+    const refreshToken = readStoredSession()?.refreshToken ?? held;
     clear();
     queryClient.clear();
     const revoke = refreshToken ? authApi.logout(refreshToken).catch(() => undefined) : null;

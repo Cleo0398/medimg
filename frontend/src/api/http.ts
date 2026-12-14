@@ -40,7 +40,14 @@ function doRefresh(): Promise<string> {
     const isCurrentSession = () => useAuthStore.getState().refreshToken === refreshToken;
     try {
       const { data } = await authHttp.post<TokenResponse>('/auth/refresh', { refreshToken });
-      // Signed out (or in as someone else) while the refresh was in flight: keep that state.
+      // Another tab signed out, or in as someone else, while the refresh was in flight: its
+      // state stays as it wrote it, and this reply is not stored over it.
+      const now = readStoredSession();
+      if (now && (now.refreshToken === null || now.user?.id !== useAuthStore.getState().user?.id)) {
+        applyStoredSession(now);
+        throw new SessionExpiredError();
+      }
+      // Signed out (or in as someone else) in this tab while the refresh was in flight.
       if (!isCurrentSession()) throw new SessionExpiredError();
       useAuthStore.getState().setSession(data);
       return data.accessToken;

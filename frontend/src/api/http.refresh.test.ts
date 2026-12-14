@@ -115,11 +115,62 @@ describe('refreshing while another tab rotated the token', () => {
 
   it('sends the in-memory token when storage cannot be read', async () => {
     useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
-    localStorage.removeItem(AUTH_STORAGE_KEY);
+    const unreadable = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage unavailable');
+    });
     const bodies = serveRefresh();
 
     await refreshAccessToken();
+    unreadable.mockRestore();
     expect(bodies).toEqual([{ refreshToken: 'T0' }]);
+  });
+
+  it('treats a missing session record as signed out in another tab', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    const bodies = serveRefresh();
+
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(bodies).toEqual([]);
+    expect(useAuthStore.getState().signedOutElsewhere).toBe(true);
+  });
+
+  it('does not write its session over another user who signed in while the refresh was pending', async () => {
+    const goHome = vi.fn();
+    setUserChangedHandler(goHome);
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    server.use(
+      mock.post(`${API}/auth/refresh`, () => {
+        storeFromOtherTab('T9', admin);
+        return HttpResponse.json(tokens('acc-new', 'ref-new'));
+      }),
+    );
+
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+    expect(goHome).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}')).toMatchObject({
+      state: { refreshToken: 'T9', user: { id: admin.id } },
+    });
+  });
+
+  it('does not write its session back after another tab signed out while the refresh was pending', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    server.use(
+      mock.post(`${API}/auth/refresh`, () => {
+        storeFromOtherTab(null, null);
+        return HttpResponse.json(tokens('acc-new', 'ref-new'));
+      }),
+    );
+
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+    const s = useAuthStore.getState();
+    expect(s.refreshToken).toBeNull();
+    expect(s.signedOutElsewhere).toBe(true);
+    expect(JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}')).toMatchObject({
+      state: { refreshToken: null, user: null },
+    });
   });
 
   it('signs this tab out, with the notice, when another tab already signed out', async () => {
@@ -221,6 +272,20 @@ describe('the storage listener', () => {
     expect(s.refreshToken).toBe('T1');
     expect(s.user).toEqual(doctor);
     expect(s.accessToken).toBeNull();
+  });
+
+  it('applies what storage holds now, not the value the late event carries', () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    storeFromOtherTab('T2');
+
+    handleAuthStorageEvent(
+      new StorageEvent('storage', {
+        key: AUTH_STORAGE_KEY,
+        newValue: JSON.stringify({ state: { refreshToken: 'T1', user: doctor }, version: 1 }),
+      }),
+    );
+
+    expect(useAuthStore.getState().refreshToken).toBe('T2');
   });
 
   it('ignores other keys and a same-token echo', () => {
