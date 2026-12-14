@@ -2,10 +2,10 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { tokens } from '@/test/fixtures';
+import { admin, doctor, tokens } from '@/test/fixtures';
 import { LocationProbe, renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
-import { useAuthStore } from './authStore';
+import { AUTH_STORAGE_KEY, useAuthStore } from './authStore';
 import { useLogout } from './session';
 
 function LogoutButton() {
@@ -43,6 +43,50 @@ describe('useLogout', () => {
     expect(body).toEqual({ refreshToken: 'r1' });
     expect(useAuthStore.getState().refreshToken).toBeNull();
     expect(useAuthStore.getState().sessionExpired).toBe(false);
+  });
+
+  it('revokes the token another tab stored, since the one in memory may be used up', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession(tokens('acc', 'r1'));
+    localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({ state: { refreshToken: 'r2', user: doctor }, version: 1 }),
+    );
+    let body: unknown = null;
+    server.use(
+      mock.post(`${API}/auth/logout`, async ({ request }) => {
+        body = await request.json();
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    renderLogout();
+    await user.click(screen.getByRole('button', { name: 'logout' }));
+
+    expect(await screen.findByTestId('location')).toHaveTextContent('/login');
+    expect(body).toEqual({ refreshToken: 'r2' });
+  });
+
+  it('keeps to its own token when the stored one belongs to another user', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession(tokens('acc', 'r1'));
+    localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({ state: { refreshToken: 'r9', user: admin }, version: 1 }),
+    );
+    let body: unknown = null;
+    server.use(
+      mock.post(`${API}/auth/logout`, async ({ request }) => {
+        body = await request.json();
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    renderLogout();
+    await user.click(screen.getByRole('button', { name: 'logout' }));
+
+    expect(await screen.findByTestId('location')).toHaveTextContent('/login');
+    expect(body).toEqual({ refreshToken: 'r1' });
   });
 
   it('still clears the local session when the server call fails', async () => {

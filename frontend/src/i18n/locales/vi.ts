@@ -180,6 +180,7 @@ export const vi = {
     tooManyAttemptsNoTime:
       'Để bảo vệ tài khoản, việc đăng nhập đang tạm dừng. Vui lòng đợi vài phút rồi thử lại.',
     sessionExpired: 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.',
+    signedOutElsewhere: 'Bạn đã đăng xuất ở một thẻ khác.',
     sessionRevoked:
       'Phiên đăng nhập của bạn đã bị kết thúc. Hãy đăng nhập lại; nếu không được, hãy liên hệ quản trị viên.',
     features: {

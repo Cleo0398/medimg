@@ -77,6 +77,17 @@ describe('LoginPage', () => {
     expect(screen.getByText('Your session has expired, please sign in again.')).toBeInTheDocument();
   });
 
+  it('says so when the user signed out in another tab, and not that the session expired', () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useAuthStore.getState().signOutElsewhere();
+
+    renderWithProviders(<LoginPage />, { route: '/login' });
+    expect(screen.getByText('You signed out in another tab.')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Your session has expired, please sign in again.'),
+    ).not.toBeInTheDocument();
+  });
+
   it('says the session was ended when the server revoked it (account locked)', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
     useAuthStore.getState().revoke();

@@ -180,6 +180,7 @@ export const en: Messages = {
     tooManyAttemptsNoTime:
       'For your security, sign-in is paused. Please wait a few minutes and try again.',
     sessionExpired: 'Your session has expired, please sign in again.',
+    signedOutElsewhere: 'You signed out in another tab.',
     sessionRevoked:
       'Your session was ended. Sign in again; if that fails, contact an administrator.',
     features: {
