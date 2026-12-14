@@ -11,15 +11,25 @@ import type { Role, TokenResponse, UserDto } from '@/api/types';
  *   refresh token before the first API call (see `api/http.ts`).
  * - `refreshToken` (7 days, rotated on every refresh) and `user` are persisted to
  *   localStorage so the session survives reloads and new tabs.
+ * - `pendingRefresh` (persisted) is the secret of the refresh request that left last: if its reply
+ *   never arrives, the next refresh proves with it that the same client is asking again.
  * - `sessionExpired`, `sessionRevoked`, `signedOutElsewhere` and `passwordChangedSignIn` (memory
  *   only) tell the login page why the user was sent back to it.
  * - Tabs share the persisted part: a rotated refresh token, a sign-out or another user's sign-in
  *   written by one tab is picked up by the others (see `handleAuthStorageEvent`).
  */
+export interface PendingRefresh {
+  /** The refresh token the request was sent with. */
+  refreshToken: string;
+  /** The recovery secret whose hash that request carried. */
+  secret: string;
+}
+
 export interface AuthState {
   accessToken: string | null;
   refreshToken: string | null;
   user: UserDto | null;
+  pendingRefresh: PendingRefresh | null;
   sessionExpired: boolean;
   sessionRevoked: boolean;
   signedOutElsewhere: boolean;
@@ -43,7 +53,12 @@ export interface AuthState {
 
 export const AUTH_STORAGE_KEY = 'medimg.auth';
 
-const SIGNED_OUT = { accessToken: null, refreshToken: null, user: null } as const;
+const SIGNED_OUT = {
+  accessToken: null,
+  refreshToken: null,
+  user: null,
+  pendingRefresh: null,
+} as const;
 const NO_SIGN_OUT_REASON = {
   sessionExpired: false,
   sessionRevoked: false,
@@ -80,6 +95,7 @@ export const useAuthStore = create<AuthState>()(
       accessToken: null,
       refreshToken: null,
       user: null,
+      pendingRefresh: null,
       sessionExpired: false,
       sessionRevoked: false,
       signedOutElsewhere: false,
@@ -89,6 +105,7 @@ export const useAuthStore = create<AuthState>()(
           accessToken: tokens.accessToken,
           refreshToken: tokens.refreshToken,
           user: tokens.user,
+          pendingRefresh: null,
           ...NO_SIGN_OUT_REASON,
         }),
       clear: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON }),
@@ -117,7 +134,11 @@ export const useAuthStore = create<AuthState>()(
       name: AUTH_STORAGE_KEY,
       version: 1,
       storage: createJSONStorage(() => authStorage),
-      partialize: (state) => ({ refreshToken: state.refreshToken, user: state.user }),
+      partialize: (state) => ({
+        refreshToken: state.refreshToken,
+        user: state.user,
+        pendingRefresh: state.pendingRefresh,
+      }),
     },
   ),
 );
@@ -126,14 +147,27 @@ export const useAuthStore = create<AuthState>()(
 export interface StoredSession {
   refreshToken: string | null;
   user: UserDto | null;
+  pendingRefresh: PendingRefresh | null;
+}
+
+function parsePendingRefresh(value: unknown): PendingRefresh | null {
+  if (!value || typeof value !== 'object') return null;
+  const { refreshToken, secret } = value as Partial<PendingRefresh>;
+  return typeof refreshToken === 'string' && typeof secret === 'string'
+    ? { refreshToken, secret }
+    : null;
 }
 
 function parseStoredSession(raw: string | null): StoredSession | undefined {
-  if (raw === null) return { refreshToken: null, user: null };
+  if (raw === null) return { refreshToken: null, user: null, pendingRefresh: null };
   try {
     const state = (JSON.parse(raw) as { state?: Partial<StoredSession> | null }).state;
     if (!state || typeof state !== 'object') return undefined;
-    return { refreshToken: state.refreshToken ?? null, user: state.user ?? null };
+    return {
+      refreshToken: state.refreshToken ?? null,
+      user: state.user ?? null,
+      pendingRefresh: parsePendingRefresh(state.pendingRefresh),
+    };
   } catch {
     return undefined;
   }
@@ -181,9 +215,15 @@ export function applyStoredSession(stored: StoredSession): StoredSessionOutcome 
     return 'user-changed';
   }
   const sameUser = JSON.stringify(current.user) === JSON.stringify(stored.user);
-  if (stored.refreshToken === current.refreshToken && sameUser) return 'unchanged';
+  const samePending =
+    JSON.stringify(current.pendingRefresh) === JSON.stringify(stored.pendingRefresh);
+  if (stored.refreshToken === current.refreshToken && sameUser && samePending) return 'unchanged';
   withoutPersisting(() =>
-    useAuthStore.setState({ refreshToken: stored.refreshToken, user: stored.user }),
+    useAuthStore.setState({
+      refreshToken: stored.refreshToken,
+      user: stored.user,
+      pendingRefresh: stored.pendingRefresh,
+    }),
   );
   return 'adopted';
 }

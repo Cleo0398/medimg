@@ -115,7 +115,8 @@ describe('ChangePasswordPage', () => {
 
     expect(await screen.findByText('Password changed')).toBeInTheDocument();
     expect(bodies).toEqual([{ currentPassword: 'Demo@12345', newPassword: NEW_PASSWORD }]);
-    expect(refreshes).toEqual([{ refreshToken: 'ref' }]);
+    expect(refreshes).toHaveLength(1);
+    expect(refreshes[0]).toMatchObject({ refreshToken: 'ref' });
     expect(useAuthStore.getState().accessToken).toBe('acc-2');
     expect(router.state.location.pathname).toBe('/account/password');
     // The form is emptied: nothing stays in the fields.
