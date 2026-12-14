@@ -18,6 +18,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,10 +48,7 @@ class RefreshTokenRaceIT extends IntegrationTest {
         String newToken = null;
         try (Connection holder = superuserConnection()) {
             holder.setAutoCommit(false);
-            try (Statement st = holder.createStatement()) {
-                st.execute("SET LOCAL search_path = medimg");
-                st.execute("SELECT id FROM refresh_token WHERE user_id = '" + userId + "' FOR UPDATE");
-            }
+            holdRows(holder, userId);
             CountDownLatch go = new CountDownLatch(1);
             Callable<Response> refresh = () -> {
                 go.await();
@@ -65,7 +63,7 @@ class RefreshTokenRaceIT extends IntegrationTest {
             holder.commit();
 
             for (Future<Response> f : List.of(a, b)) {
-                Response r = f.get();
+                Response r = f.get(30, TimeUnit.SECONDS);
                 statuses.add(r.status());
                 if (r.status() == 200) {
                     newToken = r.body().get("refreshToken").asString();
@@ -85,6 +83,49 @@ class RefreshTokenRaceIT extends IntegrationTest {
         // no token is written to the audit log
         assertThat(jdbc.queryForObject("select count(*) from audit_log where username = ? and detail::text like ?",
                 Long.class, username, "%" + token + "%")).isZero();
+    }
+
+    /**
+     * A refresh that is queued first and a logout of the same token behind it: the refresh rotates the token, and the
+     * logout must leave it rotated, so that presenting it again is still a replay.
+     */
+    @Test
+    void aLogoutQueuedBehindARefreshLeavesTheTokenRotatedSoThatAReplayIsReuse() throws Exception {
+        String username = uniqueUsername("race");
+        Session session = createActiveUser(username, "DOCTOR");
+        String token = session.refreshToken();
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try (Connection holder = superuserConnection()) {
+            holder.setAutoCommit(false);
+            holdRows(holder, session.user().get("id").asString());
+            Future<Response> refresh = pool.submit(() -> post("/auth/refresh", null, Map.of("refreshToken", token)));
+            await().atMost(Duration.ofSeconds(15)).until(() -> waitingBackends() >= 1);
+            // the lock queue is first come, first served: the logout comes after the refresh
+            Future<Response> logout = pool.submit(() -> post("/auth/logout", null, Map.of("refreshToken", token)));
+            await().atMost(Duration.ofSeconds(15)).until(() -> waitingBackends() >= 2);
+            holder.commit();
+
+            assertThat(refresh.get(30, TimeUnit.SECONDS).status()).isEqualTo(200);
+            assertThat(logout.get(30, TimeUnit.SECONDS).status()).isEqualTo(204);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(post("/auth/refresh", null, Map.of("refreshToken", token)).status()).isEqualTo(401);
+        await().atMost(Duration.ofSeconds(5)).until(() -> jdbc.queryForObject(
+                "select count(*) from audit_log where action = 'REFRESH_TOKEN_REUSE' and username = ?",
+                Long.class, username) == 1);
+    }
+
+    private static void holdRows(Connection holder, String userId) throws SQLException {
+        try (Statement st = holder.createStatement()) {
+            st.execute("SET LOCAL search_path = medimg");
+        }
+        try (PreparedStatement ps = holder.prepareStatement("SELECT id FROM refresh_token WHERE user_id = ?::uuid FOR UPDATE")) {
+            ps.setString(1, userId);
+            ps.executeQuery().close();
+        }
     }
 
     /** Backends waiting for a lock: the two refreshes, once they are queued behind the held row. */
