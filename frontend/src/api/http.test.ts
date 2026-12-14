@@ -66,7 +66,9 @@ describe('http client auth', () => {
 
     expect(results).toEqual([patient, patient, patient]);
     expect(refreshCalls).toBe(1);
-    expect(refreshBodies).toEqual([{ refreshToken: 'r1' }]);
+    expect(refreshBodies).toEqual([
+      { refreshToken: 'r1', recoveryHash: expect.stringMatching(/^[0-9a-f]{64}$/) as string },
+    ]);
     expect(useAuthStore.getState().accessToken).toBe('fresh');
     expect(useAuthStore.getState().refreshToken).toBe('r2');
   });

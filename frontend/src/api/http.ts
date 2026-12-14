@@ -1,8 +1,9 @@
 import axios, { AxiosHeaders, isAxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { applyStoredSession, readStoredSession, useAuthStore } from '@/features/auth/authStore';
 import { isPasswordChangeRequired, isSessionRevoked, parseBlobBody } from './problem';
+import { newRecoverySecret } from './recoverySecret';
 import { withRefreshLock } from './refreshLock';
-import type { TokenResponse } from './types';
+import type { RefreshRequest, TokenResponse } from './types';
 
 export const API_BASE = '/api/v1';
 
@@ -32,14 +33,27 @@ let refreshInFlight: { refreshToken: string; promise: Promise<string> } | null =
  */
 function doRefresh(): Promise<string> {
   return withRefreshLock(async () => {
+    // Made before storage is read: from the read to the request nothing may be awaited, or this
+    // tab could write its state over what another tab stored in between.
+    const recovery = await newRecoverySecret();
     const stored = readStoredSession();
     const outcome = stored ? applyStoredSession(stored) : 'unchanged';
     if (outcome === 'signed-out' || outcome === 'user-changed') throw new SessionExpiredError();
     const refreshToken = useAuthStore.getState().refreshToken;
     if (!refreshToken) throw new SessionExpiredError();
     const isCurrentSession = () => useAuthStore.getState().refreshToken === refreshToken;
+    const body: RefreshRequest = { refreshToken };
+    if (recovery) {
+      // The secret of an earlier request for this same token whose reply never arrived proves
+      // this is the same client asking again. A new one is kept for this request before it
+      // leaves, so that if this reply is lost as well, the next attempt can use it.
+      const earlier = useAuthStore.getState().pendingRefresh;
+      if (earlier?.refreshToken === refreshToken) body.recoverySecret = earlier.secret;
+      body.recoveryHash = recovery.hash;
+      useAuthStore.setState({ pendingRefresh: { refreshToken, secret: recovery.secret } });
+    }
     try {
-      const { data } = await authHttp.post<TokenResponse>('/auth/refresh', { refreshToken });
+      const { data } = await authHttp.post<TokenResponse>('/auth/refresh', body);
       // Another tab signed out, or in as someone else, while the refresh was in flight: its
       // state stays as it wrote it, and this reply is not stored over it.
       const now = readStoredSession();
@@ -54,9 +68,17 @@ function doRefresh(): Promise<string> {
       useAuthStore.getState().setSession(data);
       return data.accessToken;
     } catch (error) {
-      // The server answered (expired / revoked / rotated refresh token) → session over.
-      // A pure network error keeps the session so the user can retry once back online.
-      if (isAxiosError(error) && error.response) {
+      // A 4xx other than 429 is the server refusing this token or this request, and sending it
+      // again changes nothing: the session is over. Any other failure (network, 429, 5xx) keeps
+      // the session and the secret, so a later refresh can try again and recover.
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      if (
+        isAxiosError(error) &&
+        status !== undefined &&
+        status >= 400 &&
+        status < 500 &&
+        status !== 429
+      ) {
         if (isCurrentSession()) useAuthStore.getState().expire();
         throw new SessionExpiredError(error);
       }

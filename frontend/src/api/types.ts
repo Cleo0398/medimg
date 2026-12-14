@@ -53,6 +53,14 @@ export interface LoginRequest {
   password: string;
 }
 
+export interface RefreshRequest {
+  refreshToken: string;
+  /** SHA-256 (lower-case hex) of the secret that a later retry of this request will send. */
+  recoveryHash?: string;
+  /** The secret whose hash an earlier request for the same token carried. */
+  recoverySecret?: string;
+}
+
 export interface TokenResponse {
   accessToken: string;
   refreshToken: string;

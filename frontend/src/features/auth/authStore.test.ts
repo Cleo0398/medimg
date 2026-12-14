@@ -114,4 +114,33 @@ describe('authStore', () => {
     useAuthStore.getState().expire();
     expect(useAuthStore.getState().sessionRevoked).toBe(false);
   });
+
+  describe('the pending refresh secret', () => {
+    const pending = { refreshToken: 'ref-1', secret: 's'.repeat(43) };
+    const withPending = () => {
+      useAuthStore.getState().setSession(tokens('acc-1', 'ref-1'));
+      useAuthStore.setState({ pendingRefresh: pending });
+    };
+
+    it('is persisted with the refresh token', () => {
+      withPending();
+      const stored = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}') as {
+        state: { pendingRefresh: unknown };
+      };
+      expect(stored.state.pendingRefresh).toEqual(pending);
+    });
+
+    it.each([
+      ['setSession', () => useAuthStore.getState().setSession(tokens('acc-2', 'ref-2'))],
+      ['clear', () => useAuthStore.getState().clear()],
+      ['expire', () => useAuthStore.getState().expire()],
+      ['revoke', () => useAuthStore.getState().revoke()],
+      ['signOutElsewhere', () => useAuthStore.getState().signOutElsewhere()],
+      ['signOutAfterPasswordChange', () => useAuthStore.getState().signOutAfterPasswordChange()],
+    ])('is dropped by %s', (_name, act) => {
+      withPending();
+      act();
+      expect(useAuthStore.getState().pendingRefresh).toBeNull();
+    });
+  });
 });

@@ -14,11 +14,42 @@ import { refreshAccessToken, SessionExpiredError } from './http';
 const LOCK_NAME = 'medimg.auth.refresh';
 
 /** Writes the session the way another tab does: straight into storage, not through this store. */
-function storeFromOtherTab(refreshToken: string | null, user: UserDto | null = doctor) {
+function storeFromOtherTab(
+  refreshToken: string | null,
+  user: UserDto | null = doctor,
+  pendingRefresh: { refreshToken: string; secret: string } | null = null,
+) {
   localStorage.setItem(
     AUTH_STORAGE_KEY,
-    JSON.stringify({ state: { refreshToken, user }, version: 1 }),
+    JSON.stringify({ state: { refreshToken, user, pendingRefresh }, version: 1 }),
   );
+}
+
+function storedPending(): { refreshToken: string; secret: string } | null | undefined {
+  const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+  return raw === null
+    ? undefined
+    : (
+        JSON.parse(raw) as {
+          state: { pendingRefresh?: { refreshToken: string; secret: string } | null };
+        }
+      ).state.pendingRefresh;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+interface RefreshBody {
+  refreshToken: string;
+  recoveryHash?: string;
+  recoverySecret?: string;
+}
+
+/** The refresh tokens the server was sent, one per `/auth/refresh` request. */
+function sentTokens(bodies: unknown[]): string[] {
+  return bodies.map((body) => (body as { refreshToken: string }).refreshToken);
 }
 
 /** A `navigator.locks` that grants one holder at a time, in order, like the browser's. */
@@ -80,7 +111,7 @@ describe('refreshing while another tab rotated the token', () => {
 
     await expect(refreshAccessToken()).resolves.toBe('acc-new');
 
-    expect(bodies).toEqual([{ refreshToken: 'T1' }]);
+    expect(sentTokens(bodies)).toEqual(['T1']);
     expect(useAuthStore.getState().refreshToken).toBe('ref-new');
   });
 
@@ -97,7 +128,7 @@ describe('refreshing while another tab rotated the token', () => {
     storeFromOtherTab('T1');
     release();
     await expect(refreshing).resolves.toBe('acc-new');
-    expect(bodies).toEqual([{ refreshToken: 'T1' }]);
+    expect(sentTokens(bodies)).toEqual(['T1']);
   });
 
   it('runs the refresh inside the lock', async () => {
@@ -122,7 +153,7 @@ describe('refreshing while another tab rotated the token', () => {
     const bodies = serveRefresh();
 
     await expect(refreshAccessToken()).resolves.toBe('acc-new');
-    expect(bodies).toEqual([{ refreshToken: 'T1' }]);
+    expect(sentTokens(bodies)).toEqual(['T1']);
   });
 
   it('sends the in-memory token when storage cannot be read', async () => {
@@ -134,7 +165,7 @@ describe('refreshing while another tab rotated the token', () => {
 
     await refreshAccessToken();
     unreadable.mockRestore();
-    expect(bodies).toEqual([{ refreshToken: 'T0' }]);
+    expect(sentTokens(bodies)).toEqual(['T0']);
   });
 
   it('treats a missing session record as signed out in another tab', async () => {
@@ -318,5 +349,198 @@ describe('the storage listener', () => {
     );
 
     expect(useAuthStore.getState()).toBe(before);
+  });
+});
+
+describe('the recovery secret', () => {
+  const SECRET = /^[A-Za-z0-9_-]{43}$/;
+  const HASH = /^[0-9a-f]{64}$/;
+
+  it('is kept in storage before the request leaves, and its hash is what the server is sent', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    let keptWhenSent: ReturnType<typeof storedPending>;
+    const bodies: RefreshBody[] = [];
+    server.use(
+      mock.post(`${API}/auth/refresh`, async ({ request }) => {
+        keptWhenSent = storedPending();
+        bodies.push((await request.json()) as RefreshBody);
+        return HttpResponse.json(tokens('acc-new', 'ref-new'));
+      }),
+    );
+
+    await refreshAccessToken();
+
+    const [body] = bodies;
+    expect(body?.refreshToken).toBe('T0');
+    expect(body?.recoverySecret).toBeUndefined();
+    expect(body?.recoveryHash).toMatch(HASH);
+    expect(keptWhenSent?.refreshToken).toBe('T0');
+    expect(keptWhenSent?.secret).toMatch(SECRET);
+    expect(await sha256Hex(keptWhenSent?.secret ?? '')).toBe(body?.recoveryHash);
+  });
+
+  it('is gone once the reply has been stored', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    serveRefresh();
+
+    await refreshAccessToken();
+
+    expect(storedPending()).toBeNull();
+    expect(useAuthStore.getState().pendingRefresh).toBeNull();
+  });
+
+  it('is sent with a fresh hash when the last refresh of this token got no reply', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const bodies: RefreshBody[] = [];
+    server.use(
+      mock.post(`${API}/auth/refresh`, async ({ request }) => {
+        bodies.push((await request.json()) as RefreshBody);
+        return bodies.length === 1
+          ? HttpResponse.error()
+          : HttpResponse.json(tokens('acc-new', 'ref-new'));
+      }),
+    );
+
+    await expect(refreshAccessToken()).rejects.toBeDefined();
+    const lost = storedPending();
+    await refreshAccessToken();
+
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]?.refreshToken).toBe('T0');
+    expect(bodies[1]?.recoverySecret).toBe(lost?.secret);
+    expect(bodies[1]?.recoveryHash).toMatch(HASH);
+    expect(bodies[1]?.recoveryHash).not.toBe(bodies[0]?.recoveryHash);
+  });
+
+  it('is never used to make the next hash: every request carries a new secret', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const hashes: string[] = [];
+    server.use(
+      mock.post(`${API}/auth/refresh`, async ({ request }) => {
+        hashes.push(((await request.json()) as RefreshBody).recoveryHash ?? '');
+        return HttpResponse.error();
+      }),
+    );
+
+    await refreshAccessToken().catch(() => undefined);
+    await refreshAccessToken().catch(() => undefined);
+
+    expect(new Set(hashes).size).toBe(2);
+  });
+
+  it('is ignored when it was kept for another token', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    storeFromOtherTab('T0', doctor, { refreshToken: 'OLD', secret: 'x'.repeat(43) });
+    const bodies: RefreshBody[] = [];
+    serveRefresh(bodies);
+
+    await refreshAccessToken();
+
+    expect(bodies[0]?.recoverySecret).toBeUndefined();
+    expect(bodies[0]?.recoveryHash).toMatch(HASH);
+  });
+
+  it('is taken from storage, so a secret another tab kept for this token is used', async () => {
+    installLocks();
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    storeFromOtherTab('T0', doctor, { refreshToken: 'T0', secret: 'k'.repeat(43) });
+    const bodies: RefreshBody[] = [];
+    serveRefresh(bodies);
+
+    await refreshAccessToken();
+
+    expect(bodies[0]?.recoverySecret).toBe('k'.repeat(43));
+  });
+
+  it('is left out, with the hash, where the browser has no crypto.subtle', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    const bodies: unknown[] = [];
+    serveRefresh(bodies);
+
+    try {
+      await refreshAccessToken();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(bodies).toEqual([{ refreshToken: 'T0' }]);
+    expect(storedPending()).toBeNull();
+  });
+});
+
+describe('a refresh that the server did not answer with 401', () => {
+  it.each([500, 503, 429])('keeps the session and the secret after a %i', async (status) => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    server.use(
+      mock.post(`${API}/auth/refresh`, () =>
+        HttpResponse.json({ title: 'Error', status }, { status }),
+      ),
+    );
+
+    await expect(refreshAccessToken()).rejects.not.toBeInstanceOf(SessionExpiredError);
+
+    const s = useAuthStore.getState();
+    expect(s.refreshToken).toBe('T0');
+    expect(s.sessionExpired).toBe(false);
+    expect(storedPending()?.refreshToken).toBe('T0');
+  });
+
+  it('keeps the session after a network error', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    server.use(mock.post(`${API}/auth/refresh`, () => HttpResponse.error()));
+
+    await expect(refreshAccessToken()).rejects.toBeDefined();
+
+    expect(useAuthStore.getState().refreshToken).toBe('T0');
+  });
+
+  it.each([400, 403])(
+    'ends the session, and the secret, on a %i the server will always repeat',
+    async (status) => {
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      server.use(
+        mock.post(`${API}/auth/refresh`, () =>
+          HttpResponse.json({ title: 'Rejected', status }, { status }),
+        ),
+      );
+
+      await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+      const s = useAuthStore.getState();
+      expect(s.refreshToken).toBeNull();
+      expect(s.sessionExpired).toBe(true);
+      expect(s.pendingRefresh).toBeNull();
+    },
+  );
+
+  it('ends the session, and the secret, on a 401', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    server.use(
+      mock.post(`${API}/auth/refresh`, () =>
+        HttpResponse.json({ title: 'Unauthorized', status: 401 }, { status: 401 }),
+      ),
+    );
+
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+    const s = useAuthStore.getState();
+    expect(s.refreshToken).toBeNull();
+    expect(s.sessionExpired).toBe(true);
+    expect(s.pendingRefresh).toBeNull();
+  });
+});
+
+describe('the storage listener and the recovery secret', () => {
+  it('takes up the secret another tab kept', () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    storeFromOtherTab('T0', doctor, { refreshToken: 'T0', secret: 'k'.repeat(43) });
+
+    window.dispatchEvent(new StorageEvent('storage', { key: AUTH_STORAGE_KEY }));
+
+    expect(useAuthStore.getState().pendingRefresh).toEqual({
+      refreshToken: 'T0',
+      secret: 'k'.repeat(43),
+    });
   });
 });
