@@ -140,7 +140,7 @@ public class AuthService {
             throw ApiException.unauthorized("Invalid refresh token");
         }
         if (token.wasRotated()) {
-            Optional<RefreshToken> lost = unusedSuccessor(token, recoverySecret, now);
+            Optional<RefreshToken> lost = unusedSuccessor(token, recoveryHash, recoverySecret, now);
             if (lost.isPresent()) {
                 return recover(user, token, lost.get(), recoveryHash, now);
             }
@@ -160,10 +160,18 @@ public class AuthService {
         return issued.response();
     }
 
-    /** The successor of a rotated token, locked, when the secret opens the recovery and the successor is still unused. */
-    private Optional<RefreshToken> unusedSuccessor(RefreshToken rotated, String recoverySecret, Instant now) {
-        if (recoverySecret == null
-                || !rotated.canRecover(sha256(recoverySecret), now, props.refreshRecoveryWindow())) {
+    /**
+     * The successor of a rotated token, locked, when the secret opens the recovery and the successor is still unused.
+     * A request that asks for its next recovery with the hash of the secret it is using would leave that secret valid
+     * for another recovery, so it is refused like any other replay.
+     */
+    private Optional<RefreshToken> unusedSuccessor(RefreshToken rotated, String nextRecoveryHash, String recoverySecret,
+                                                   Instant now) {
+        if (recoverySecret == null) {
+            return Optional.empty();
+        }
+        String secretHash = sha256(recoverySecret);
+        if (!rotated.canRecover(secretHash, now, props.refreshRecoveryWindow()) || sameHash(secretHash, nextRecoveryHash)) {
             return Optional.empty();
         }
         return refreshTokens.findByIdForUpdate(rotated.getReplacedBy()).filter(s -> !s.isRevoked());
@@ -285,6 +293,10 @@ public class AuthService {
         JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).build();
         String access = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
         return new Issued(new TokenResponse(access, refresh, props.accessTokenTtl().toSeconds(), dto), session);
+    }
+
+    private static boolean sameHash(String a, String b) {
+        return b != null && MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
     }
 
     static String sha256(String value) {

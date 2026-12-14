@@ -5,11 +5,12 @@ import static org.awaitility.Awaitility.await;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,6 +102,32 @@ class RefreshRecoveryIT extends IntegrationTest {
     }
 
     @Test
+    void aSecretThatIsTooShortOrHoldsOtherCharactersIsRejected() {
+        Session session = createActiveUser(uniqueUsername("recover"), "DOCTOR");
+
+        assertThat(refresh(session.refreshToken(), null, "s".repeat(42)).status()).isEqualTo(400);
+        assertThat(refresh(session.refreshToken(), null, "s".repeat(42) + "!").status()).isEqualTo(400);
+        assertThat(refresh(session.refreshToken(), null, "s".repeat(42) + "=").status()).isEqualTo(400);
+        assertThat(refresh(session.refreshToken(), null, "s".repeat(43)).status()).isEqualTo(200);
+    }
+
+    @Test
+    void askingForTheNextRecoveryWithTheHashOfTheSecretInUseIsTheft() {
+        String username = uniqueUsername("recover");
+        Session first = createActiveUser(username, "DOCTOR");
+        Session other = session(username, OWN_PASSWORD);
+        String t1 = first.refreshToken();
+        String s1 = secret();
+        assertThat(refresh(t1, sha256(s1), null).status()).isEqualTo(200);
+
+        assertThat(refresh(t1, sha256(s1), s1).status()).isEqualTo(401);
+
+        assertThat(refresh(other.refreshToken(), null, null).status()).isEqualTo(401);
+        await().atMost(Duration.ofSeconds(5)).until(() -> count("REFRESH_TOKEN_REUSE", username) == 1);
+        assertThat(count("REFRESH_TOKEN_RECOVERED", username)).isZero();
+    }
+
+    @Test
     void noAuditRowHoldsATokenASecretOrAHash() {
         String username = uniqueUsername("recover");
         Session session = createActiveUser(username, "DOCTOR");
@@ -139,8 +166,11 @@ class RefreshRecoveryIT extends IntegrationTest {
                 action, username);
     }
 
+    /** 32 random bytes as unpadded base64url, what a client sends. */
     private static String secret() {
-        return UUID.randomUUID().toString().replace("-", "");
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     private static String sha256(String value) {

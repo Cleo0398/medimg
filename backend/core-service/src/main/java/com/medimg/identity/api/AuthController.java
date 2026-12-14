@@ -34,12 +34,18 @@ class AuthController {
 
     /**
      * {@code recoveryHash} (SHA-256 in lower-case hex) is stored with the rotation it asks for; {@code recoverySecret}
-     * is the secret behind the hash sent with an earlier request, to recover a successor whose answer was lost. Both
-     * are optional, and logout ignores them.
+     * is the secret behind the hash sent with an earlier request, to recover a successor whose answer was lost: 32
+     * random bytes as unpadded base64url, which is 43 characters. Both are optional, and logout ignores them.
+     * The text of a request holds none of its values, so that a log line cannot leak them.
      */
     record RefreshRequest(@NotBlank @Size(max = 200) String refreshToken,
                           @Pattern(regexp = "[0-9a-f]{64}") String recoveryHash,
-                          @Size(max = 64) String recoverySecret) {
+                          @Size(min = 43, max = 64) @Pattern(regexp = "[A-Za-z0-9_-]+") String recoverySecret) {
+
+        @Override
+        public String toString() {
+            return "RefreshRequest[refreshToken=<redacted>, recoveryHash=<redacted>, recoverySecret=<redacted>]";
+        }
     }
 
     private final AuthService auth;

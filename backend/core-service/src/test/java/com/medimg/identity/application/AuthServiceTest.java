@@ -275,8 +275,23 @@ class AuthServiceTest {
         service.refresh("r1", null, null);
 
         var order = org.mockito.Mockito.inOrder(users, tokens);
+        order.verify(tokens).findUserIdByTokenHash(AuthService.sha256("r1"));
         order.verify(users).lockById(user.getId());
         order.verify(tokens).findByTokenHashForUpdate(AuthService.sha256("r1"));
+    }
+
+    @Test
+    void aRecoveryLocksTheUserThenTheRotatedTokenThenItsSuccessor() {
+        RefreshToken successor = unusedSuccessor();
+        rotatedInto("r1", successor, 10);
+
+        service.refresh("r1", NEXT_HASH, SECRET);
+
+        var order = org.mockito.Mockito.inOrder(users, tokens);
+        order.verify(tokens).findUserIdByTokenHash(AuthService.sha256("r1"));
+        order.verify(users).lockById(user.getId());
+        order.verify(tokens).findByTokenHashForUpdate(AuthService.sha256("r1"));
+        order.verify(tokens).findByIdForUpdate(successor.getId());
     }
 
     @Test
@@ -318,6 +333,15 @@ class AuthServiceTest {
     }
 
     @Test
+    void exactlyAtTheEndOfTheWindowItIsReuse() {
+        rotatedInto("r1", unusedSuccessor(), WINDOW.toSeconds());
+
+        assertThatThrownBy(() -> service.refresh("r1", null, SECRET)).hasMessage("Refresh token already used");
+
+        verify(tokens).revokeAllForUser(user.getId(), NOW, RevokedReason.REUSE_DETECTED);
+    }
+
+    @Test
     void aWrongSecretIsReuse() {
         rotatedInto("r1", unusedSuccessor(), 10);
 
@@ -348,12 +372,28 @@ class AuthServiceTest {
 
     @Test
     void aSecondRecoveryWithTheSameSecretIsReuse() {
-        RefreshToken successor = unusedSuccessor();
-        rotatedInto("r1", successor, 10);
+        rotatedInto("r1", unusedSuccessor(), 10);
         service.refresh("r1", NEXT_HASH, SECRET);
+        ArgumentCaptor<RefreshToken> saved = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(tokens).save(saved.capture());
+        // the new successor is unused, so that only the hash on the token can refuse the secret
+        when(tokens.findByIdForUpdate(saved.getValue().getId())).thenReturn(Optional.of(saved.getValue()));
 
-        // the hash on the token is now the new one, so the first secret no longer opens it
         assertThatThrownBy(() -> service.refresh("r1", null, SECRET)).hasMessage("Refresh token already used");
+
+        verify(tokens).revokeAllForUser(user.getId(), NOW, RevokedReason.REUSE_DETECTED);
+    }
+
+    @Test
+    void recoveringWithTheHashOfTheSecretJustUsedIsReuse() {
+        RefreshToken t = rotatedInto("r1", unusedSuccessor(), 10);
+
+        assertThatThrownBy(() -> service.refresh("r1", HASH_OF_SECRET, SECRET)).hasMessage("Refresh token already used");
+
+        verify(tokens).revokeAllForUser(user.getId(), NOW, RevokedReason.REUSE_DETECTED);
+        assertThat(lastAudit().action()).isEqualTo("REFRESH_TOKEN_REUSE");
+        verify(tokens, never()).save(any());
+        assertThat(t.getRecoveryHash()).isEqualTo(HASH_OF_SECRET);
     }
 
     @Test
