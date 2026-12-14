@@ -1,16 +1,33 @@
 /** Formatting helpers shared by features. Locale follows the active UI language. */
 import { dayInZone } from './appToday';
-import { listSeparator, localeTag } from './locale';
+import { listSeparator, localeTag, usesExplicitDateFields } from './locale';
 
 export function formatDateTime(iso: string | null | undefined, locale: string): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
   return new Intl.DateTimeFormat(localeTag(locale), {
-    dateStyle: 'short',
-    timeStyle: 'short',
+    ...(usesExplicitDateFields(locale) ? EXPLICIT_DATE_TIME : SHORT_DATE_TIME),
     hourCycle: 'h23',
   }).format(date);
+}
+
+/** Japanese and Korean read the short date style with a two-digit year, so they spell the fields. */
+const EXPLICIT_DATE_TIME: Intl.DateTimeFormatOptions = {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+};
+const SHORT_DATE_TIME: Intl.DateTimeFormatOptions = { dateStyle: 'short', timeStyle: 'short' };
+
+/** The time of day with seconds, on a 24-hour clock whatever the language. */
+export function formatClockTime(epochMs: number, language: string): string {
+  return new Intl.DateTimeFormat(localeTag(language), {
+    timeStyle: 'medium',
+    hourCycle: 'h23',
+  }).format(epochMs);
 }
 
 /** RFC 4122 v4 UUID (used for Idempotency-Key). */

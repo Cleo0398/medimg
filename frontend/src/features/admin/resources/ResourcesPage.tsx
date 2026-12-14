@@ -6,8 +6,7 @@ import { adminResourcesApi, adminWorkersApi } from '@/api/endpoints';
 import { queryKeys } from '@/api/queryKeys';
 import type { WorkerDto, WorkerState } from '@/api/types';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
-import { formatBytes, formatDurationMs, formatNumber } from '@/shared/lib/format';
-import { localeTag } from '@/shared/lib/locale';
+import { formatBytes, formatClockTime, formatDurationMs, formatNumber } from '@/shared/lib/format';
 import { QueueCard } from './QueueCard';
 import {
   millisBetween,
@@ -203,11 +202,7 @@ export default function ResourcesPage() {
   const totals = aiWorkers.flatMap((w) => (w.machineMemory ? [w.machineMemory.totalBytes] : []));
   const aiTotalBytes = totals.length > 0 ? Math.max(...totals) : null;
   const threadsLimit = threadsMax(aiWorkers);
-  const time = data
-    ? new Intl.DateTimeFormat(localeTag(i18n.language), {
-        timeStyle: 'medium',
-      }).format(now)
-    : null;
+  const time = data ? formatClockTime(now, i18n.language) : null;
 
   return (
     <div className="page">

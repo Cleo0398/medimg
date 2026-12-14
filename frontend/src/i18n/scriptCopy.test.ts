@@ -29,7 +29,22 @@ export const SAME_AS_EN: Readonly<Record<string, Readonly<Record<string, string>
     'reports.versionShort': 'a version number',
     'admin.resources.cpu': 'international abbreviation',
   },
-  ko: {},
+  ko: {
+    'common.appName': 'product name',
+    'common.none': 'a dash',
+    'caseDetail.volume': 'a dimension count and the digits of a size',
+    'caseDetail.inputTypes.NIFTI': 'file format name',
+    'viewer.tabs.mpr': 'international abbreviation (multiplanar reformat)',
+    'viewer.tabs.mesh': 'a dimension count',
+    'viewer.mpr.window': 'W and L, the window width and level shown on every viewer',
+    'review.aiLabel': 'AI and a placeholder',
+    'annotations.sd': 'international abbreviation (standard deviation)',
+    'reports.templates.CT': 'modality code',
+    'reports.languages.en': 'the language name written in that language',
+    'reports.keyImages.count': 'two numbers',
+    'reports.versionShort': 'a version number',
+    'admin.resources.cpu': 'international abbreviation',
+  },
 };
 
 /**
@@ -41,7 +56,9 @@ const OTHER_SCRIPT: Readonly<Record<string, Readonly<Record<string, string>>>> =
     'reports.languages.vi': 'the language name written in that language',
     'admin.resources.memoryOf': 'two quantities with their units',
   },
-  ko: {},
+  ko: {
+    'reports.languages.vi': 'the language name written in that language',
+  },
 };
 
 const english = new Map(flatten(BUNDLES.en));

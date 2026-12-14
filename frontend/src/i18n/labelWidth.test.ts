@@ -34,6 +34,29 @@ const LIMITS: ReadonlyArray<{ name: string; max: number; keys: (key: string) => 
   },
 ];
 
+/**
+ * A text that may take more than its group's cap, in the language named, and why. A key is listed
+ * only after its width was measured against the room it has.
+ */
+const PER_KEY_MAX: Readonly<Record<string, { language: string; max: number; reason: string }>> = {
+  'reports.addImage.button': {
+    language: 'ko',
+    max: 6.6,
+    reason: 'the viewer bar measures itself and falls back to icons when a label does not fit',
+  },
+  'cases.columns.lastAi': {
+    language: 'ko',
+    max: 7,
+    reason:
+      '128 px wide in the compact table, 112 px inside its padding; 7 em leaves room for the bold header',
+  },
+};
+
+function capOf(language: string, key: string, groupMax: number): number {
+  const exception = PER_KEY_MAX[key];
+  return exception?.language === language ? exception.max : groupMax;
+}
+
 describe('widthInEm', () => {
   it('counts a CJK character as one em and a Latin one as about half', () => {
     expect(widthInEm('症例')).toBe(2);
@@ -44,13 +67,15 @@ describe('widthInEm', () => {
 });
 
 describe('text that has little room', () => {
-  for (const language of ['ja']) {
+  for (const language of ['ja', 'ko']) {
     const messages = flatten(BUNDLES[language as keyof typeof BUNDLES]);
     for (const { name, max, keys } of LIMITS) {
       it(`keeps ${language} ${name} to ${max} em`, () => {
         const picked = messages.filter(([key]) => keys(key));
         expect(picked.length).toBeGreaterThan(0);
-        const tooWide = picked.filter(([, text]) => widthInEm(text) > max).map(([key]) => key);
+        const tooWide = picked
+          .filter(([key, text]) => widthInEm(text) > capOf(language, key, max))
+          .map(([key]) => key);
         expect(tooWide).toEqual([]);
       });
     }
