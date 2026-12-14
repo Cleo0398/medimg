@@ -58,9 +58,10 @@ class RefreshTokenRaceIT extends IntegrationTest {
             Future<Response> b = pool.submit(refresh);
             go.countDown();
 
-            // both requests are now stuck behind the row held here (the first waits for the holder's transaction,
-            // the other queues on the row's lock); only then is it released
-            await().atMost(Duration.ofSeconds(15)).until(() -> waitingOn("transactionid") >= 1 && waitingOn("tuple") >= 1);
+            // a refresh locks the user's row and then the token's: the first request holds the user row and waits for
+            // the token row held here, the second waits for the user row. Only when both are stuck is the row released
+            await().atMost(Duration.ofSeconds(15)).until(() ->
+                    waitingOn("transactionid", "refresh_token") >= 1 && waitingOn("transactionid", "app_user") >= 1);
             holder.commit();
 
             for (Future<Response> f : List.of(a, b)) {
@@ -101,10 +102,10 @@ class RefreshTokenRaceIT extends IntegrationTest {
             holder.setAutoCommit(false);
             holdRows(holder, session.user().get("id").asString());
             Future<Response> refresh = pool.submit(() -> post("/auth/refresh", null, Map.of("refreshToken", token)));
-            await().atMost(Duration.ofSeconds(15)).until(() -> waitingOn("transactionid") >= 1);
+            await().atMost(Duration.ofSeconds(15)).until(() -> waitingOn("transactionid", "refresh_token") >= 1);
             // the lock queue is first come, first served: the logout comes after the refresh
             Future<Response> logout = pool.submit(() -> post("/auth/logout", null, Map.of("refreshToken", token)));
-            await().atMost(Duration.ofSeconds(15)).until(() -> waitingOn("tuple") >= 1);
+            await().atMost(Duration.ofSeconds(15)).until(() -> waitingOn("tuple", "refresh_token") >= 1);
             holder.commit();
 
             assertThat(refresh.get(30, TimeUnit.SECONDS).status()).isEqualTo(200);
@@ -130,18 +131,19 @@ class RefreshTokenRaceIT extends IntegrationTest {
     }
 
     /**
-     * Backends running a statement on the refresh tokens that wait for the given lock event: the first waiter for a
-     * row waits for the transaction that holds it ({@code transactionid}), the ones behind it queue on the row's lock
+     * Backends running a statement on {@code table} that wait for the given lock event: the first waiter for a row
+     * waits for the transaction that holds it ({@code transactionid}), the ones behind it queue on the row's lock
      * ({@code tuple}).
      */
-    private static long waitingOn(String waitEvent) throws SQLException {
+    private static long waitingOn(String waitEvent, String table) throws SQLException {
         try (Connection c = superuserConnection();
                 PreparedStatement ps = c.prepareStatement("""
                         select count(*) from pg_stat_activity
                         where datname = current_database() and wait_event_type = 'Lock' and wait_event = ?
-                          and query ilike '%refresh_token%'
+                          and query ilike ?
                         """)) {
             ps.setString(1, waitEvent);
+            ps.setString(2, "%" + table + "%");
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 return rs.getLong(1);
