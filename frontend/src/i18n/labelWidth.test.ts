@@ -44,7 +44,7 @@ describe('widthInEm', () => {
 });
 
 describe('text that has little room', () => {
-  for (const language of ['ja']) {
+  for (const language of ['ja', 'ko']) {
     const messages = flatten(BUNDLES[language as keyof typeof BUNDLES]);
     for (const { name, max, keys } of LIMITS) {
       it(`keeps ${language} ${name} to ${max} em`, () => {

@@ -27,6 +27,14 @@ export const LAZY_LOADERS: LanguageLoaders = {
     ]);
     return { messages: ja, antd, dayjsLocale: 'ja' };
   },
+  ko: async () => {
+    const [{ ko }, { default: antd }] = await Promise.all([
+      import('./locales/ko'),
+      import('antd/locale/ko_KR'),
+      import('dayjs/locale/ko'),
+    ]);
+    return { messages: ko, antd, dayjsLocale: 'ko' };
+  },
 };
 
 const BUNDLED_ANTD: ReadonlyArray<readonly [string, AntdLocale]> = [

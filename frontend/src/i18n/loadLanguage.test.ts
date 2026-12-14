@@ -1,9 +1,11 @@
 import jaAntd from 'antd/locale/ja_JP';
 import dayjs from 'dayjs';
 import 'dayjs/locale/ja';
+import 'dayjs/locale/ko';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '.';
 import { ja } from './locales/ja';
+import { ko } from './locales/ko';
 import {
   antdLocaleFor,
   createLanguageLoader,
@@ -41,11 +43,12 @@ describe('language loading', () => {
     dayjs.locale('en');
   });
 
-  it('registers Japanese as the only lazy language', () => {
-    expect(Object.keys(LAZY_LOADERS)).toEqual(['ja']);
+  it('registers Japanese and Korean as the lazy languages', () => {
+    expect(Object.keys(LAZY_LOADERS)).toEqual(['ja', 'ko']);
     expect(antdLocaleFor('vi').locale).toBe('vi');
     expect(antdLocaleFor('en').locale).toBe('en');
     expect(antdLocaleFor('ja').locale).toBe('en');
+    expect(antdLocaleFor('ko').locale).toBe('en');
   });
 
   it('loads the Japanese messages, antd texts and dayjs locale together', async () => {
@@ -54,6 +57,14 @@ describe('language loading', () => {
     expect(antdLocaleFor('ja').locale).toBe('ja');
     loader.applyDayjsLocale('ja');
     expect(dayjs.locale()).toBe('ja');
+  });
+
+  it('loads the Korean messages, antd texts and dayjs locale together', async () => {
+    const loader = createLanguageLoader();
+    expect(await loader.load('ko')).toBe(ko);
+    expect(antdLocaleFor('ko').locale).toBe('ko');
+    loader.applyDayjsLocale('ko');
+    expect(dayjs.locale()).toBe('ko');
   });
 
   it('changes the language only after its bundle has loaded', async () => {
