@@ -34,7 +34,9 @@ export async function signIn(page: Page, username: string, password = DEMO_PASSW
 /** Signs in and waits for the dashboard, where every role lands. */
 export async function signInToDashboard(page: Page, username: string, password = DEMO_PASSWORD) {
   await signIn(page, username, password);
-  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
 }
 
 export async function signOut(page: Page) {
