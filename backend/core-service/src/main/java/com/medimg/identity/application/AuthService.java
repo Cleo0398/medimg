@@ -113,11 +113,13 @@ public class AuthService {
     /**
      * Rotates the refresh token. Re-use of an already rotated token revokes every session of the user; a token revoked
      * for another reason (logout, lock, password reset or change) is just refused, as is any token of a locked user.
+     * The token's row is locked while it is checked and rotated, so that two requests with the same token cannot both
+     * succeed: the later one finds it rotated.
      */
     @Transactional(noRollbackFor = ApiException.class)
     public TokenResponse refresh(String rawRefreshToken) {
         Instant now = clock.instant();
-        RefreshToken token = refreshTokens.findByTokenHash(sha256(rawRefreshToken))
+        RefreshToken token = refreshTokens.findByTokenHashForUpdate(sha256(rawRefreshToken))
                 .orElseThrow(() -> ApiException.unauthorized("Invalid refresh token"));
         AppUser user = users.findById(token.getUserId())
                 .orElseThrow(() -> ApiException.unauthorized("Invalid refresh token"));
@@ -147,7 +149,8 @@ public class AuthService {
      */
     @Transactional
     public void logout(String rawRefreshToken) {
-        refreshTokens.findByTokenHash(sha256(rawRefreshToken)).ifPresent(token -> {
+        // locked like in refresh(): logging out must not overwrite the reason of a token that is being rotated
+        refreshTokens.findByTokenHashForUpdate(sha256(rawRefreshToken)).ifPresent(token -> {
             token.revoke(clock.instant(), RevokedReason.LOGOUT);
             String username = users.findById(token.getUserId()).map(AppUser::getUsername).orElse(null);
             events.publishEvent(AuditEvents.of("LOGOUT", "USER", token.getUserId(), Outcome.SUCCESS,
