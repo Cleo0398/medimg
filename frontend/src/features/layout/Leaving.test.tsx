@@ -248,6 +248,99 @@ describe('Leaving a draft whose save does not work', () => {
     });
   });
 
+  describe('the later choice wins', () => {
+    const versions = () => ({
+      initial: report({ version: 2 }),
+      others: [finalReport({ id: 'rep-0', version: 1 })],
+    });
+    const chooseVersion = async (user: ReturnType<typeof userEvent.setup>) =>
+      user.click(await screen.findByRole('button', { name: /Version 1|Signed/ }));
+
+    it('opens the link when it follows a chosen version while the save runs', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const seen = serveApp({ ...versions(), holds: [hold.opened] });
+      openApp();
+      await typeImpression('Version, then link.');
+
+      await chooseVersion(user);
+      await waitFor(() => expect(seen.puts).toHaveLength(1));
+      await goToCases(user);
+      hold.open();
+
+      expect(await screen.findByText('The cases page')).toBeInTheDocument();
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    });
+
+    it('opens the version when it follows a link, and releases the held link', async () => {
+      const user = userEvent.setup();
+      const seen = serveApp({ ...versions(), answers: [500] });
+      const { router } = openApp();
+      await typeImpression('Link, then version.');
+
+      await goToCases(user);
+      await screen.findByText(TITLE);
+      await chooseVersion(user);
+      await user.click(screen.getByRole('button', { name: LEAVE_PAGE }));
+
+      expect(await screen.findByText('Signed report, version 1')).toBeInTheDocument();
+      expect(onCases()).not.toBeInTheDocument();
+      expect(router.state.location.pathname).toMatch(/\/report$/);
+      expect(seen.events[0]).toBe('PUT');
+    });
+
+    it('releases the held link when going back to the draft after a version was chosen', async () => {
+      const user = userEvent.setup();
+      serveApp({ ...versions(), answers: [500, 500] });
+      const { router } = openApp();
+      await typeImpression('Held, then released.');
+
+      await goToCases(user);
+      await screen.findByText(TITLE);
+      await chooseVersion(user);
+      await user.click(screen.getByRole('button', { name: STAY }));
+      await waitFor(() => expect(screen.queryByText(TITLE)).not.toBeInTheDocument());
+
+      await act(() => router.navigate('/cases'));
+      expect(await screen.findByText(TITLE)).toBeInTheDocument();
+      expect(onCases()).not.toBeInTheDocument();
+    });
+  });
+
+  describe('the browser Back and Forward', () => {
+    it('goes on to the earlier page after "Leave anyway", and Forward returns', async () => {
+      const user = userEvent.setup();
+      serveApp({ answers: [500, 500] });
+      const { router } = openApp({ earlierPage: true });
+      await typeImpression('Back, leave anyway.');
+
+      await act(() => router.navigate(-1));
+      await screen.findByText(TITLE);
+      await user.click(screen.getByRole('button', { name: LEAVE_PAGE }));
+
+      expect(await screen.findByText('The cases page')).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe('/cases');
+      await act(() => router.navigate(1));
+      await waitFor(() => expect(router.state.location.pathname).toMatch(/\/report$/));
+    });
+
+    it('goes on to the earlier page after a save that works, with no question', async () => {
+      const hold = gate();
+      const seen = serveApp({ holds: [hold.opened] });
+      const { router } = openApp({ earlierPage: true });
+      await typeImpression('Back, saved.');
+
+      await act(() => router.navigate(-1));
+      await waitFor(() => expect(seen.puts).toHaveLength(1));
+      expect(router.state.location.pathname).toMatch(/\/report$/);
+      hold.open();
+
+      expect(await screen.findByText('The cases page')).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe('/cases');
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    });
+  });
+
   describe('with a log-out', () => {
     it('lets a log-out take over a held page change, with one question', async () => {
       const user = userEvent.setup();

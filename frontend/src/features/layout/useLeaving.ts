@@ -15,6 +15,13 @@ const SAVING_KEY = 'leaving-saving';
 
 type Kind = 'logout' | 'page';
 
+interface Target {
+  /** Opened through the router (a link, a menu item, Back), which holds it meanwhile. */
+  link: boolean;
+  go: () => void;
+  drop: () => void;
+}
+
 interface Run {
   kind: Kind;
   /** Drops what was asked: nothing is signed out, no page opens. */
@@ -154,6 +161,32 @@ export function useLeaving() {
     );
   }, [start]);
 
+  /** What the page run opens when it ends well; a later choice replaces an earlier one. */
+  const targetRef = useRef<Target | null>(null);
+  const aim = useCallback(
+    (target: Target) => {
+      const earlier = targetRef.current;
+      targetRef.current = target;
+      // A link replaced by a link needs no release: the router holds the later one only.
+      if (earlier && !(earlier.link && target.link)) earlier.drop();
+      if (runRef.current) return;
+      void start(
+        'page',
+        () => {
+          const chosen = targetRef.current;
+          targetRef.current = null;
+          chosen?.go();
+        },
+        () => {
+          const chosen = targetRef.current;
+          targetRef.current = null;
+          chosen?.drop();
+        },
+      );
+    },
+    [start],
+  );
+
   // Every change of page goes through the router's hold, which looks at two flags only.
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
@@ -166,31 +199,33 @@ export function useLeaving() {
   });
   useEffect(() => {
     if (blocker.state !== 'blocked') return;
-    const run = runRef.current;
-    // During a log-out the page change is ignored; a later link replaces an earlier one.
-    if (run?.kind === 'logout') blocker.reset();
-    if (run) return;
-    void start(
-      'page',
-      () => {
+    // During a log-out the page change is ignored.
+    if (runRef.current?.kind === 'logout') {
+      blocker.reset();
+      return;
+    }
+    aim({
+      link: true,
+      go: () => {
         if (blockerRef.current.state === 'blocked') blockerRef.current.proceed();
       },
-      () => {
+      drop: () => {
         if (blockerRef.current.state === 'blocked') blockerRef.current.reset();
       },
-    );
-  }, [blocker, start]);
+    });
+  }, [blocker, aim]);
 
   /** Leaving this draft for another version of the same report. */
   const confirmLeave = useCallback(
     (go: () => void) => {
-      if (runRef.current || !hasBlockingWork()) {
-        if (!runRef.current) go();
+      if (runRef.current?.kind === 'logout') return;
+      if (!runRef.current && !hasBlockingWork()) {
+        go();
         return;
       }
-      void start('page', go, () => undefined);
+      aim({ link: false, go, drop: () => undefined });
     },
-    [start],
+    [aim],
   );
 
   /** Back to the draft: nothing happens later. */
