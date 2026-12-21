@@ -204,6 +204,8 @@ export function useDraftAutosave(report: ReportDto) {
       // After a save in flight (whose result updates what the server is known to have).
       void (inFlightRef.current ?? Promise.resolve(true))
         .then(() => {
+          // The answer to the save that was in flight may have scheduled another one.
+          clearTimer();
           const target = valuesRef.current;
           if (signal.aborted || conflictRef.current || sameSections(target, savedRef.current)) {
             return;

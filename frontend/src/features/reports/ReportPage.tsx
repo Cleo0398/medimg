@@ -308,16 +308,19 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
   };
 
   /**
-   * Opens a confirm dialog for the user who clicked (`flush` has already answered false if the tab
-   * holds someone else by now). It closes when the tab holds someone else later,
-   * and its button sends nothing then (the mutations check the signal); `release` runs once it is
-   * closed.
+   * Opens a confirm dialog for the user who clicked, unless the tab already holds someone else.
+   * The dialog closes when the user of the tab changes, and its button then sends nothing because
+   * the mutations check the signal. `release` runs once the dialog is closed.
    */
   const confirmAsSameUser = (
     signal: AbortSignal,
     release: () => void,
     options: { title: string; content: string; okText: string; onOk: () => Promise<void> },
   ) => {
+    if (signal.aborted) {
+      release();
+      return;
+    }
     const dialog = modal.confirm({
       title: options.title,
       content: options.content,
@@ -549,15 +552,18 @@ function ReportReadView({
   const final = report.status === 'FINAL';
 
   const withPdf = async (action: 'download' | 'open') => {
+    const { signal, release } = sameUserSignal();
     setBusy(action);
     try {
       const url = await finalPdfUrl(report);
+      signal.throwIfAborted();
       if (action === 'download') downloadUrl(url, reportFileName(report, false));
       else if (!window.open(url, '_blank', 'noopener'))
         downloadUrl(url, reportFileName(report, false));
     } catch (e) {
-      void message.error(errorMessage(e));
+      if (!signal.aborted) void message.error(errorMessage(e));
     } finally {
+      release();
       setBusy(null);
     }
   };

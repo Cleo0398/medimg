@@ -46,6 +46,8 @@ interface Calls {
   previews: Array<string | null>;
   /** Previews the server has answered. */
   previewAnswered: number;
+  /** Links to the signed PDF the server has answered. */
+  pdfAnswered: number;
 }
 
 /** What the server writes into Technique and Findings on a refill. */
@@ -64,6 +66,10 @@ interface ServeOptions {
   failHeldSave?: boolean;
   /** The preview PDF is answered once this promise settles. */
   holdPreview?: Promise<void>;
+  /** The link to the signed PDF is answered once this promise settles. */
+  holdPdfLink?: Promise<void>;
+  /** The held link is refused instead of given. */
+  failPdfLink?: boolean;
 }
 
 function serve(
@@ -74,6 +80,8 @@ function serve(
     holdFirstSave,
     failHeldSave,
     holdPreview,
+    holdPdfLink,
+    failPdfLink,
   }: ServeOptions = {},
 ) {
   let reports = initial;
@@ -88,6 +96,7 @@ function serve(
     details: 0,
     previews: [],
     previewAnswered: 0,
+    pdfAnswered: 0,
   };
   const put = (r: ReportDto) => {
     reports = reports.some((x) => x.id === r.id)
@@ -203,9 +212,12 @@ function serve(
         headers: { 'Content-Type': 'application/pdf' },
       });
     }),
-    mock.get(`${API}/reports/:id/pdf`, () =>
-      HttpResponse.json({ url: '/medimg/reports/rep-1/report.pdf?sig=1', expiresAt: 'x' }),
-    ),
+    mock.get(`${API}/reports/:id/pdf`, async () => {
+      await holdPdfLink;
+      calls.pdfAnswered += 1;
+      if (failPdfLink) return HttpResponse.json({ status: 500 }, { status: 500 });
+      return HttpResponse.json({ url: '/medimg/reports/rep-1/report.pdf?sig=1', expiresAt: 'x' });
+    }),
   );
   return calls;
 }
@@ -579,7 +591,7 @@ describe('ReportPage', () => {
       const calls = serve([report()], { holdFirstSave: hold.opened, ...options });
       const view = openGuarded();
       const impression = await screen.findByLabelText('Impression');
-      await user.type(impression, 'First.');
+      fireEvent.change(impression, { target: { value: 'First.' } });
       await waitFor(() => expect(calls.updated).toHaveLength(1), SAVE_WAIT);
       await waitFor(() => expect(screen.getByTestId('save-state')).toHaveTextContent('Saving'));
       return { user, calls, impression, view };
@@ -726,6 +738,29 @@ describe('ReportPage', () => {
         await waitFor(() => expect(sent(calls)).toHaveLength(1));
       });
 
+      it('does not open when the page was left and the user changed while the draft is saved', async () => {
+        const user = userEvent.setup();
+        const hold = gate();
+        const calls = serve([report({ impression: 'Cardiomegaly.' })], {
+          holdFirstSave: hold.opened,
+        });
+        const view = openGuarded();
+        const impression = await screen.findByLabelText('Impression');
+        fireEvent.change(impression, { target: { value: 'Cardiomegaly. First.' } });
+        await waitFor(() => expect(calls.updated).toHaveLength(1), SAVE_WAIT);
+        await waitFor(() => expect(screen.getByTestId('save-state')).toHaveTextContent('Saving'));
+        await user.click(screen.getByRole('button', { name: button }));
+
+        view.unmount();
+        changeUserWithoutPage();
+        hold.open();
+        await waitFor(() => expect(calls.updateAnswered).toBe(1));
+        await settle();
+
+        expect(shown()).toBe(false);
+        expect(sent(calls)).toEqual([]);
+      });
+
       it('does not open for the new user when the user changes while the draft is saved', async () => {
         const user = userEvent.setup();
         const hold = gate();
@@ -810,11 +845,71 @@ describe('ReportPage', () => {
       });
     });
 
+    describe.each([
+      { button: 'Download PDF', opens: 'download' },
+      { button: 'Open PDF', opens: 'tab' },
+    ])('the $button button of a signed report', ({ button, opens }) => {
+      /** The link to the PDF is requested and its answer is held. */
+      async function requestLink(options: ServeOptions = {}) {
+        const user = userEvent.setup();
+        const hold = gate();
+        const calls = serve([finalReport()], { holdPdfLink: hold.opened, ...options });
+        const openTab = vi.spyOn(window, 'open').mockReturnValue({} as Window);
+        const download = vi
+          .spyOn(HTMLAnchorElement.prototype, 'click')
+          .mockImplementation(() => {});
+        openGuarded();
+        const pdfButton = await screen.findByRole('button', { name: new RegExp(button) });
+        await user.click(pdfButton);
+        await waitFor(() => expect(pdfButton).toHaveClass('ant-btn-loading'));
+        const shown = () => (opens === 'tab' ? openTab : download);
+        return { calls, hold, shown, opened: () => shown().mock.calls.length };
+      }
+
+      it.each([
+        ['the user signs out', () => useAuthStore.getState().clear(), false],
+        [
+          'another user is taken up',
+          () => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)),
+          false,
+        ],
+        ['the user signs out and the link is refused', () => useAuthStore.getState().clear(), true],
+      ])('opens nothing and shows no message when %s', async (_how, change, refused) => {
+        const { calls, hold, opened } = await requestLink({ failPdfLink: refused });
+
+        act(change);
+        hold.open();
+        await waitFor(() => expect(calls.pdfAnswered).toBe(1));
+        await settle();
+
+        expect(opened()).toBe(0);
+        expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+      });
+
+      it('still works when the same user gets new tokens', async () => {
+        const { hold, opened } = await requestLink();
+
+        act(() => useAuthStore.getState().setSession(tokens('acc-2', 'ref-2', doctor)));
+        hold.open();
+
+        await waitFor(() => expect(opened()).toBe(1));
+      });
+
+      it('shows the refusal to the user who asked', async () => {
+        const { hold } = await requestLink({ failPdfLink: true });
+
+        hold.open();
+
+        await waitFor(() =>
+          expect(document.querySelectorAll('.ant-message-notice').length).toBeGreaterThan(0),
+        );
+      });
+    });
+
     it('saves nothing as the new user when another user is taken up in the open editor', async () => {
-      const user = userEvent.setup();
       const calls = serve([report()]);
       openGuarded();
-      await user.type(await screen.findByLabelText('Impression'), 'Typed.');
+      fireEvent.change(await screen.findByLabelText('Impression'), { target: { value: 'Typed.' } });
       expect(screen.getByTestId('save-state')).toHaveTextContent('Unsaved changes');
 
       act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
@@ -823,11 +918,26 @@ describe('ReportPage', () => {
       expect(calls.updated).toEqual([]);
     });
 
+    it('sends the text typed during a save once when the page is left and the save is answered', async () => {
+      const hold = gate();
+      const { user, calls, impression, view } = await typeAndHoldSave(hold);
+      await user.type(impression, ' More.');
+
+      view.unmount();
+      hold.open();
+      await waitFor(() => expect(calls.updated).toHaveLength(2), SAVE_WAIT);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 1500)));
+
+      expect(calls.updated).toHaveLength(2);
+      expect(calls.updated[1]?.impression).toBe('First. More.');
+    });
+
     it('saves what is left when the same user leaves the page', async () => {
-      const user = userEvent.setup();
       const calls = serve([report()]);
       const view = openGuarded();
-      await user.type(await screen.findByLabelText('Impression'), 'Unsaved.');
+      fireEvent.change(await screen.findByLabelText('Impression'), {
+        target: { value: 'Unsaved.' },
+      });
       expect(calls.updated).toHaveLength(0);
 
       view.unmount();
