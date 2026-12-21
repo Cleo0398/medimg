@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { CreateReportRequest, InitKeyImageRequest, ReportDto } from '@/api/types';
+import { queryKeys } from '@/api/queryKeys';
 import { useAuthStore } from '@/features/auth/authStore';
 import { doctor, finalReport, report, researcher, study, tokens } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
@@ -17,6 +18,7 @@ const capture = () => Promise.resolve(PNG);
 /** What a test holds back or refuses, to change the user while a request is in flight. */
 interface Holds {
   list?: Promise<void>;
+  create?: Promise<void>;
   put?: Promise<void>;
   completeFails?: boolean;
 }
@@ -36,6 +38,7 @@ function serve(reports: ReportDto[], holds: Holds = {}) {
   const calls = {
     lists: 0,
     listed: 0,
+    creating: 0,
     created: [] as CreateReportRequest[],
     inits: [] as Array<{ reportId: string; body: InitKeyImageRequest }>,
     puts: [] as Array<{ type: string | null; auth: string | null; size: number }>,
@@ -50,6 +53,8 @@ function serve(reports: ReportDto[], holds: Holds = {}) {
     }),
     mock.post(`${API}/studies/${study.id}/reports`, async ({ request }) => {
       calls.created.push((await request.json()) as CreateReportRequest);
+      calls.creating += 1;
+      await holds.create;
       return HttpResponse.json(report(), { status: 201 });
     }),
     mock.post(`${API}/reports/:id/key-images/init`, async ({ params, request }) => {
@@ -185,17 +190,15 @@ describe('AddToReportButton', () => {
   });
 
   describe('when the user of the tab changes', () => {
-    const signInAsOther = () => {
+    /** Another doctor signs in after the first one signed out. */
+    const signOutAndInAsOther = () => {
       useAuthStore.getState().clear();
       useAuthStore.getState().setSession(tokens('other', 'other-ref', otherDoctor));
     };
     const messages = () => document.querySelectorAll('.ant-message-notice');
-    /** Whether the Add button of the dialog is still working. */
-    const adding = () =>
-      screen
-        .queryByRole('button', { name: 'Add' })
-        ?.closest('button')
-        ?.classList.contains('ant-btn-loading') ?? false;
+    /** The button has stopped working: it is no longer loading, or the dialog is gone. */
+    const finished = (button: HTMLElement) =>
+      !button.isConnected || !button.classList.contains('ant-btn-loading');
 
     it('stops after the upload, with no message and nothing finished as the other user', async () => {
       const user = userEvent.setup();
@@ -203,29 +206,32 @@ describe('AddToReportButton', () => {
       const calls = serve([report()], { put: hold.opened });
       renderButton();
       await user.click(screen.getByRole('button', { name: /Add to report/ }));
-      await user.click(await screen.findByRole('button', { name: 'Add' }));
+      const add = await screen.findByRole('button', { name: 'Add' });
+      await user.click(add);
+      await waitFor(() => expect(add).toHaveClass('ant-btn-loading'));
       await waitFor(() => expect(calls.puts).toHaveLength(1));
 
-      act(signInAsOther);
+      act(signOutAndInAsOther);
       hold.open();
 
-      await waitFor(() => expect(adding()).toBe(false));
+      await waitFor(() => expect(finished(add)).toBe(true));
       await act(() => Promise.resolve());
       expect(calls.completed).toEqual([]);
       expect(screen.queryByText('Key image added.')).not.toBeInTheDocument();
       expect(messages()).toHaveLength(0);
     });
 
-    it('creates no draft while the list of reports is read', async () => {
+    it('creates no draft when another user signs in while the list of reports is read', async () => {
       const user = userEvent.setup();
       const hold = gate();
       const calls = serve([], { list: hold.opened });
-      renderButton();
+      const { queryClient } = renderButton();
       await user.click(screen.getByRole('button', { name: /Add to report/ }));
       await user.click(await screen.findByRole('button', { name: 'Add' }));
       await waitFor(() => expect(calls.lists).toBe(1));
 
-      act(signInAsOther);
+      // Signing in without signing out first leaves the read running.
+      act(() => useAuthStore.getState().setSession(tokens('other', 'other-ref', otherDoctor)));
       hold.open();
 
       await waitFor(() => expect(calls.listed).toBe(1));
@@ -233,7 +239,43 @@ describe('AddToReportButton', () => {
       await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
       expect(calls.created).toEqual([]);
       expect(calls.inits).toEqual([]);
+      expect(queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
       expect(messages()).toHaveLength(0);
+    });
+
+    it('goes no further when the draft is created while the user changes', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const calls = serve([], { create: hold.opened });
+      const { queryClient } = renderButton();
+      await user.click(screen.getByRole('button', { name: /Add to report/ }));
+      const add = await screen.findByRole('button', { name: 'Add' });
+      await user.click(add);
+      await waitFor(() => expect(calls.creating).toBe(1));
+
+      act(signOutAndInAsOther);
+      hold.open();
+
+      await waitFor(() => expect(finished(add)).toBe(true));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      expect(calls.inits).toEqual([]);
+      expect(queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+      expect(messages()).toHaveLength(0);
+    });
+
+    it('is not stopped when the doctor only leaves the page during the upload', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const calls = serve([report()], { put: hold.opened });
+      const { unmount } = renderButton();
+      await user.click(screen.getByRole('button', { name: /Add to report/ }));
+      await user.click(await screen.findByRole('button', { name: 'Add' }));
+      await waitFor(() => expect(calls.puts).toHaveLength(1));
+
+      unmount();
+      hold.open();
+
+      await waitFor(() => expect(calls.completed).toEqual(['k9']));
     });
   });
 

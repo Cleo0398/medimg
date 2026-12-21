@@ -141,12 +141,14 @@ describe('uploadKeyImage', () => {
   it('carries on, with the new token, when the same user gets new tokens', async () => {
     const hold = gate();
     const calls = serve({ put: hold.opened });
-    const running = uploadKeyImage(queryClient, 'rep-1', PNG, '', new AbortController().signal);
+    const { signal, release } = sameUserSignal();
+    const running = uploadKeyImage(queryClient, 'rep-1', PNG, '', signal);
     await expect.poll(() => calls.puts).toBe(1);
 
     useAuthStore.getState().setSession(tokens('renewed', 'renewed-ref', doctor));
     hold.open();
     await running;
+    release();
 
     expect(calls.completed).toEqual([{ imageId: 'k9', auth: 'Bearer renewed' }]);
   });
