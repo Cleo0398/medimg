@@ -7,7 +7,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { syntheticChestXray } from './fixtures/png';
 import { dashboardBody } from './fixtures/dashboard';
-import { LANGS, MESSAGES, splitWords, type Lang } from './fixtures/languages';
+import {
+  LANGS,
+  MESSAGES,
+  splitMatches,
+  splitWords,
+  VERSION_PATTERN,
+  type Lang,
+} from './fixtures/languages';
 
 const WIDTHS = [390, 360, 320] as const;
 const HEIGHT = 720;
@@ -529,6 +536,18 @@ function reportApi(who: Who, status: 'DRAFT' | 'FINAL', code: string): Json {
   };
 }
 
+/** The word "version" and its number stand on one line at each phone width. */
+async function expectVersionWhole(page: Page) {
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: HEIGHT });
+    await expect
+      .poll(() => page.locator('.report-page').first().evaluate(splitMatches, VERSION_PATTERN), {
+        message: `at ${width} px`,
+      })
+      .toEqual([]);
+  }
+}
+
 /** A short code and a long one: the long one has to wrap. */
 const CODES = ['CASE-1', LONG_CODE] as const;
 
@@ -547,6 +566,7 @@ for (const lang of LANGS) {
         await expect(page.locator('.report-page .ant-card').first()).toBeVisible();
         await expect(page.getByText(code).first()).toBeVisible();
         await expectFitsPhones(page, lang);
+        await expectVersionWhole(page);
       }
     });
   }

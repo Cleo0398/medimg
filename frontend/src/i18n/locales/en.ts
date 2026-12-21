@@ -122,7 +122,7 @@ export const en: Messages = {
         name: 'Report font',
         usedFor: 'The Noto Sans font in the PDF report.',
         sourceLink: 'OFL.txt in the repository',
-        termsGloss: 'This font is licensed under the SIL Open Font License, version 1.1.',
+        termsGloss: 'This font is licensed under the SIL Open Font License, version\u00a01.1.',
       },
     },
     quote: {
@@ -703,8 +703,8 @@ export const en: Messages = {
       submit: 'Create report',
       done: 'Draft report created',
     },
-    draftTitle: 'Draft, version {{version}}',
-    finalTitle: 'Signed report, version {{version}}',
+    draftTitle: 'Draft, version\u00a0{{version}}',
+    finalTitle: 'Signed report, version\u00a0{{version}}',
     readOnlyDraft: 'Draft: not signed yet, may still change.',
     amendsNotice: 'Amendment to the signed report v{{version}}.',
     templateLine: 'Template: {{template}} · {{language}} · last saved {{time}}',
@@ -757,7 +757,7 @@ export const en: Messages = {
       imagesMissing: 'A key image was not uploaded completely: remove it first',
       confirmTitle: 'Sign and finalize this report?',
       confirmBody:
-        'Version {{version}} will be signed with your name and the current time, its PDF generated, and it can no longer be edited.',
+        'Version\u00a0{{version}} will be signed with your name and the current time, its PDF generated, and it can no longer be edited.',
       confirm: 'Sign',
       done: 'Report signed',
       notSaved: 'The draft could not be saved, so it was not signed.',

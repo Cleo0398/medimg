@@ -90,3 +90,5 @@ export const RUN_TIME_PATTERN = [
   '\\d+[\\s\\u00a0\\u2060]?(?:min|s|h|phút|giây|giờ|分|秒|時間|분|초|시간)',
   '',
 ] as const;
+/** The end of the word for "version" and its number, in any of the four languages; a break inside the word itself is allowed. */
+export const VERSION_PATTERN = ['(?:bản|version|ン|전)[\\s\\u00a0\\u2060]*\\d+', 'i'] as const;

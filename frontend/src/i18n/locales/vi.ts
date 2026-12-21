@@ -121,7 +121,7 @@ export const vi = {
         name: 'Phông chữ của báo cáo',
         usedFor: 'Phông Noto Sans trong báo cáo PDF.',
         sourceLink: 'OFL.txt trong kho mã nguồn',
-        termsGloss: 'Phông chữ này được cấp phép theo SIL Open Font License, phiên bản 1.1.',
+        termsGloss: 'Phông chữ này được cấp phép theo SIL Open Font License, phiên bản\u00a01.1.',
       },
     },
     quote: {
@@ -701,8 +701,8 @@ export const vi = {
       submit: 'Tạo báo cáo',
       done: 'Đã tạo bản nháp báo cáo',
     },
-    draftTitle: 'Bản nháp, phiên bản {{version}}',
-    finalTitle: 'Báo cáo đã ký, phiên bản {{version}}',
+    draftTitle: 'Bản nháp, phiên bản\u00a0{{version}}',
+    finalTitle: 'Báo cáo đã ký, phiên bản\u00a0{{version}}',
     readOnlyDraft: 'Bản nháp: chưa ký, nội dung còn có thể thay đổi.',
     amendsNotice: 'Bản bổ sung cho báo cáo đã ký v{{version}}.',
     templateLine: 'Mẫu: {{template}} · {{language}} · lưu lần cuối {{time}}',
@@ -755,7 +755,7 @@ export const vi = {
       imagesMissing: 'Có ảnh khoá chưa tải lên xong: hãy bỏ ảnh đó trước',
       confirmTitle: 'Ký và chốt báo cáo này?',
       confirmBody:
-        'Phiên bản {{version}} sẽ được ký bằng tên bạn và thời điểm hiện tại, sinh tệp PDF, và không thể sửa được nữa.',
+        'Phiên bản\u00a0{{version}} sẽ được ký bằng tên bạn và thời điểm hiện tại, sinh tệp PDF, và không thể sửa được nữa.',
       confirm: 'Ký',
       done: 'Đã ký báo cáo',
       notSaved: 'Không lưu được bản nháp nên chưa ký.',
