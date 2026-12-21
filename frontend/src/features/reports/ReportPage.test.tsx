@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,9 @@ import type {
   UpdateReportRequest,
   UserDto,
 } from '@/api/types';
+import { queryKeys } from '@/api/queryKeys';
 import { useAuthStore } from '@/features/auth/authStore';
+import { RequireAuth } from '@/features/auth/RequireAuth';
 import i18n, { setLanguage } from '@/i18n';
 import { BUNDLES } from '@/test/bundles';
 import {
@@ -35,6 +37,10 @@ interface Calls {
   updated: UpdateReportRequest[];
   finalized: FinalizeReportRequest[];
   refilled: RefillReportRequest[];
+  /** The Authorization header of every save, in order. */
+  updateAuth: Array<string | null>;
+  /** Saves the server has answered. */
+  updateAnswered: number;
   amended: string[];
   details: number;
   previews: Array<string | null>;
@@ -47,13 +53,32 @@ const REFILLED = {
 };
 
 /** In-memory report API: `reports` is the study's list, newest first. */
-function serve(initial: ReportDto[], { conflictOnSave = false, conflictOnRefill = false } = {}) {
+interface ServeOptions {
+  conflictOnSave?: boolean;
+  conflictOnRefill?: boolean;
+  /** The first save is answered once this promise settles. */
+  holdFirstSave?: Promise<void>;
+  /** The held save is answered with a server error instead of the saved report. */
+  failHeldSave?: boolean;
+}
+
+function serve(
+  initial: ReportDto[],
+  {
+    conflictOnSave = false,
+    conflictOnRefill = false,
+    holdFirstSave,
+    failHeldSave,
+  }: ServeOptions = {},
+) {
   let reports = initial;
   const calls: Calls = {
     created: [],
     updated: [],
     finalized: [],
     refilled: [],
+    updateAuth: [],
+    updateAnswered: 0,
     amended: [],
     details: 0,
     previews: [],
@@ -93,6 +118,14 @@ function serve(initial: ReportDto[], { conflictOnSave = false, conflictOnRefill 
     mock.put(`${API}/reports/:id`, async ({ params, request }) => {
       const body = (await request.json()) as UpdateReportRequest;
       calls.updated.push(body);
+      calls.updateAuth.push(request.headers.get('Authorization'));
+      if (calls.updated.length === 1 && holdFirstSave) {
+        await holdFirstSave;
+        calls.updateAnswered += 1;
+        if (failHeldSave) return HttpResponse.json({ status: 500 }, { status: 500 });
+      } else {
+        calls.updateAnswered += 1;
+      }
       const current = find(params.id);
       if (conflictOnSave || body.rowVersion !== current.rowVersion) {
         return HttpResponse.json({ status: 409, detail: 'Stale row version' }, { status: 409 });
@@ -175,6 +208,50 @@ function open(user: UserDto = doctor) {
     route: `/studies/${study.id}/report`,
     path: '/studies/:studyId/report',
   });
+}
+
+/** The page behind the sign-in guard, as in the app: a sign-out closes it. */
+function openGuarded(user: UserDto = doctor) {
+  useAuthStore.getState().setSession(tokens('acc', 'ref', user));
+  return renderWithProviders(
+    <RequireAuth>
+      <ReportPage />
+    </RequireAuth>,
+    { route: `/studies/${study.id}/report`, path: '/studies/:studyId/report' },
+  );
+}
+
+const otherDoctor: UserDto = {
+  ...doctor,
+  id: '00000000-0000-4000-8000-0000000000d2',
+  username: 'doctor2',
+};
+
+/** The page is already gone: A signs out, then B signs in. */
+function changeUserWithoutPage() {
+  act(() => {
+    useAuthStore.getState().clear();
+  });
+  act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
+}
+
+/** A signs out, the page closes, then B signs in. */
+async function changeUser() {
+  act(() => useAuthStore.getState().clear());
+  await screen.findByText(/^\/login$/);
+  act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
+}
+
+/** A held request answers; whatever it would set off has had time to be sent. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+/** A promise the test settles when it chooses. */
+function gate() {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
 }
 
 const SAVE_WAIT = { timeout: 4000 };
@@ -485,6 +562,125 @@ describe('ReportPage', () => {
     open(researcher);
     expect(await screen.findByText('This study has no signed report yet.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Create report/ })).not.toBeInTheDocument();
+  });
+
+  describe('when the user of the tab changes', () => {
+    /** Types a first text and waits until its save is held by the server. */
+    async function typeAndHoldSave(hold: ReturnType<typeof gate>, options: ServeOptions = {}) {
+      const user = userEvent.setup();
+      const calls = serve([report()], { holdFirstSave: hold.opened, ...options });
+      const view = openGuarded();
+      const impression = await screen.findByLabelText('Impression');
+      await user.type(impression, 'First.');
+      await waitFor(() => expect(calls.updated).toHaveLength(1), SAVE_WAIT);
+      await waitFor(() => expect(screen.getByTestId('save-state')).toHaveTextContent('Saving'));
+      return { user, calls, impression, view };
+    }
+
+    it('sends no last save of the editor as the new user', async () => {
+      const hold = gate();
+      const { user, calls, impression } = await typeAndHoldSave(hold);
+      await user.type(impression, ' More.');
+      expect(screen.getByTestId('save-state')).toHaveTextContent('Unsaved changes');
+
+      await changeUser();
+      hold.open();
+      await waitFor(() => expect(calls.updateAnswered).toBe(1));
+      await settle();
+
+      expect(calls.updated).toHaveLength(1);
+      expect(calls.updateAuth).toEqual(['Bearer acc']);
+    });
+
+    it('stores no report for the new user from a save that was answered late', async () => {
+      const hold = gate();
+      const { calls, view } = await typeAndHoldSave(hold);
+
+      await changeUser();
+      expect(view.queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+      hold.open();
+      await waitFor(() => expect(calls.updateAnswered).toBe(1));
+      await settle();
+
+      expect(view.queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+    });
+
+    it('reads no report for the new user after a save that failed late', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const image = { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/k1.png' };
+      const calls = serve([report({ keyImages: [image, { ...image, id: 'k2', position: 1 }] })], {
+        holdFirstSave: hold.opened,
+        failHeldSave: true,
+      });
+      const view = openGuarded();
+      await user.click(await screen.findByRole('button', { name: 'Move key image 1 down' }));
+      await waitFor(() => expect(calls.updated).toHaveLength(1));
+
+      await changeUser();
+      const readsBefore = calls.details;
+      hold.open();
+      await waitFor(() => expect(calls.updateAnswered).toBe(1));
+      await settle();
+
+      expect(calls.details).toBe(readsBefore);
+      expect(view.queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+    });
+
+    it('goes on with the rest of the text, with the new token, when the same user gets new tokens', async () => {
+      const hold = gate();
+      const { user, calls, impression } = await typeAndHoldSave(hold);
+      await user.type(impression, ' More.');
+
+      act(() => useAuthStore.getState().setSession(tokens('acc-2', 'ref-2', doctor)));
+      hold.open();
+
+      await waitFor(() => expect(calls.updated).toHaveLength(2), SAVE_WAIT);
+      expect(calls.updated[1]?.impression).toBe('First. More.');
+      expect(calls.updateAuth).toEqual(['Bearer acc', 'Bearer acc-2']);
+    });
+
+    it('sends no last save of a page that was left, when the user changes before the held save is answered', async () => {
+      const hold = gate();
+      const { user, calls, impression, view } = await typeAndHoldSave(hold);
+      await user.type(impression, ' More.');
+
+      view.unmount();
+      changeUserWithoutPage();
+      hold.open();
+      await waitFor(() => expect(calls.updateAnswered).toBe(1));
+      await settle();
+
+      expect(calls.updated).toHaveLength(1);
+      expect(calls.updateAuth).toEqual(['Bearer acc']);
+    });
+
+    it('saves nothing as the new user when another user is taken up in the open editor', async () => {
+      const user = userEvent.setup();
+      const calls = serve([report()]);
+      openGuarded();
+      await user.type(await screen.findByLabelText('Impression'), 'Typed.');
+      expect(screen.getByTestId('save-state')).toHaveTextContent('Unsaved changes');
+
+      act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 1500)));
+
+      expect(calls.updated).toEqual([]);
+    });
+
+    it('saves what is left when the same user leaves the page', async () => {
+      const user = userEvent.setup();
+      const calls = serve([report()]);
+      const view = openGuarded();
+      await user.type(await screen.findByLabelText('Impression'), 'Unsaved.');
+      expect(calls.updated).toHaveLength(0);
+
+      view.unmount();
+
+      await waitFor(() => expect(calls.updated).toHaveLength(1));
+      expect(calls.updated[0]?.impression).toBe('Unsaved.');
+      expect(calls.updateAuth).toEqual(['Bearer acc']);
+    });
   });
 
   it('shows a technician the draft read-only, with its preview', async () => {
