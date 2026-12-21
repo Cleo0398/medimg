@@ -18,7 +18,7 @@ import { PausedNote } from '@/features/workers/PausedNote';
 import { PresignedThumbnail } from '@/shared/components/PresignedThumbnail';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { hasText } from '@/shared/lib/hasText';
-import { formatDateTime } from '@/shared/lib/format';
+import { formatDateTime, formatDurationMs } from '@/shared/lib/format';
 import { CaseSummary } from './CaseSummary';
 
 export default function CaseDetailPage() {
@@ -217,7 +217,9 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
       title: t('caseDetail.duration'),
       dataIndex: 'inferenceMs',
       align: 'right',
-      render: (v: number | null) => (v != null ? `${v} ms` : t('common.none')),
+      onCell: () => ({ className: 'run-time' }),
+      render: (v: number | null) =>
+        v != null ? formatDurationMs(v, i18n.language) : t('common.none'),
     },
   ];
 

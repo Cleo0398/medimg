@@ -68,6 +68,14 @@ describe('AI history on the case page', () => {
     expect(within(region).getByRole('table')).toBeInTheDocument();
   });
 
+  it('writes the run time of a job in minutes and seconds, not in milliseconds', async () => {
+    renderCase([{ ...donePrediction, inferenceMs: 119_591 }], false);
+
+    const region = await screen.findByRole('region', { name: 'AI analysis history' });
+    expect(await within(region).findByText('2 min')).toBeInTheDocument();
+    expect(within(region).queryByText(/ms$/)).not.toBeInTheDocument();
+  });
+
   it('is not a tab stop on a wide screen', async () => {
     const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
     Object.defineProperty(window, 'matchMedia', {

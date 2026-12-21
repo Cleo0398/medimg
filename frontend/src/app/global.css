@@ -3468,3 +3468,8 @@ body {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* A run time is a number with its unit: it does not break, also where the unit has no space. */
+.run-time {
+  white-space: nowrap;
+}

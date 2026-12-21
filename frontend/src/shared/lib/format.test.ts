@@ -9,6 +9,8 @@ import {
   formatSinceInZone,
   formatSpacing,
 } from './format';
+import { DURATION_WORDS } from './locale';
+import { SUPPORTED_LANGUAGES } from '@/i18n';
 
 describe('formatScore', () => {
   it('cuts to two decimals in English and Vietnamese', () => {
@@ -43,13 +45,55 @@ describe('locale formatting', () => {
     expect(formatRate(0, 'en')).toBe('0%');
   });
 
-  it('formats durations in ms, s, then min', () => {
-    expect(formatDurationMs(812, 'en')).toBe('812 ms');
-    expect(formatDurationMs(2150, 'en')).toBe('2.2 s');
-    expect(formatDurationMs(2150, 'vi')).toBe('2,2 s');
-    expect(formatDurationMs(95_000, 'en')).toBe('1 min 35 s');
-    expect(formatDurationMs(120_000, 'en')).toBe('2 min');
+  it('formats a missing run time as a dash', () => {
     expect(formatDurationMs(null, 'en')).toBe('—');
+    expect(formatDurationMs(Number.NaN, 'ko')).toBe('—');
+  });
+
+  // A no-break space joins a number to "ms" and, in vi and en, to its unit word; the escapes show
+  // where each one is.
+  const RUN_TIMES: Array<[number, Record<'en' | 'vi' | 'ja' | 'ko', string>]> = [
+    [0, { en: '0\u00a0ms', vi: '0\u00a0ms', ja: '0\u00a0ms', ko: '0\u00a0ms' }],
+    [812, { en: '812\u00a0ms', vi: '812\u00a0ms', ja: '812\u00a0ms', ko: '812\u00a0ms' }],
+    [999.6, { en: '1.0\u00a0s', vi: '1,0\u00a0giây', ja: '1.0\u2060秒', ko: '1.0초' }],
+    [1000, { en: '1.0\u00a0s', vi: '1,0\u00a0giây', ja: '1.0\u2060秒', ko: '1.0초' }],
+    [2150, { en: '2.2\u00a0s', vi: '2,2\u00a0giây', ja: '2.2\u2060秒', ko: '2.2초' }],
+    [59_949, { en: '59.9\u00a0s', vi: '59,9\u00a0giây', ja: '59.9\u2060秒', ko: '59.9초' }],
+    [59_960, { en: '1\u00a0min', vi: '1\u00a0phút', ja: '1\u2060分', ko: '1분' }],
+    [
+      95_000,
+      {
+        en: '1\u00a0min 35\u00a0s',
+        vi: '1\u00a0phút 35\u00a0giây',
+        ja: '1\u2060分35\u2060秒',
+        ko: '1분 35초',
+      },
+    ],
+    [119_591, { en: '2\u00a0min', vi: '2\u00a0phút', ja: '2\u2060分', ko: '2분' }],
+    [120_000, { en: '2\u00a0min', vi: '2\u00a0phút', ja: '2\u2060分', ko: '2분' }],
+    [3_599_600, { en: '1\u00a0h', vi: '1\u00a0giờ', ja: '1\u2060時間', ko: '1시간' }],
+    [
+      7_500_000,
+      {
+        en: '2\u00a0h 5\u00a0min',
+        vi: '2\u00a0giờ 5\u00a0phút',
+        ja: '2\u2060時間5\u2060分',
+        ko: '2시간 5분',
+      },
+    ],
+  ];
+
+  it.each(RUN_TIMES)('writes %d ms as a run time in four languages', (ms, expected) => {
+    for (const language of ['en', 'vi', 'ja', 'ko'] as const) {
+      expect(formatDurationMs(ms, language), `${ms} ms in ${language}`).toBe(expected[language]);
+    }
+  });
+
+  it('has the words of every interface language', () => {
+    for (const language of SUPPORTED_LANGUAGES) {
+      expect(formatDurationMs(95_000, language)).not.toBe('—');
+      expect(DURATION_WORDS[language]).toBeDefined();
+    }
   });
 
   it('shows a calendar day without shifting it by the time zone', () => {

@@ -588,6 +588,29 @@ describe('AiPanel', () => {
     expect(await screen.findByText(i18n.t('ai.retryConflict'))).toBeInTheDocument();
   });
 
+  it.each([
+    ['en', 'Inference time: 2 min'],
+    ['vi', 'Thời gian suy luận: 2 phút'],
+    ['ja', '推論時間: 2\u2060分'],
+    ['ko', '추론 시간: 2분'],
+  ])('writes the run time of an X-ray run as minutes in %s', async (language, text) => {
+    await i18n.changeLanguage(language);
+    streamMock.mockResolvedValue(undefined);
+    const run = prediction({ status: 'DONE', progress: 100, inferenceMs: 119_591 });
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([run])),
+      mock.get(`${API}/predictions/${JOB_ID}`, () => HttpResponse.json(run)),
+    );
+
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+    const details = await screen.findByTestId('run-details');
+    expect(await within(details).findByText(text)).toBeInTheDocument();
+    expect(within(details).queryByText(/119591|119,591/)).not.toBeInTheDocument();
+    await i18n.changeLanguage('en');
+  });
+
   it('shows the failure reason of a failed run', async () => {
     streamMock.mockResolvedValue(undefined);
     server.use(
@@ -815,6 +838,23 @@ describe('AiPanel', () => {
       expect(
         await screen.findByText(/ct-totalseg@2\.18\.0-fast · Structures: 3/),
       ).toBeInTheDocument();
+    });
+
+    it('writes the run time of a CT run in minutes, without milliseconds', async () => {
+      streamMock.mockResolvedValue(undefined);
+      const run = { ...segPrediction, inferenceMs: 119_591 };
+      server.use(
+        mock.get(`${API}/models`, () => HttpResponse.json([segModel])),
+        mock.get(`${API}/studies/${ctStudy.id}/predictions`, () => HttpResponse.json([run])),
+        mock.get(`${API}/predictions/${SEG_JOB_ID}`, () => HttpResponse.json(run)),
+      );
+
+      renderWithProviders(<CtHarness initialJobId={SEG_JOB_ID} />);
+
+      const details = await screen.findByTestId('run-details');
+      expect(await within(details).findByText('Inference time: 2 min')).toBeInTheDocument();
+      expect(within(details).queryByText(/119591|119,591/)).not.toBeInTheDocument();
+      expect(details.querySelector('[title]')).toBeNull();
     });
 
     it('does not let a researcher run segmentation', async () => {

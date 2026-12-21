@@ -534,7 +534,7 @@ export const ko: Messages = {
     },
     history: '이전 실행',
     noRuns: '아직 실행 기록이 없습니다',
-    inference: '추론 {{ms}} ms',
+    inference: '추론 시간: {{duration}}',
     attempt: '{{n}}번째 시도',
     transport: {
       sse: '실시간 (SSE)',

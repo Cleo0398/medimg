@@ -539,7 +539,7 @@ export const ja: Messages = {
     },
     history: '過去の実行',
     noRuns: '実行はまだありません',
-    inference: '推論 {{ms}} ms',
+    inference: '推論時間: {{duration}}',
     attempt: '{{n}}回目の試行',
     transport: {
       sse: 'ライブ (SSE)',

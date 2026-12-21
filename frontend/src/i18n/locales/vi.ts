@@ -535,7 +535,7 @@ export const vi = {
     },
     history: 'Các lần chạy trước',
     noRuns: 'Chưa có lần chạy nào',
-    inference: 'Suy luận {{ms}} ms',
+    inference: 'Thời gian suy luận: {{duration}}',
     attempt: 'Lần thử {{n}}',
     transport: {
       sse: 'Trực tiếp (SSE)',

@@ -29,7 +29,7 @@ import { ManualFindings, type SelectedAnnotation } from '@/features/review/Manua
 import { PausedNote } from '@/features/workers/PausedNote';
 import { MemoryNote } from './MemoryNote';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
-import { formatDateTime } from '@/shared/lib/format';
+import { formatDateTime, formatDurationMs } from '@/shared/lib/format';
 import { failureParts } from './failureReason';
 import { FindingsTable } from './FindingsTable';
 import { InputCheckNotice } from './InputCheckNotice';
@@ -279,7 +279,7 @@ function RunDetails({
   onToggleHeatmap,
   renderSegmentation,
 }: RunDetailsProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const showProblem = useProblemToast();
   const live = usePredictionLive(jobId);
   const retry = usePredictionAction('retry');
@@ -380,7 +380,7 @@ function RunDetails({
             </Typography.Text>
             {p.inferenceMs != null && (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {t('ai.inference', { ms: p.inferenceMs })}
+                {t('ai.inference', { duration: formatDurationMs(p.inferenceMs, i18n.language) })}
               </Typography.Text>
             )}
           </div>
@@ -406,7 +406,7 @@ function RunDetails({
             <Typography.Text strong>{t('ai.findings')}</Typography.Text>
             {p.inferenceMs != null && (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {t('ai.inference', { ms: p.inferenceMs })}
+                {t('ai.inference', { duration: formatDurationMs(p.inferenceMs, i18n.language) })}
               </Typography.Text>
             )}
           </div>

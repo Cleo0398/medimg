@@ -537,7 +537,7 @@ export const en: Messages = {
     },
     history: 'Previous runs',
     noRuns: 'No runs yet',
-    inference: 'Inference {{ms}} ms',
+    inference: 'Inference time: {{duration}}',
     attempt: 'Attempt {{n}}',
     transport: {
       sse: 'Live (SSE)',

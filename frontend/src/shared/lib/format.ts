@@ -1,6 +1,12 @@
 /** Formatting helpers shared by features. Locale follows the active UI language. */
 import { dayInZone } from './appToday';
-import { listSeparator, localeTag, usesExplicitDateFields } from './locale';
+import {
+  DURATION_WORDS,
+  listSeparator,
+  localeTag,
+  MILLISECONDS,
+  usesExplicitDateFields,
+} from './locale';
 
 export function formatDateTime(iso: string | null | undefined, locale: string): string {
   if (!iso) return '—';
@@ -97,8 +103,16 @@ export function formatPoint(point: readonly number[], language: string): string 
 }
 
 /** Integer or decimal count in the UI language ("1.234" in Vietnamese, "1,234" in English). */
-export function formatNumber(value: number, language: string, maximumFractionDigits = 0): string {
-  return new Intl.NumberFormat(localeTag(language), { maximumFractionDigits }).format(value);
+export function formatNumber(
+  value: number,
+  language: string,
+  maximumFractionDigits = 0,
+  minimumFractionDigits = 0,
+): string {
+  return new Intl.NumberFormat(localeTag(language), {
+    minimumFractionDigits,
+    maximumFractionDigits,
+  }).format(value);
 }
 
 /** Bytes in binary units: "512 MB", "4.7 GB" ("4,7 GB" in Vietnamese); null gives a dash. */
@@ -123,17 +137,34 @@ export function formatRate(fraction: number | null | undefined, language: string
   }).format(fraction);
 }
 
-/** Milliseconds as "812 ms", "1.2 s", "1 min 35 s"; null → "—". */
+/**
+ * A run time: "812 ms" under a second, seconds with one decimal under a minute ("2.2 s"), minutes
+ * and whole seconds under an hour ("1 min 35 s"), then hours and whole minutes. The value is
+ * rounded before the unit is chosen, so 999.6 ms is "1.0 s" and 59.96 s is "1 min". A part that is
+ * zero is left out; null gives "—".
+ */
 export function formatDurationMs(ms: number | null | undefined, language: string): string {
   if (ms === null || ms === undefined || Number.isNaN(ms)) return '—';
-  if (ms < 1000) return `${formatNumber(Math.round(ms), language)} ms`;
-  if (ms < 60_000) return `${formatNumber(ms / 1000, language, 1)} s`;
+  const words = DURATION_WORDS[language] ?? DURATION_WORDS['en']!;
+  const whole = (n: number) => formatNumber(n, language);
+  const unit = (n: number, word: string) => `${whole(n)}${words.gap}${word}`;
+  const join = (parts: string[]) => parts.join(words.partGap);
+
+  if (Math.round(ms) < 1000) return `${whole(Math.max(0, Math.round(ms)))}${MILLISECONDS}`;
+  const tenths = Math.round(ms / 100);
+  if (tenths < 600) {
+    return `${formatNumber(tenths / 10, language, 1, 1)}${words.gap}${words.s}`;
+  }
   const totalSeconds = Math.round(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return seconds === 0
-    ? `${formatNumber(minutes, language)} min`
-    : `${formatNumber(minutes, language)} min ${seconds} s`;
+  if (totalSeconds < 3600) {
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return join([unit(minutes, words.min), ...(seconds > 0 ? [unit(seconds, words.s)] : [])]);
+  }
+  const totalMinutes = Math.round(ms / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return join([unit(hours, words.h), ...(minutes > 0 ? [unit(minutes, words.min)] : [])]);
 }
 
 /**
