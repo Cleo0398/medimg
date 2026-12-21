@@ -7,12 +7,16 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -142,11 +146,166 @@ class RefreshRecoveryIT extends IntegrationTest {
         await().atMost(Duration.ofSeconds(5)).until(() ->
                 count("REFRESH_TOKEN_RECOVERED", username) == 1 && count("REFRESH_TOKEN_REUSE", username) == 1);
 
-        List<String> values = List.of(t1, t2, t3, s1, s2, h1, h2, sha256(t1), sha256(t2), sha256(t3));
+        assertNoAuditRowHolds(username, List.of(t1, t2, t3, s1, s2, h1, h2, sha256(t1), sha256(t2), sha256(t3)));
+
+        // a recovery through the list: the second send never arrived, the third carries both secrets
+        String listUser = uniqueUsername("recover");
+        String l1 = createActiveUser(listUser, "DOCTOR").refreshToken();
+        String ls1 = secret();
+        String ls2 = secret();
+        String lh1 = sha256(ls1);
+        String lh3 = sha256(secret());
+        String l2 = refresh(l1, lh1, null).body().get("refreshToken").asString();
+        Response recovered = refreshWithList(l1, lh3, List.of(ls1, ls2));
+        assertThat(recovered.status()).isEqualTo(200);
+        String l3 = recovered.body().get("refreshToken").asString();
+        assertThat(refreshWithList(l1, null, List.of(ls1, ls2)).status()).isEqualTo(401);
+        await().atMost(Duration.ofSeconds(5)).until(() ->
+                count("REFRESH_TOKEN_RECOVERED", listUser) == 1 && count("REFRESH_TOKEN_REUSE", listUser) == 1);
+
+        assertNoAuditRowHolds(listUser, List.of(l1, l2, l3, ls1, ls2, lh1, lh3, sha256(l1), sha256(l2), sha256(l3)));
+    }
+
+    private void assertNoAuditRowHolds(String username, List<String> values) {
         for (String value : values) {
             assertThat(jdbc.queryForObject("select count(*) from audit_log a where a.username = ? and a::text like ?",
                     Long.class, username, "%" + value + "%")).as("audit rows holding a secret value").isZero();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DOCTOR", "RESEARCHER", "ADMIN", "TECHNICIAN"})
+    void whenTheSecondRefreshNeverArrivedTheListRecoversTheSession(String role) {
+        String username = uniqueUsername("recover");
+        Session first = createActiveUser(username, role);
+        Session other = session(username, OWN_PASSWORD);
+        String t1 = first.refreshToken();
+        String s1 = secret();
+        String s2 = secret();
+
+        // R1 is answered and thrown away, R2 never reaches the server, R3 carries both secrets
+        assertThat(refresh(t1, sha256(s1), null).status()).isEqualTo(200);
+        Response recovered = refreshWithList(t1, sha256(secret()), List.of(s1, s2));
+
+        assertThat(recovered.status()).isEqualTo(200);
+        assertThat(get("/me", recovered.body().get("accessToken").asString()).status()).isEqualTo(200);
+        assertThat(refresh(other.refreshToken(), null, null).status()).isEqualTo(200);
+        await().atMost(Duration.ofSeconds(5)).until(() -> count("REFRESH_TOKEN_RECOVERED", username) == 1);
+        assertThat(count("REFRESH_TOKEN_REUSE", username)).isZero();
+    }
+
+    @Test
+    void whenTheSecondRefreshArrivedButItsAnswerWasLostTheNewestSecretOpensTheRecovery() {
+        String username = uniqueUsername("recover");
+        Session session = createActiveUser(username, "DOCTOR");
+        String t1 = session.refreshToken();
+        String s1 = secret();
+        String s2 = secret();
+        assertThat(refresh(t1, sha256(s1), null).status()).isEqualTo(200);
+        assertThat(refreshWithList(t1, sha256(s2), List.of(s1)).status()).isEqualTo(200);
+
+        Response recovered = refreshWithList(t1, sha256(secret()), List.of(s1, s2));
+
+        assertThat(recovered.status()).isEqualTo(200);
+        await().atMost(Duration.ofSeconds(5)).until(() -> count("REFRESH_TOKEN_RECOVERED", username) == 2);
+    }
+
+    @Test
+    void aSpentSecretOpensNoSecondRecoveryAndEndsEverySession() {
+        String username = uniqueUsername("recover");
+        Session first = createActiveUser(username, "DOCTOR");
+        Session other = session(username, OWN_PASSWORD);
+        String t1 = first.refreshToken();
+        String s1 = secret();
+        String s2 = secret();
+        assertThat(refresh(t1, sha256(s1), null).status()).isEqualTo(200);
+        assertThat(refreshWithList(t1, sha256(s2), List.of(s1)).status()).isEqualTo(200);
+
+        assertThat(refreshWithList(t1, null, List.of(s1)).status()).isEqualTo(401);
+
+        assertThat(refresh(other.refreshToken(), null, null).status()).isEqualTo(401);
+        await().atMost(Duration.ofSeconds(5)).until(() -> count("REFRESH_TOKEN_REUSE", username) == 1);
+    }
+
+    @Test
+    void armingTheHashOfAnyPresentedSecretIsTheftOnARotatedTokenAndABadRequestOnAnotherOne() {
+        String username = uniqueUsername("recover");
+        Session first = createActiveUser(username, "DOCTOR");
+        Session other = session(username, OWN_PASSWORD);
+        String s1 = secret();
+        String s2 = secret();
+        String s3 = secret();
+
+        // never rotated: 400, nothing happens, the token still works
+        Response bad = refreshWithList(first.refreshToken(), sha256(s2), List.of(s1, s2, s3));
+        assertThat(bad.status()).isEqualTo(400);
+        assertThat(String.valueOf(bad.body())).doesNotContain(s1, s2, s3, sha256(s2), first.refreshToken());
+        assertThat(count("REFRESH_TOKEN_REUSE", username)).isZero();
+        assertThat(refresh(other.refreshToken(), null, null).status()).isEqualTo(200);
+        assertThat(refresh(first.refreshToken(), sha256(s1), null).status()).isEqualTo(200);
+
+        // rotated: the same request is reuse
+        assertThat(refreshWithList(first.refreshToken(), sha256(s1), List.of(s1, s2, s3)).status()).isEqualTo(401);
+        await().atMost(Duration.ofSeconds(5)).until(() -> count("REFRESH_TOKEN_REUSE", username) == 1);
+    }
+
+    @Test
+    void aListOutsideTheBoundsIsABadRequestThatEchoesNoValue() {
+        Session session = createActiveUser(uniqueUsername("recover"), "DOCTOR");
+        String token = session.refreshToken();
+        String plus = "+" + "p".repeat(42);
+        String slash = "/" + "q".repeat(42);
+        String shortOne = "r".repeat(42);
+        String longOne = "u".repeat(65);
+        List<String> seventeen = new ArrayList<>();
+        for (int i = 0; i < 17; i++) {
+            seventeen.add(secret());
+        }
+        String validNextToNull = secret();
+        List<String> withNull = new ArrayList<>();
+        withNull.add(validNextToNull);
+        withNull.add(null);
+        String bothSingle = secret();
+        String bothListed = secret();
+        List<String> forbidden = new ArrayList<>(seventeen);
+        forbidden.addAll(List.of(plus, slash, shortOne, longOne, token, validNextToNull, bothSingle, bothListed));
+
+        List<Response> answers = List.of(refreshWithList(token, null, seventeen), refreshWithList(token, null, List.of(shortOne)),
+                refreshWithList(token, null, List.of(longOne)), refreshWithList(token, null, List.of(plus)),
+                refreshWithList(token, null, List.of(slash)), refreshWithList(token, null, withNull),
+                post("/auth/refresh", null, Map.of("refreshToken", token, "recoverySecret", bothSingle,
+                        "recoverySecrets", List.of(bothListed))));
+
+        for (Response answer : answers) {
+            assertThat(answer.status()).isEqualTo(400);
+            assertThat(answer.body()).isNotNull();
+            assertThat(String.valueOf(answer.body())).doesNotContain(forbidden);
+        }
+        assertThat(refresh(token, null, null).status()).isEqualTo(200);
+    }
+
+    @Test
+    void aListOverTheLimitIsOneErrorForTheListWhateverItHoldsOnRefreshAndOnLogout() {
+        Session session = createActiveUser(uniqueUsername("recover"), "DOCTOR");
+        String token = session.refreshToken();
+        List<String> valid = new ArrayList<>();
+        for (int i = 0; i < 17; i++) {
+            valid.add(secret());
+        }
+        List<List<String>> lists = List.of(valid, Collections.nCopies(5_000, ""));
+
+        for (List<String> list : lists) {
+            for (String path : List.of("/auth/refresh", "/auth/logout")) {
+                Response answer = post(path, null, Map.of("refreshToken", token, "recoverySecrets", list));
+
+                assertThat(answer.status()).isEqualTo(400);
+                assertThat(answer.body().get("errors")).hasSize(1);
+                assertThat(answer.body().get("errors").get(0).get("field").asString()).isEqualTo("recoverySecrets");
+                assertThat(String.valueOf(answer.body())).doesNotContain(valid).doesNotContain(token);
+            }
+        }
+        // the token itself was never touched
+        assertThat(refresh(token, null, null).status()).isEqualTo(200);
     }
 
     @Test
@@ -181,12 +340,32 @@ class RefreshRecoveryIT extends IntegrationTest {
         Response late = refresh(other.refreshToken(), hashSentLate, lateSecret);
         assertThat(late.status()).isEqualTo(401);
 
-        List<String> submitted = List.of(token, other.refreshToken(), malformedHash, malformedSecret, secret, hash,
-                wrongSecret, hashSentWithIt, lateSecret, lateHash, hashSentLate);
-        for (Response answer : List.of(badHash, badSecret, wrong, late)) {
+        // 401, a list of wrong secrets
+        Session third = createActiveUser(uniqueUsername("recover"), "DOCTOR");
+        assertThat(refresh(third.refreshToken(), sha256(secret()), null).status()).isEqualTo(200);
+        String listed1 = secret();
+        String listed2 = secret();
+        String hashSentWithList = sha256(secret());
+        Response wrongList = refreshWithList(third.refreshToken(), hashSentWithList, List.of(listed1, listed2));
+        assertThat(wrongList.status()).isEqualTo(401);
+
+        List<String> submitted = List.of(token, other.refreshToken(), third.refreshToken(), malformedHash,
+                malformedSecret, secret, hash, wrongSecret, hashSentWithIt, lateSecret, lateHash, hashSentLate, listed1,
+                listed2, hashSentWithList);
+        for (Response answer : List.of(badHash, badSecret, wrong, late, wrongList)) {
             assertThat(answer.body()).isNotNull();
             assertThat(String.valueOf(answer.body())).doesNotContain(submitted);
         }
+    }
+
+    private Response refreshWithList(String token, String recoveryHash, List<String> recoverySecrets) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("refreshToken", token);
+        if (recoveryHash != null) {
+            body.put("recoveryHash", recoveryHash);
+        }
+        body.put("recoverySecrets", recoverySecrets);
+        return post("/auth/refresh", null, body);
     }
 
     private Response refresh(String token, String recoveryHash, String recoverySecret) {
