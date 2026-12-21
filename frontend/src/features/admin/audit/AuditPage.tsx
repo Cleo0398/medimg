@@ -21,7 +21,6 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { auditApi } from '@/api/endpoints';
-import { errorMessage } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { AuditEntryDto, AuditOutcome, AuditQuery } from '@/api/types';
 import { sameUserSignal } from '@/features/auth/sameUser';
@@ -30,6 +29,7 @@ import { bytesToGb } from '../resources/resources';
 import { checkRange, parseDay, toDay } from '@/shared/lib/dateRange';
 import { downloadBlob, formatDateTime } from '@/shared/lib/format';
 import { useAppToday } from '@/shared/lib/appToday';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import {
   AUDIT_DEFAULT_PAGE_SIZE,
   AUDIT_ENTITY_TYPES,
@@ -135,6 +135,7 @@ export default function AuditPage() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   // A readable name for the actions that have one; any other shows its code.
   const actionLabel = (code: string) =>
     t(`admin.audit.actionLabels.${code}`, { defaultValue: code });
@@ -189,9 +190,7 @@ export default function AuditPage() {
     },
     onError: (error, { signal }) => {
       if (signal.aborted) return;
-      void message.error(
-        `${t('admin.audit.exportFailed')}: ${errorMessage(error, t('common.unexpectedError'))}`,
-      );
+      showProblem(error, { prefix: t('admin.audit.exportFailed') });
     },
     onSettled: (_data, _error, { release }) => release(),
   });

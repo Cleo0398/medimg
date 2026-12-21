@@ -13,11 +13,11 @@ import {
 } from 'antd';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorMessage } from '@/api/problem';
 import { FINDING_LABEL_MAX, FINDING_NOTE_MAX, type FindingDto, type Uuid } from '@/api/types';
 import { plainLabel } from '@/features/ai/labelNames';
 import { useCan, useCurrentUserId } from '@/features/auth/permissions';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { useAddFinding, useDeleteFinding, useStudyFindings } from './hooks';
 import { manualAuthor } from './reviewModel';
 
@@ -47,7 +47,7 @@ export function ManualFindings({
   onShowAnnotation,
 }: ManualFindingsProps) {
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const can = useCan();
   const userId = useCurrentUserId();
   const findings = useStudyFindings(studyId);
@@ -85,9 +85,7 @@ export function ManualFindings({
               finding={f}
               canDelete={can('review') && manualAuthor(f)?.id === userId}
               deleting={remove.isPending && remove.variables === f.id}
-              onDelete={() =>
-                remove.mutate(f.id, { onError: (e) => void message.error(errorMessage(e)) })
-              }
+              onDelete={() => remove.mutate(f.id, { onError: (e) => showProblem(e) })}
               onShowAnnotation={onShowAnnotation}
             />
           ))}
@@ -187,6 +185,7 @@ function AddFindingDialog({
 }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const [form] = Form.useForm<AddValues>();
   const add = useAddFinding(studyId);
 
@@ -204,7 +203,7 @@ function AddFindingDialog({
           void message.success(t('review.added'));
           onClose();
         },
-        onError: (e) => void message.error(errorMessage(e)),
+        onError: (e) => showProblem(e),
       },
     );
   };

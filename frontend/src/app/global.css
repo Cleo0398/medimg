@@ -3453,3 +3453,18 @@ body {
     line-height: 20px;
   }
 }
+
+/* A toast about an error may carry the server's sentence: it keeps to the window and reads from the start. */
+.problem-toast.ant-message-notice {
+  max-width: min(480px, calc(100vw - 32px));
+  text-align: start;
+}
+
+.problem-toast .ant-message-notice-wrapper {
+  align-items: flex-start;
+}
+
+.problem-toast .ant-message-notice-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

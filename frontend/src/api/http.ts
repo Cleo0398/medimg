@@ -267,6 +267,19 @@ function isForFormerUser(config: RetriableConfig | undefined): boolean {
   return config?._userId !== undefined && sessionInMemory().userId !== config._userId;
 }
 
+/**
+ * Whether an error belongs to a session this tab no longer has, so nobody is left to read it. A
+ * request made as one user is for a former user once another user, or nobody, is signed in. A
+ * session that ended is read only by the same user, signed in again.
+ */
+export function isFromFormerUser(error: unknown): boolean {
+  if (error instanceof SessionExpiredError) {
+    const current = sessionInMemory().userId;
+    return current === null || current !== error.session.userId;
+  }
+  return isAxiosError(error) && isForFormerUser(error.config as RetriableConfig | undefined);
+}
+
 http.interceptors.request.use(async (config) => {
   // A replay already carries the token it was given.
   const request = config as RetriableConfig;
@@ -333,7 +346,25 @@ http.interceptors.response.use(undefined, async (error: unknown) => {
   config._authRetried = true;
 
   // Another request already refreshed while this one was in flight: just replay it.
-  const token = current && sent !== `Bearer ${current}` ? current : await refreshAccessToken();
+  let token: string;
+  if (current && sent !== `Bearer ${current}`) {
+    token = current;
+  } else {
+    try {
+      token = await refreshAccessToken();
+    } catch (refreshError) {
+      // The refresh was the other user's, or the next one's: its failure is not this request's
+      // to show, so it ends like any request of a session that is over.
+      if (
+        !(refreshError instanceof SessionExpiredError) &&
+        config._userId !== undefined &&
+        isForFormerUser(config)
+      ) {
+        throw new SessionExpiredError({ refreshToken: null, userId: config._userId }, refreshError);
+      }
+      throw refreshError;
+    }
+  }
   setBearer(config, token);
   return http(config);
 });

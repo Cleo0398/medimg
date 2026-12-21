@@ -328,7 +328,10 @@ describe('AuditPage', () => {
 
     fail = true;
     await user.click(screen.getByRole('button', { name: 'Export CSV' }));
-    expect(await screen.findByText('Export failed: More than 100000 rows')).toBeInTheDocument();
+    expect(
+      await screen.findByText(`Export failed: ${i18n.t('errors.rejected', { status: 422 })}`),
+    ).toBeInTheDocument();
+    expect(screen.getByText('More than 100000 rows')).toHaveAttribute('lang', 'en');
     expect(click).toHaveBeenCalledTimes(1);
   });
 

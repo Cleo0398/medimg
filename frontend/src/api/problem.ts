@@ -103,13 +103,6 @@ export function hasProblemBody(error: unknown): boolean {
   return isAxiosError(error) && asProblem(error.response?.data) !== null;
 }
 
-/** One-line human message for toasts. */
-export function errorMessage(error: unknown, fallback?: string): string {
-  const e = toAppError(error, fallback);
-  const fields = e.fieldErrors.map((f) => (f.field ? `${f.field}: ${f.message}` : f.message));
-  return fields.length > 0 ? `${e.detail} (${fields.join('; ')})` : e.detail;
-}
-
 /** Last path segment of the ProblemDetail `type` the server uses when a password change is due. */
 export const PASSWORD_CHANGE_REQUIRED = 'password-change-required';
 

@@ -28,7 +28,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 import { patientsApi, studiesApi } from '@/api/endpoints';
-import { errorMessage } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import { isVolumeInput, type InputType, type PatientDto, type Uuid } from '@/api/types';
 import { useModels, useRunPrediction } from '@/features/ai/hooks';
@@ -36,6 +35,7 @@ import { sameUserSignal } from '@/features/auth/sameUser';
 import { DEFAULT_THRESHOLD, isSegmentationModel } from '@/features/ai/findings';
 import { PausedNote } from '@/features/workers/PausedNote';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { CasePicker } from './CasePicker';
 import {
   ACCEPT_ATTRIBUTE,
@@ -466,7 +466,7 @@ function FailureAlert({ failure, kind }: { failure: UploadFailure; kind: UploadK
 /** Starts an AI run on the first series of the new study, then opens the viewer on it. */
 function RunAiButton({ studyId, inputType }: { studyId: Uuid; inputType: InputType | null }) {
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const navigate = useNavigate();
   const models = useModels(inputType ?? 'IMAGE_2D');
   const run = useRunPrediction();
@@ -499,7 +499,7 @@ function RunAiButton({ studyId, inputType }: { studyId: Uuid; inputType: InputTy
       signal.throwIfAborted();
       await navigate(`/studies/${studyId}?job=${res.jobId}`);
     } catch (e) {
-      if (!signal.aborted) void message.error(errorMessage(e));
+      if (!signal.aborted) showProblem(e);
       setBusy(false);
     } finally {
       release();

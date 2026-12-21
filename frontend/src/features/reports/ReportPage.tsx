@@ -32,7 +32,7 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 import { patientsApi, studiesApi } from '@/api/endpoints';
-import { errorMessage, toAppError } from '@/api/problem';
+import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import {
   REPORT_SECTION_MAX,
@@ -47,6 +47,7 @@ import { sameUserSignal } from '@/features/auth/sameUser';
 import { useStudyFindings } from '@/features/review/hooks';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import {
   useAmendReport,
   useCreateReport,
@@ -200,6 +201,7 @@ function CreateReportCard({
 }) {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const create = useCreateReport(study.id);
   const [template, setTemplate] = useState<ReportTemplate>(defaultTemplate(study.inputType));
   const [language, setLanguage] = useState<ReportLanguage>(defaultLanguage(i18n.language));
@@ -247,7 +249,7 @@ function CreateReportCard({
                   void message.success(t('reports.create.done'));
                   onCreated(report);
                 },
-                onError: (e) => void message.error(errorMessage(e)),
+                onError: (e) => showProblem(e),
               },
             )
           }
@@ -281,6 +283,7 @@ function SaveIndicator({ state }: { state: SaveState }) {
 function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () => void }) {
   const { t, i18n } = useTranslation();
   const { message, modal } = App.useApp();
+  const showProblem = useProblemToast();
   const userId = useCurrentUserId();
   const draft = useDraftAutosave(report);
   const finalize = useFinalizeReport();
@@ -300,7 +303,7 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
       const shown = await openPreviewPdf(report, signal);
       if (shown === 'download') void message.info(t('reports.preview.downloaded'));
     } catch (e) {
-      if (!signal.aborted) void message.error(errorMessage(e));
+      if (!signal.aborted) showProblem(e);
     } finally {
       release();
       setPreviewing(false);
@@ -351,7 +354,7 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
           (e: unknown) => {
             if (signal.aborted) return;
             if (toAppError(e).status === 409) void draft.reload();
-            void message.error(errorMessage(e));
+            showProblem(e);
           },
         ),
     });
@@ -382,7 +385,7 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
               void draft.reload();
               void message.error(t('reports.refill.conflict'));
             } else {
-              void message.error(errorMessage(e));
+              showProblem(e);
             }
           },
         ),
@@ -516,7 +519,7 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
                     void message.success(t('reports.discard.done'));
                     onDeleted();
                   },
-                  onError: (e) => void message.error(errorMessage(e)),
+                  onError: (e) => showProblem(e),
                 })
               }
             >
@@ -547,6 +550,7 @@ function ReportReadView({
 }) {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const amend = useAmendReport();
   const [busy, setBusy] = useState<'download' | 'open' | 'preview' | null>(null);
   const final = report.status === 'FINAL';
@@ -560,7 +564,7 @@ function ReportReadView({
       if (action === 'download') downloadUrl(url, reportFileName(report, false));
       else if (!openInNewTab(url)) downloadUrl(url, reportFileName(report, false));
     } catch (e) {
-      if (!signal.aborted) void message.error(errorMessage(e));
+      if (!signal.aborted) showProblem(e);
     } finally {
       release();
       setBusy(null);
@@ -574,7 +578,7 @@ function ReportReadView({
       const shown = await openPreviewPdf(report, signal);
       if (shown === 'download') void message.info(t('reports.preview.downloaded'));
     } catch (e) {
-      if (!signal.aborted) void message.error(errorMessage(e));
+      if (!signal.aborted) showProblem(e);
     } finally {
       release();
       setBusy(null);
@@ -684,7 +688,7 @@ function ReportReadView({
                     void message.success(t('reports.amend.done', { version: draft.version }));
                     onAmended(draft);
                   },
-                  onError: (e) => void message.error(errorMessage(e)),
+                  onError: (e) => showProblem(e),
                 })
               }
             >

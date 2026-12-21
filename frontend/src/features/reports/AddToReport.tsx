@@ -5,11 +5,11 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { reportsApi } from '@/api/endpoints';
-import { errorMessage } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import { KEY_IMAGE_CAPTION_MAX, KEY_IMAGE_MAX_COUNT, type ReportDto, type Uuid } from '@/api/types';
 import { useCan } from '@/features/auth/permissions';
 import { sameUserSignal } from '@/features/auth/sameUser';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { KeyImageTooLargeError, reloadReport, storeReport, useAddKeyImage } from './hooks';
 import { currentDraft, defaultLanguage, keyImageSlotsLeft, latestReport } from './reportModel';
 
@@ -61,6 +61,7 @@ export function AddToReportButton({
 }: AddToReportButtonProps) {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const can = useCan();
   const queryClient = useQueryClient();
   const add = useAddKeyImage();
@@ -139,9 +140,8 @@ export function AddToReportButton({
       void message.success(t('reports.addImage.done'));
     } catch (e) {
       if (signal.aborted) return;
-      void message.error(
-        e instanceof KeyImageTooLargeError ? t('reports.addImage.tooLarge') : errorMessage(e),
-      );
+      if (e instanceof KeyImageTooLargeError) void message.error(t('reports.addImage.tooLarge'));
+      else showProblem(e);
     } finally {
       release();
     }

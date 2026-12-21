@@ -15,11 +15,12 @@ import {
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { patientsApi } from '@/api/endpoints';
-import { errorMessage, toAppError } from '@/api/problem';
+import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { MarkSampleRequest, PatientDto, SampleInfo } from '@/api/types';
 import { useCan } from '@/features/auth/permissions';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 
 /** Limits enforced by core-service (`PUT /patients/{id}/sample`, columns of V6). */
 export const SAMPLE_TITLE_MAX = 120;
@@ -53,6 +54,7 @@ function toRequest(v: SampleFormValues): MarkSampleRequest {
 export function CaseSampleCard({ patient }: { patient: PatientDto }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const can = useCan();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -68,7 +70,7 @@ export function CaseSampleCard({ patient }: { patient: PatientDto }) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.samples.all });
       void message.success(t('samples.admin.unmarked'));
     },
-    onError: (e) => void message.error(errorMessage(e)),
+    onError: (e) => showProblem(e),
   });
 
   if (!sample && !admin) return null;

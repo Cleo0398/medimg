@@ -22,7 +22,6 @@ import {
 } from 'antd';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorMessage } from '@/api/problem';
 import type { CreatePredictionResponse, InputType, PredictionDto, Uuid } from '@/api/types';
 import { ModelCardLink } from '@/features/about/ModelCardLink';
 import { useCan } from '@/features/auth/permissions';
@@ -48,6 +47,7 @@ import { useModels, usePredictionAction, useRunPrediction, useStudyPredictions }
 import { PredictionStatusTag } from './PredictionStatusTag';
 import { StructuresTable } from './StructuresTable';
 import { usePredictionLive } from './usePredictionLive';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 
 export interface AiPanelProps {
   studyId: Uuid;
@@ -160,6 +160,7 @@ interface RunControlsProps {
 function RunControls({ studyId, inputType, seriesId, onStarted }: RunControlsProps) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const models = useModels(inputType);
   const run = useRunPrediction();
   const [modelCode, setModelCode] = useState<string | null>(null);
@@ -183,7 +184,7 @@ function RunControls({ studyId, inputType, seriesId, onStarted }: RunControlsPro
           void message.success(t('ai.started'));
           onStarted(res);
         },
-        onError: (e) => void message.error(errorMessage(e)),
+        onError: (e) => showProblem(e),
       },
     );
   };
@@ -268,7 +269,7 @@ function RunDetails({
   renderSegmentation,
 }: RunDetailsProps) {
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const live = usePredictionLive(jobId);
   const retry = usePredictionAction('retry');
   const cancel = usePredictionAction('cancel');
@@ -278,7 +279,7 @@ function RunDetails({
   if (!p) return <Skeleton active paragraph={{ rows: 4 }} />;
 
   const active = p.status === 'QUEUED' || p.status === 'RUNNING';
-  const onError = (e: unknown) => void message.error(errorMessage(e));
+  const onError = (e: unknown) => showProblem(e);
 
   return (
     <div className="run-details" data-testid="run-details">
