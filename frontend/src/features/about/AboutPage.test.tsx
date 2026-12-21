@@ -2,7 +2,8 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '@/features/auth/authStore';
-import i18n from '@/i18n';
+import i18n, { setLanguage } from '@/i18n';
+import { SAFETY_TEXTS } from '@/i18n/glossary';
 import { admin, doctor, researcher, technician, tokens } from '@/test/fixtures';
 import { chooseLanguage } from '@/test/language';
 import { renderWithProviders } from '@/test/render';
@@ -448,4 +449,17 @@ describe('AboutPage', () => {
 
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
+});
+
+describe('the long notice on the About page', () => {
+  it.each(['ja', 'ko'] as const)(
+    'is the agreed sentence in %s, word for word',
+    async (language) => {
+      const long = SAFETY_TEXTS.find((entry) => entry.key === 'about.footer');
+      await setLanguage(language);
+      renderAbout();
+
+      expect(screen.getByText(long?.[language] ?? '')).toBeInTheDocument();
+    },
+  );
 });

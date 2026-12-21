@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StudyDto } from '@/api/types';
+import i18n, { setLanguage } from '@/i18n';
 import { ctStudy } from '@/test/fixtures';
 import { SeriesSidebar } from './SeriesSidebar';
 
@@ -43,6 +44,25 @@ describe('SeriesSidebar thumbnails', () => {
     const image = screen.getByRole('img', { name: 'CT' });
     expect(image.tagName).toBe('IMG');
     expect(image).toHaveAttribute('src', 'https://files.test/a.png?sig=2');
+  });
+});
+
+describe('SeriesSidebar title', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it.each([
+    ['ja', 'シリーズ'],
+    ['ko', '시리즈'],
+  ] as const)('is %s: %s', async (language, title) => {
+    await setLanguage(language);
+    render(
+      sidebar(ctStudy, () => undefined),
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByText(title)).toHaveClass('viewer-page__series-title');
   });
 });
 
