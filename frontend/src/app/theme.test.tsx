@@ -1,9 +1,11 @@
-import { render } from '@testing-library/react';
-import { Card, ConfigProvider, Input, Table, Tag } from 'antd';
-import { describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { Card, ConfigProvider, Input, Table, Tag, theme as antdTheme } from 'antd';
+import { afterEach, describe, expect, it } from 'vitest';
+import i18n, { setLanguage } from '@/i18n';
 import { contrastRatio } from '@/test/contrast';
+import { AppProviders } from './AppProviders';
 import indexHtml from '../../index.html?raw';
-import { theme } from './theme';
+import { theme, themeFor } from './theme';
 
 const token = theme.token ?? {};
 const components = theme.components ?? {};
@@ -152,5 +154,76 @@ describe('app theme in the page', () => {
     const key = theme.cssVar && typeof theme.cssVar === 'object' ? theme.cssVar.key : undefined;
     expect(key).toBe('app-theme');
     expect(indexHtml).toMatch(new RegExp(`<body[^>]*class="${key}"`));
+  });
+});
+
+describe('the theme per language', () => {
+  const fontsOf = (language: string) => {
+    const family = themeFor(language).token?.fontFamily ?? '';
+    return family.split(',').map((name) => name.trim().replace(/^'|'$/g, ''));
+  };
+
+  it('keeps the font stack for Vietnamese and English', () => {
+    expect(themeFor('vi').token?.fontFamily).toBe(theme.token?.fontFamily);
+    expect(themeFor('en').token?.fontFamily).toBe(theme.token?.fontFamily);
+    expect(themeFor('fr').token?.fontFamily).toBe(theme.token?.fontFamily);
+  });
+
+  it('adds the Japanese system fonts after the Latin ones and before the generic fallback', () => {
+    const fonts = fontsOf('ja');
+    expect(fonts.indexOf('Inter')).toBe(0);
+    for (const name of ['Hiragino Sans', 'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP']) {
+      expect(fonts.indexOf(name), name).toBeGreaterThan(fonts.indexOf('Segoe UI'));
+    }
+    expect(fonts.at(-1)).toBe('sans-serif');
+    expect(fonts.indexOf('Hiragino Sans')).toBeLessThan(fonts.indexOf('Noto Sans CJK JP'));
+    expect(fonts).not.toContain('Malgun Gothic');
+  });
+
+  it('adds the Korean system fonts after the Latin ones and before the generic fallback', () => {
+    const fonts = fontsOf('ko');
+    for (const name of [
+      'Apple SD Gothic Neo',
+      'Malgun Gothic',
+      'Noto Sans CJK KR',
+      'NanumGothic',
+    ]) {
+      expect(fonts.indexOf(name), name).toBeGreaterThan(fonts.indexOf('Segoe UI'));
+    }
+    expect(fonts.at(-1)).toBe('sans-serif');
+    expect(fonts).not.toContain('Meiryo');
+  });
+
+  it('differs from the base theme only in the font family', () => {
+    for (const language of ['ja', 'ko']) {
+      const other = themeFor(language);
+      expect({ ...other.token, fontFamily: undefined }).toEqual({
+        ...theme.token,
+        fontFamily: undefined,
+      });
+      expect(other.components).toBe(theme.components);
+      expect(other.cssVar).toBe(theme.cssVar);
+    }
+  });
+
+  describe('in the app', () => {
+    afterEach(async () => {
+      await i18n.changeLanguage('en');
+    });
+
+    function FontProbe() {
+      const { token } = antdTheme.useToken();
+      return <output data-testid="font">{token.fontFamily}</output>;
+    }
+
+    it.each(['ja', 'ko', 'vi'])('gives the pages the %s font stack', async (language) => {
+      await setLanguage(language);
+      render(
+        <AppProviders>
+          <FontProbe />
+        </AppProviders>,
+      );
+      expect(screen.getByTestId('font').textContent).toBe(themeFor(language).token?.fontFamily);
+    });
   });
 });
