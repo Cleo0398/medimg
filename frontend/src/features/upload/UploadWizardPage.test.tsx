@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InitUploadRequest, UploadDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import { RequirePermission } from '@/features/auth/RequirePermission';
+import i18n from '@/i18n';
 import { LocationProbe, renderWithProviders } from '@/test/render';
 import { ctStudy, model, patient, researcher, segModel, study, tokens } from '@/test/fixtures';
 import { API, server } from '@/test/server';
@@ -271,7 +272,8 @@ describe('UploadWizardPage', () => {
 
     expect(await screen.findByText('Upload failed')).toBeInTheDocument();
     expect(screen.getByText('The server could not process the file')).toBeInTheDocument();
-    expect(screen.getByText('Image is larger than 50 megapixels')).toBeInTheDocument();
+    expect(screen.getByText('Image is larger than 50 megapixels')).toHaveAttribute('lang', 'en');
+    expect(screen.getByText(i18n.t('errors.detail'))).toBeInTheDocument();
   });
 
   it('shows a ProblemDetail returned when completing the upload', async () => {
@@ -295,7 +297,21 @@ describe('UploadWizardPage', () => {
     await startUpload(user);
 
     expect(await screen.findByText('Upload failed')).toBeInTheDocument();
-    expect(screen.getByText('Image is larger than 50 megapixels')).toBeInTheDocument();
+    expect(screen.getByText('Image is larger than 50 megapixels')).toHaveAttribute('lang', 'en');
+  });
+
+  it('says in the language of the page when the stored file cannot be reached', async () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    const user = userEvent.setup();
+    server.use(
+      mock.put('*/medimg/uploads/u1/f1/chest.png', () => new HttpResponse(null, { status: 403 })),
+      ...uploadHandlers({ poll: () => processing }),
+    );
+
+    await startUpload(user);
+
+    expect(await screen.findByText('Upload failed')).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('errors.storage', { status: 403 }))).toBeInTheDocument();
   });
 
   describe('Run AI after the upload', () => {
@@ -356,6 +372,33 @@ describe('UploadWizardPage', () => {
       await waitFor(() => expect(held === 'study' ? seen.studyRead : seen.runs.length).toBe(1));
       return { seen, release };
     }
+
+    it('says there is no image to run on when the study has no series', async () => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      server.use(
+        ...uploadHandlers({
+          poll: () => ({
+            ...processing,
+            status: 'DONE',
+            progress: 100,
+            studyId: study.id,
+            inputType: 'IMAGE_2D',
+          }),
+        }),
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}`, () => HttpResponse.json({ ...study, series: [] })),
+      );
+
+      await startUpload(user);
+      const runAi = await screen.findByRole('button', { name: /Run AI/ });
+      await waitFor(() => expect(runAi).toBeEnabled());
+      await user.click(runAi);
+
+      expect(await screen.findByText(i18n.t('viewer.noSeries'))).toBeInTheDocument();
+      expect(screen.queryByText(i18n.t('common.unexpectedError'))).not.toBeInTheDocument();
+      expect(runAi).toBeEnabled();
+    });
 
     const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 300)));
 

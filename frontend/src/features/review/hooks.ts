@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { App } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { findingsApi } from '@/api/endpoints';
-import { errorMessage, toAppError } from '@/api/problem';
+import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type {
   CreateFindingRequest,
@@ -12,6 +12,7 @@ import type {
   Uuid,
 } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { applyReview, replaceFinding, reviewRequest } from './reviewModel';
 
 /** Cache prefix of single runs (`queryKeys.predictions.detail`). */
@@ -45,6 +46,7 @@ export interface ReviewInput {
 export function useReviewFinding(studyId: Uuid) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const queryClient = useQueryClient();
   const studyKey = queryKeys.studies.findings(studyId);
 
@@ -82,7 +84,7 @@ export function useReviewFinding(studyId: Uuid) {
         }
         void queryClient.invalidateQueries({ queryKey: studyKey });
       } else {
-        void message.error(errorMessage(error));
+        showProblem(error);
       }
     },
   });

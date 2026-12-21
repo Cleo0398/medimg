@@ -5,12 +5,12 @@ import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { adminModelsApi } from '@/api/endpoints';
-import { errorMessage } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { AdminModelDto, InputType, ModelStatus, ModelTask } from '@/api/types';
 import { ConfirmDialog } from '@/shared/components/ConfirmDialog';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime, formatDurationMs, formatNumber } from '@/shared/lib/format';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 
 type Pending = { model: AdminModelDto; enable: boolean };
 
@@ -53,6 +53,7 @@ export default function ModelsPage() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const queryClient = useQueryClient();
   const [pending, setPending] = useState<Pending | null>(null);
 
@@ -74,7 +75,7 @@ export default function ModelsPage() {
     },
     onError: (error) => {
       setPending(null);
-      void message.error(errorMessage(error, t('common.unexpectedError')));
+      showProblem(error);
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.admin.models });

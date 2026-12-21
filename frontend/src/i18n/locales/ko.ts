@@ -221,6 +221,7 @@ export const ko: Messages = {
       O: '기타',
     },
     form: {
+      codeTaken: '이미 사용 중인 증례 코드입니다',
       code: '증례 코드',
       codeHint: '비워 두면 자동으로 생성됩니다 (CASE-xxxxxx)',
       birthYear: '출생 연도',
@@ -492,6 +493,10 @@ export const ko: Messages = {
     },
   },
   ai: {
+    cancelConflict:
+      '작업의 상태가 방금 변경되어 취소되지 않았습니다. 다시 시도하기 전에 새 상태를 확인하세요.',
+    retryConflict:
+      '작업을 재시도하지 못했습니다. 실패했거나 취소된 작업만 재시도할 수 있습니다. 다시 시도하기 전에 새 상태를 확인하세요.',
     title: 'AI 분석',
     model: '모델',
     noModels: '이 영상 유형에 사용할 AI 모델이 없습니다',
@@ -563,6 +568,8 @@ export const ko: Messages = {
     },
   },
   review: {
+    inSignedReport:
+      '이 소견은 서명된 보고서에 포함되어 있어 삭제할 수 없습니다. 수정이 필요하면 보고서의 정정본을 만드세요.',
     column: '검토',
     status: {
       PENDING: '미검토',
@@ -685,6 +692,7 @@ export const ko: Messages = {
     },
     languageNote: '보고서는 영어 또는 베트남어로 작성됩니다.',
     create: {
+      exists: '이 검사에는 이미 보고서가 있습니다. 페이지를 새로고침하여 보고서를 열어 보세요.',
       title: '새 보고서',
       intro:
         '초안에는 승인되거나 수정된 소견 (AI와 의사의 소견), 라벨·메모·측정값이 있는 주석, 검사 기법이 미리 채워집니다.',
@@ -737,6 +745,8 @@ export const ko: Messages = {
       downloaded: '브라우저가 새 탭을 차단하여 미리보기를 다운로드했습니다.',
     },
     sign: {
+      conflict:
+        '서명이 기록되지 않았습니다. 보고서를 다시 불러오는 중입니다. 계속하기 전에 내용을 확인하세요.',
       button: '서명 및 확정',
       hint: '서명하면 보고서를 변경할 수 없으며, 수정 사항은 정정본에 담깁니다.',
       needsImpression: '먼저 결론을 작성하세요',
@@ -764,6 +774,8 @@ export const ko: Messages = {
         '소견 항목에 아직 반영되지 않았을 수 있습니다. “검토한 소견으로 다시 채우기”로 다시 작성하세요.',
     },
     discard: {
+      changed:
+        '초안이 방금 서명되었거나 변경되어 폐기하지 못했습니다. 페이지를 새로고침하여 확인하세요.',
       button: '초안 폐기',
       confirm: '이 초안과 주요 영상을 폐기하시겠습니까?',
       done: '초안을 폐기했습니다',
@@ -773,6 +785,8 @@ export const ko: Messages = {
       open: 'PDF 열기',
     },
     amend: {
+      exists:
+        '이 보고서에는 이미 초안 또는 더 새로운 버전이 있습니다. 페이지를 새로고침하여 확인하세요.',
       button: '정정본 만들기',
       hint: '서명된 보고서는 확정본입니다. 수정하거나 보완하려면 다음 버전인 정정본을 만드세요.',
       done: '정정본을 만들었습니다: v{{version}}',
@@ -786,6 +800,8 @@ export const ko: Messages = {
     signedLine: '{{name}} 서명, {{time}}',
     updatedLine: '마지막 저장 {{time}}',
     addImage: {
+      exists:
+        '이 검사의 보고서를 방금 다른 사용자가 만들었습니다. “추가”를 다시 누르면 그 보고서에 영상을 추가할 수 있습니다.',
       button: '보고서에 추가',
       tooltip: '현재 화면 (보이는 주석 포함)을 보고서의 주요 영상으로 캡처합니다',
       title: '보고서에 주요 영상 추가',
@@ -1099,6 +1115,7 @@ export const ko: Messages = {
         selfReset: '자신의 비밀번호는 계정 메뉴에서 변경하세요.',
       },
       form: {
+        notSaved: '변경 사항을 저장하지 못했습니다',
         createTitle: '새 사용자',
         editTitle: '{{username}} 수정',
         username: '사용자 이름',
@@ -1265,6 +1282,30 @@ export const ko: Messages = {
     },
   },
   errors: {
+    detail: '상세 (영어):',
+    field: '허용되지 않습니다. 위의 사유를 확인하세요.',
+    validation: '올바르지 않은 값이 있습니다. 입력란을 확인한 뒤 다시 시도해 주세요.',
+    forbidden: '이 작업을 수행할 권한이 없습니다.',
+    notFound: '이 데이터를 찾을 수 없습니다. 삭제되었을 수 있습니다.',
+    conflict:
+      '데이터가 방금 변경되었거나 이 작업이 허용되지 않아 실행하지 못했습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.',
+    tooManyRequests: '요청이 너무 많습니다. 몇 분 후에 다시 시도해 주세요.',
+    rejected: '서버가 이 요청을 받아들이지 않았습니다 (HTTP {{status}}).',
+    server: '서버에 문제가 발생했습니다 (HTTP {{status}}). 잠시 후에 다시 시도해 주세요.',
+    network: '서버에 연결할 수 없습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+    timeout:
+      '서버 응답이 너무 오래 걸립니다. 저장하거나 전송하던 작업이 있었다면, 다시 하기 전에 페이지를 새로고침하여 확인하세요.',
+    storage: '저장소가 파일을 거부했습니다 (HTTP {{status}}). 다시 시도해 주세요.',
+    storageNetwork:
+      '파일을 저장소로 보내지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+    lastAdmin: '마지막 활성 관리자입니다. 먼저 다른 활성 계정에 관리자 역할을 부여하세요.',
+    modelDisabled:
+      '관리자가 이 모델을 비활성화하여 실행할 수 없습니다. 다른 모델을 선택하거나 관리자에게 문의하세요.',
+    modelStatus:
+      '이 모델은 스테이징 중이거나 사용 중단 상태여서 켜거나 끌 수 없습니다. 목록을 다시 불러오는 중입니다.',
+    exportTooLarge:
+      '내보내기 결과가 {{rows}}행이 되어 최대 {{max}}행을 초과합니다. 더 짧은 기간을 선택하거나 필터를 추가하세요.',
+    dateRange: '기간이 올바르지 않거나 너무 깁니다. 다른 기간을 선택하세요.',
     notFoundTitle: '페이지를 찾을 수 없습니다',
     notFoundBody: '열려고 한 페이지가 존재하지 않습니다.',
     boundaryTitle: '문제가 발생했습니다',

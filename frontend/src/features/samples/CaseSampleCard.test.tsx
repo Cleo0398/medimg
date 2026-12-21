@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { MarkSampleRequest, PatientDto, UserDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import CaseDetailPage from '@/features/cases/CaseDetailPage';
+import i18n from '@/i18n';
 import { admin, doctor, patient, researcher, samplePatient, tokens } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
@@ -110,9 +111,9 @@ describe('Sample case section of the case page', () => {
     await user.type(dialog.getByRole('textbox', { name: 'Source / licence' }), 'x');
     await user.click(dialog.getByRole('button', { name: 'Save' }));
 
-    expect((await dialog.findAllByText('size must be between 1 and 300')).length).toBeGreaterThan(
-      0,
-    );
+    // The field points to the reason; the English sentence is above the form.
+    expect(await dialog.findByText(i18n.t('errors.field'))).toBeInTheDocument();
+    expect(dialog.getByText('size must be between 1 and 300')).toHaveAttribute('lang', 'en');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 

@@ -1,9 +1,8 @@
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined } from '@ant-design/icons';
-import { App, Button, Empty, Input, Popconfirm, Tag, Tooltip, Typography } from 'antd';
+import { Button, Empty, Input, Popconfirm, Tag, Tooltip, Typography } from 'antd';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { errorMessage } from '@/api/problem';
 import {
   KEY_IMAGE_CAPTION_MAX,
   KEY_IMAGE_MAX_COUNT,
@@ -11,6 +10,7 @@ import {
   type ReportDto,
   type ReportKeyImageDto,
 } from '@/api/types';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { useRemoveKeyImage } from './hooks';
 import { keyImageItems, moveKeyImage, orderedKeyImages as ordered } from './reportModel';
 
@@ -66,11 +66,11 @@ export function KeyImagesEditor({
   onChange: (items: KeyImageOrderItem[]) => void;
 }) {
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const remove = useRemoveKeyImage();
   const images = ordered(report);
   const ids = images.map((k) => k.id);
-  const onError = (e: unknown) => void message.error(errorMessage(e));
+  const onError = (e: unknown) => showProblem(e);
 
   return (
     <div className="key-images-editor">

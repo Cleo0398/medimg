@@ -1141,3 +1141,74 @@ describe('the report language of a new report', () => {
     },
   );
 });
+
+describe('a report call answered with a conflict', () => {
+  const conflict = (detail: string) =>
+    HttpResponse.json({ status: 409, title: 'Conflict', detail }, { status: 409 });
+
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+  });
+
+  it('says the study already has a report when creating one', async () => {
+    const user = userEvent.setup();
+    serve([]);
+    server.use(
+      mock.post(`${API}/studies/${study.id}/reports`, () =>
+        conflict('The study already has a report in progress'),
+      ),
+    );
+    open();
+
+    await user.click(await screen.findByRole('button', { name: /Create report/ }));
+
+    expect(await screen.findByText(i18n.t('reports.create.exists'))).toBeInTheDocument();
+    expect(
+      screen.queryByText('The study already has a report in progress'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('says the report already has a draft when amending it', async () => {
+    const user = userEvent.setup();
+    serve([finalReport()]);
+    server.use(
+      mock.post(`${API}/reports/:id/amend`, () => conflict('The report already has a draft')),
+    );
+    open();
+
+    await user.click(await screen.findByRole('button', { name: /Create amendment/ }));
+
+    expect(await screen.findByText(i18n.t('reports.amend.exists'))).toBeInTheDocument();
+  });
+
+  it('says the draft changed when discarding it', async () => {
+    const user = userEvent.setup();
+    serve([report()]);
+    server.use(
+      mock.delete(`${API}/reports/:id`, () => conflict('A final report cannot be deleted')),
+    );
+    open();
+
+    await user.click(await screen.findByRole('button', { name: /Discard draft/ }));
+    const confirm = await screen.findAllByRole('button', { name: 'Discard draft' });
+    await user.click(confirm[confirm.length - 1] as HTMLElement);
+
+    expect(await screen.findByText(i18n.t('reports.discard.changed'))).toBeInTheDocument();
+  });
+
+  it('keeps the three possible causes of a refused signature below one line that claims none', async () => {
+    const user = userEvent.setup();
+    serve([report()]);
+    server.use(mock.post(`${API}/reports/:id/finalize`, () => conflict('Stale row version')));
+    open();
+
+    await user.type(await screen.findByLabelText('Impression'), 'Cardiomegaly.');
+    await user.click(screen.getByRole('button', { name: /Sign and finalize/ }));
+    const dialog = await findModal('Sign and finalize this report?');
+    await user.click(within(dialog).getByRole('button', { name: 'Sign' }));
+
+    expect(await screen.findByText(i18n.t('reports.sign.conflict'))).toBeInTheDocument();
+    expect(screen.getByText('Stale row version')).toHaveAttribute('lang', 'en');
+    expect(i18n.t('reports.sign.conflict')).not.toMatch(/not signed|sign again/i);
+  });
+});

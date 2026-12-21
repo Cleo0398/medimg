@@ -28,14 +28,15 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 import { patientsApi, studiesApi } from '@/api/endpoints';
-import { errorMessage } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import { isVolumeInput, type InputType, type PatientDto, type Uuid } from '@/api/types';
 import { useModels, useRunPrediction } from '@/features/ai/hooks';
 import { sameUserSignal } from '@/features/auth/sameUser';
 import { DEFAULT_THRESHOLD, isSegmentationModel } from '@/features/ai/findings';
 import { PausedNote } from '@/features/workers/PausedNote';
+import { ProblemBody } from '@/shared/components/ProblemBody';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { CasePicker } from './CasePicker';
 import {
   ACCEPT_ATTRIBUTE,
@@ -430,16 +431,26 @@ const TIMEOUT_KEYS = {
   volume: 'upload.errors.timeoutVolume',
 } as const satisfies Record<UploadKind, string>;
 
+/** The alert sits under the title of the result: as wide as the card, up to a readable line. */
+const FAILURE_STYLE = {
+  marginTop: 16,
+  marginInline: 'auto',
+  width: '100%',
+  maxWidth: 560,
+  textAlign: 'start',
+} as const;
+
 function FailureAlert({ failure, kind }: { failure: UploadFailure; kind: UploadKind }) {
   const { t } = useTranslation();
   switch (failure.kind) {
     case 'request':
-      return <ProblemAlert error={failure.error} />;
+      return <ProblemAlert error={failure.error} style={FAILURE_STYLE} />;
     case 'part':
       return (
         <Alert
           type="error"
           showIcon
+          style={FAILURE_STYLE}
           title={
             failure.status === null
               ? t('upload.errors.partNetwork', { part: failure.partNumber })
@@ -452,14 +463,24 @@ function FailureAlert({ failure, kind }: { failure: UploadFailure; kind: UploadK
         <Alert
           type="error"
           showIcon
+          style={FAILURE_STYLE}
           title={t('upload.errors.processing')}
-          description={failure.detail ?? undefined}
+          description={
+            failure.detail ? <ProblemBody detail={failure.detail} fields={[]} /> : undefined
+          }
         />
       );
     case 'timeout':
-      return <Alert type="error" showIcon title={t(TIMEOUT_KEYS[kind])} />;
+      return <Alert type="error" showIcon style={FAILURE_STYLE} title={t(TIMEOUT_KEYS[kind])} />;
     case 'invalidResponse':
-      return <Alert type="error" showIcon title={t('upload.errors.invalidResponse')} />;
+      return (
+        <Alert
+          type="error"
+          showIcon
+          style={FAILURE_STYLE}
+          title={t('upload.errors.invalidResponse')}
+        />
+      );
   }
 }
 
@@ -467,6 +488,7 @@ function FailureAlert({ failure, kind }: { failure: UploadFailure; kind: UploadK
 function RunAiButton({ studyId, inputType }: { studyId: Uuid; inputType: InputType | null }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const navigate = useNavigate();
   const models = useModels(inputType ?? 'IMAGE_2D');
   const run = useRunPrediction();
@@ -489,7 +511,11 @@ function RunAiButton({ studyId, inputType }: { studyId: Uuid; inputType: InputTy
       const study = await studiesApi.get(studyId);
       signal.throwIfAborted();
       const seriesId = study.series[0]?.id;
-      if (!seriesId) throw new Error(t('viewer.noSeries'));
+      if (!seriesId) {
+        void message.error(t('viewer.noSeries'));
+        setBusy(false);
+        return;
+      }
       const res = await run.mutateAsync({
         studyId,
         seriesId,
@@ -499,7 +525,7 @@ function RunAiButton({ studyId, inputType }: { studyId: Uuid; inputType: InputTy
       signal.throwIfAborted();
       await navigate(`/studies/${studyId}?job=${res.jobId}`);
     } catch (e) {
-      if (!signal.aborted) void message.error(errorMessage(e));
+      if (!signal.aborted) showProblem(e);
       setBusy(false);
     } finally {
       release();

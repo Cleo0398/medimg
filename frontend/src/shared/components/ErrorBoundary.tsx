@@ -65,7 +65,7 @@ export function ErrorFallback({ message, onReset, onReload }: ErrorFallbackProps
         <>
           <div>{i18n.t('errors.boundaryBody')}</div>
           {message && (
-            <code style={{ display: 'block', marginTop: 8, fontSize: 12, opacity: 0.7 }}>
+            <code lang="en" style={{ display: 'block', marginTop: 8, fontSize: 12, opacity: 0.7 }}>
               {message}
             </code>
           )}

@@ -3383,3 +3383,88 @@ body {
 .ant-typography.user-name {
   max-width: 180px;
 }
+
+/* The line about an error leads; the server's English sentence follows, marked and quieter. */
+.problem-alert {
+  overflow-wrap: anywhere;
+}
+
+.problem-body {
+  margin-top: 4px;
+  color: var(--ant-color-text-secondary);
+}
+
+.problem-body__label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.problem-body__sentence {
+  overflow-wrap: anywhere;
+}
+
+.problem-body__fields {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+}
+
+.problem-body__fields li + li {
+  margin-top: 2px;
+}
+
+@media (max-width: 575px) {
+  .ant-alert.problem-alert {
+    padding: 12px;
+    flex-wrap: wrap;
+  }
+
+  .problem-alert .ant-alert-actions {
+    flex: 1 1 100%;
+    margin-inline-start: 0;
+    margin-top: 8px;
+    text-align: start;
+  }
+
+  /* In line with the text, not under the icon: the icon and its gap come first. */
+  .ant-alert.problem-alert .ant-alert-actions {
+    margin-inline-start: calc(var(--ant-font-size) + var(--ant-margin-xs));
+  }
+
+  .ant-alert.problem-alert.ant-alert-with-description .ant-alert-actions {
+    margin-inline-start: calc(24px + var(--ant-margin-sm));
+  }
+
+  .problem-alert .ant-alert-actions .ant-btn {
+    min-height: 32px;
+    padding-inline: 8px;
+    margin-inline-start: -8px;
+  }
+
+  .problem-body__label {
+    display: block;
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .problem-body__label + .problem-body__sentence {
+    display: inline-block;
+    margin-top: 2px;
+    font-size: 13px;
+    line-height: 20px;
+  }
+}
+
+/* A toast about an error may carry the server's sentence: it keeps to the window and reads from the start. */
+.problem-toast.ant-message-notice {
+  max-width: min(480px, calc(100vw - 32px));
+  text-align: start;
+}
+
+.problem-toast .ant-message-notice-wrapper {
+  align-items: flex-start;
+}
+
+.problem-toast .ant-message-notice-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

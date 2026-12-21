@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
+import i18n from '@/i18n';
 import { queryKeys } from '@/api/queryKeys';
 import type {
   CreateFindingRequest,
@@ -360,6 +361,39 @@ describe('manual findings', () => {
     const section = screen.getByTestId('manual-findings');
     expect(await within(section).findByText('Rib fracture')).toBeInTheDocument();
     expect(within(section).getByText(doctor.fullName)).toBeInTheDocument();
+  });
+
+  it('says the finding is in a signed report when its deletion is refused', async () => {
+    const user = userEvent.setup();
+    const mine = aiFinding({
+      id: 'm1',
+      label: 'Mine',
+      source: 'MANUAL',
+      reviewStatus: 'ACCEPTED',
+      review: {
+        status: 'ACCEPTED',
+        label: null,
+        note: null,
+        reviewedBy: { id: doctor.id, fullName: doctor.fullName },
+        reviewedAt: '2026-11-25T09:00:00Z',
+      },
+    });
+    serve(donePrediction, [mine]);
+    server.use(
+      mock.delete(`${API}/findings/:id`, () =>
+        HttpResponse.json(
+          { status: 409, title: 'Conflict', detail: 'The finding is part of a final report' },
+          { status: 409 },
+        ),
+      ),
+    );
+    renderPanel();
+
+    const section = await screen.findByTestId('manual-findings');
+    await user.click(await within(section).findByRole('button', { name: 'Delete Mine' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByText(i18n.t('review.inSignedReport'))).toBeInTheDocument();
   });
 
   it('deletes only its own manual findings', async () => {

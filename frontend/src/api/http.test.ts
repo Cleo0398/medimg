@@ -5,7 +5,7 @@ import { admin, doctor, patient, tokens } from '@/test/fixtures';
 import { handBacksArrived } from '@/test/handBacks';
 import { API, server } from '@/test/server';
 import { authApi, patientsApi } from './endpoints';
-import { RefreshDeferredError, SessionExpiredError } from './http';
+import { isFromFormerUser, RefreshDeferredError, SessionExpiredError } from './http';
 
 afterEach(handBacksArrived);
 
@@ -743,4 +743,66 @@ describe('a refresh the spacing holds back', () => {
       recoverySecrets: ['a'.repeat(43), 'b'.repeat(43)],
     });
   });
+});
+
+describe('the language of server messages', () => {
+  it('asks for English on a protected request and on a sign-in', async () => {
+    useAuthStore.setState({ accessToken: 'a', refreshToken: 'r', user: tokens('a', 'r').user });
+    const seen: Array<string | null> = [];
+    server.use(
+      mock.get(`${API}/patients/:id`, ({ request }) => {
+        seen.push(request.headers.get('Accept-Language'));
+        return HttpResponse.json(patient);
+      }),
+      mock.post(`${API}/auth/login`, ({ request }) => {
+        seen.push(request.headers.get('Accept-Language'));
+        return HttpResponse.json(tokens('a', 'b'));
+      }),
+    );
+
+    await patientsApi.get(patient.id);
+    await authApi.login({ username: 'doctor', password: 'x' });
+    expect(seen).toEqual(['en', 'en']);
+  });
+});
+
+describe('a refresh that fails after the user of the request has gone', () => {
+  const FAILURES = {
+    'a server error': () => HttpResponse.json({ status: 503 }, { status: 503 }),
+    'no connection': () => HttpResponse.error(),
+  } as const;
+
+  const CHANGES = {
+    'the user signs out': () => useAuthStore.getState().clear(),
+    'another user signs in': () => useAuthStore.getState().setSession(tokens('b', 'rb', admin)),
+  } as const;
+
+  for (const [failure, answer] of Object.entries(FAILURES)) {
+    for (const [change, run] of Object.entries(CHANGES)) {
+      it(`ends as a session that is over for that request when ${change} and the refresh meets ${failure}`, async () => {
+        useAuthStore.setState({ accessToken: 'old', refreshToken: 'r1', user: doctor });
+        let release: () => void = () => undefined;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        server.use(
+          protectedPatient('fresh'),
+          mock.post(`${API}/auth/refresh`, async () => {
+            await held;
+            return answer();
+          }),
+        );
+
+        const request = patientsApi.get(patient.id).catch((e: unknown) => e);
+        await new Promise((r) => setTimeout(r, 50));
+        run();
+        release();
+        const error = await request;
+
+        expect(error).toBeInstanceOf(SessionExpiredError);
+        expect((error as SessionExpiredError).session.userId).toBe(doctor.id);
+        expect(isFromFormerUser(error)).toBe(true);
+      });
+    }
+  }
 });

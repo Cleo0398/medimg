@@ -22,7 +22,6 @@ import {
 } from 'antd';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorMessage } from '@/api/problem';
 import type { CreatePredictionResponse, InputType, PredictionDto, Uuid } from '@/api/types';
 import { ModelCardLink } from '@/features/about/ModelCardLink';
 import { useCan } from '@/features/auth/permissions';
@@ -31,7 +30,7 @@ import { PausedNote } from '@/features/workers/PausedNote';
 import { MemoryNote } from './MemoryNote';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
-import { failureText } from './failureReason';
+import { failureParts } from './failureReason';
 import { FindingsTable } from './FindingsTable';
 import { InputCheckNotice } from './InputCheckNotice';
 import { isInputWarning } from './inputCheck';
@@ -48,6 +47,9 @@ import { useModels, usePredictionAction, useRunPrediction, useStudyPredictions }
 import { PredictionStatusTag } from './PredictionStatusTag';
 import { StructuresTable } from './StructuresTable';
 import { usePredictionLive } from './usePredictionLive';
+import { ProblemBody } from '@/shared/components/ProblemBody';
+import type { StatusTexts } from '@/shared/lib/problemText';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 
 export interface AiPanelProps {
   studyId: Uuid;
@@ -160,6 +162,7 @@ interface RunControlsProps {
 function RunControls({ studyId, inputType, seriesId, onStarted }: RunControlsProps) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const models = useModels(inputType);
   const run = useRunPrediction();
   const [modelCode, setModelCode] = useState<string | null>(null);
@@ -183,7 +186,7 @@ function RunControls({ studyId, inputType, seriesId, onStarted }: RunControlsPro
           void message.success(t('ai.started'));
           onStarted(res);
         },
-        onError: (e) => void message.error(errorMessage(e)),
+        onError: (e) => showProblem(e),
       },
     );
   };
@@ -258,6 +261,15 @@ interface RunDetailsProps {
   renderSegmentation: ((prediction: PredictionDto) => ReactNode) | undefined;
 }
 
+function FailureDescription({ text, detail }: { text: string | null; detail: string | null }) {
+  return (
+    <>
+      {text && <div>{text}</div>}
+      <ProblemBody detail={detail} fields={[]} />
+    </>
+  );
+}
+
 function RunDetails({
   studyId,
   jobId,
@@ -268,7 +280,7 @@ function RunDetails({
   renderSegmentation,
 }: RunDetailsProps) {
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const live = usePredictionLive(jobId);
   const retry = usePredictionAction('retry');
   const cancel = usePredictionAction('cancel');
@@ -277,8 +289,11 @@ function RunDetails({
   if (live.isError) return <ProblemAlert error={live.error} onRetry={() => void live.refetch()} />;
   if (!p) return <Skeleton active paragraph={{ rows: 4 }} />;
 
+  const failure = failureParts(t, p);
   const active = p.status === 'QUEUED' || p.status === 'RUNNING';
-  const onError = (e: unknown) => void message.error(errorMessage(e));
+  const onError = (texts: StatusTexts) => (e: unknown) => showProblem(e, { byStatus: texts });
+  const cancelFailed = onError({ 409: t('ai.cancelConflict') });
+  const retryFailed = onError({ 409: t('ai.retryConflict') });
 
   return (
     <div className="run-details" data-testid="run-details">
@@ -320,7 +335,7 @@ function RunDetails({
                 danger
                 icon={<StopOutlined />}
                 loading={cancel.isPending}
-                onClick={() => cancel.mutate(jobId, { onError })}
+                onClick={() => cancel.mutate(jobId, { onError: cancelFailed })}
               >
                 {t('ai.cancelJob')}
               </Button>
@@ -335,15 +350,20 @@ function RunDetails({
         <Alert
           type="error"
           showIcon
+          className="problem-alert"
           title={t('ai.status.FAILED')}
-          description={failureText(t, p)}
+          description={
+            failure.text || failure.detail ? (
+              <FailureDescription text={failure.text} detail={failure.detail} />
+            ) : undefined
+          }
           action={
             canManage && (
               <Button
                 size="small"
                 icon={<ReloadOutlined />}
                 loading={retry.isPending}
-                onClick={() => retry.mutate(jobId, { onError })}
+                onClick={() => retry.mutate(jobId, { onError: retryFailed })}
               >
                 {t('ai.retryJob')}
               </Button>

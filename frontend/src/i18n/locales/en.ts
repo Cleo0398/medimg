@@ -221,6 +221,7 @@ export const en: Messages = {
       O: 'Other',
     },
     form: {
+      codeTaken: 'This case code already exists',
       code: 'Case code',
       codeHint: 'Leave empty to auto-generate (CASE-xxxxxx)',
       birthYear: 'Birth year',
@@ -495,6 +496,10 @@ export const en: Messages = {
     },
   },
   ai: {
+    cancelConflict:
+      'The job was not cancelled because its status has just changed. Check the new status before you try again.',
+    retryConflict:
+      'The job was not retried: only a failed or cancelled job can be retried. Check the new status before you try again.',
     title: 'AI analysis',
     model: 'Model',
     noModels: 'No AI model for this image type',
@@ -567,6 +572,8 @@ export const en: Messages = {
     },
   },
   review: {
+    inSignedReport:
+      'This finding is part of a signed report, so it cannot be deleted. To correct it, create an amendment to the report.',
     column: 'Review',
     status: {
       PENDING: 'Unreviewed',
@@ -689,6 +696,7 @@ export const en: Messages = {
     },
     languageNote: 'Reports are written in English or Vietnamese.',
     create: {
+      exists: 'This study already has a report. Reload the page to open it.',
       title: 'New report',
       intro:
         'The draft is pre-filled with the accepted and edited findings (AI and doctors’), the annotations with a label, note or measurement, and the technique of the study.',
@@ -741,6 +749,8 @@ export const en: Messages = {
       downloaded: 'The browser blocked the new tab, so the preview was downloaded.',
     },
     sign: {
+      conflict:
+        'Your signature was not recorded. The report is being reloaded; check it before you continue.',
       button: 'Sign and finalize',
       hint: 'Once signed the report cannot be changed; corrections go into an amendment.',
       needsImpression: 'Write the impression first',
@@ -768,6 +778,8 @@ export const en: Messages = {
         'The Findings section may not include them yet. Use “Refill from reviewed findings” to write it again.',
     },
     discard: {
+      changed:
+        'This draft could not be discarded because it was just signed or changed. Reload the page to see it.',
       button: 'Discard draft',
       confirm: 'Discard this draft and its key images?',
       done: 'Draft discarded',
@@ -777,6 +789,7 @@ export const en: Messages = {
       open: 'Open PDF',
     },
     amend: {
+      exists: 'This report already has a draft or a newer version. Reload the page to see it.',
       button: 'Create amendment',
       hint: 'A signed report is final. To correct or complete it, create an amendment (next version).',
       done: 'Amendment v{{version}} created',
@@ -790,6 +803,8 @@ export const en: Messages = {
     signedLine: 'Signed by {{name}}, {{time}}',
     updatedLine: 'Last saved {{time}}',
     addImage: {
+      exists:
+        'Someone else has just created a report for this study. Press Add again to add the image to it.',
       button: 'Add to report',
       tooltip: 'Capture the current view (with visible annotations) as a key image of the report',
       title: 'Add a key image to the report',
@@ -1103,6 +1118,7 @@ export const en: Messages = {
         selfReset: 'Change your own password from the account menu instead.',
       },
       form: {
+        notSaved: 'Your changes were not saved',
         createTitle: 'New user',
         editTitle: 'Edit {{username}}',
         username: 'Username',
@@ -1270,6 +1286,30 @@ export const en: Messages = {
     },
   },
   errors: {
+    detail: 'Details:',
+    field: 'Not accepted. See the reason above.',
+    validation: 'Some values are not valid. Check the fields and try again.',
+    forbidden: 'You do not have permission to do this.',
+    notFound: 'This item was not found. It may have been deleted.',
+    conflict:
+      'This could not be done because the data has just changed or does not allow it. Reload the page and try again.',
+    tooManyRequests: 'Too many requests. Please wait a few minutes and try again.',
+    rejected: 'The server did not accept this request (HTTP {{status}}).',
+    server: 'The server ran into a problem (HTTP {{status}}). Please try again in a moment.',
+    network: 'Cannot reach the server. Check your connection and try again.',
+    timeout:
+      'The server took too long to answer. If you were saving or sending something, reload the page to check before you do it again.',
+    storage: 'Storage refused the file (HTTP {{status}}). Please try again.',
+    storageNetwork: 'The file could not be sent to storage. Check your connection and try again.',
+    lastAdmin:
+      'This is the last active admin. First give the Admin role to another active account.',
+    modelDisabled:
+      'An administrator has disabled this model, so it cannot run. Choose another model or contact an administrator.',
+    modelStatus:
+      'This model is in staging or retired, so it cannot be enabled or disabled. The list is being reloaded.',
+    exportTooLarge:
+      'The export would have {{rows}} rows, more than the maximum of {{max}}. Choose a shorter period or add a filter.',
+    dateRange: 'The period is not valid or is too long. Choose another one.',
     notFoundTitle: 'Page not found',
     notFoundBody: 'The page you opened does not exist.',
     boundaryTitle: 'Something broke',

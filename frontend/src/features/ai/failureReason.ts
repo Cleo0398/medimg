@@ -10,16 +10,19 @@ const FAILURE_KEYS = {
 
 type FailureKey = (typeof FAILURE_KEYS)[keyof typeof FAILURE_KEYS];
 
-/** The text of a failed run: the localised reason when core sent a known code, else `error`. */
-export function failureText(
+/**
+ * What to show for a failed run: the text in the language of the page when core sent a known
+ * code, otherwise the worker's own sentence, which is English, as the detail.
+ */
+export function failureParts(
   t: TFunction,
   p: Pick<PredictionDto, 'error' | 'errorReason'>,
-): string | undefined {
+): { text: string | null; detail: string | null } {
   const reason = p.errorReason;
   // A code this client does not know yet (newer core) is looked up too: it finds no key.
   const key = reason
     ? (FAILURE_KEYS as Partial<Record<string, FailureKey>>)[reason.code]
     : undefined;
-  if (reason && key) return t(key, { minutes: reason.minutes });
-  return p.error ?? undefined;
+  if (reason && key) return { text: t(key, { minutes: reason.minutes }), detail: null };
+  return { text: null, detail: p.error ?? null };
 }

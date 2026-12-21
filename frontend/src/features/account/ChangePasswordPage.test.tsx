@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/AppProviders';
 import { AUTH_STORAGE_KEY, setUserChangedHandler, useAuthStore } from '@/features/auth/authStore';
 import { RequireAuth } from '@/features/auth/RequireAuth';
+import i18n from '@/i18n';
 import { admin, doctor, tokens } from '@/test/fixtures';
 import { createTestQueryClient, LocationProbe } from '@/test/render';
 import { API, server } from '@/test/server';
@@ -258,7 +259,12 @@ describe('ChangePasswordPage', () => {
     const user = await fill('Demo@12345', NEW_PASSWORD);
     await user.click(screen.getByRole('button', { name: 'Change password' }));
 
-    expect(await screen.findByText('must not be a common password')).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t('errors.field'))).toBeInTheDocument();
+    expect(screen.getByText('must not be a common password')).toHaveAttribute('lang', 'en');
+    // The sentence is above the form, in the alert; the field holds only the short line.
+    const sentence = screen.getByText('must not be a common password');
+    expect(sentence.closest('.problem-alert')).not.toBeNull();
+    expect(sentence.closest('.ant-form-item')).toBeNull();
   });
 
   it('shows other failures above the form', async () => {
@@ -273,7 +279,8 @@ describe('ChangePasswordPage', () => {
     const user = await fill('Demo@12345', NEW_PASSWORD);
     await user.click(screen.getByRole('button', { name: 'Change password' }));
 
-    expect(await screen.findByText('Database down')).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t('errors.server', { status: 500 }))).toBeInTheDocument();
+    expect(screen.getByText('Database down')).toHaveAttribute('lang', 'en');
   });
 
   it('disables the form while the change is in flight (no double submit)', async () => {
