@@ -17,7 +17,7 @@ const SPINNER_DELAY_MS = 300;
  * succeeds the question closes and the sign-out completes. Going back, or another user taking
  * over the tab, ends the wait and signs nobody out. With nothing unsaved it signs out at once.
  */
-export function useSignOut() {
+export function useLeaving() {
   const logout = useLogout();
   const logoutRef = useRef(logout);
   useEffect(() => {

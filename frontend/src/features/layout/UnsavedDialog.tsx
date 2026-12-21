@@ -4,10 +4,10 @@ import { useCallback, useEffect, useId, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 /**
- * Asked when Log out could not save the open draft. "Back to the draft" is the safe choice: it has
+ * Asked when logging out or leaving could not save the open draft. "Back to the draft" is the safe choice: it has
  * the focus, and Escape does the same. A click outside decides nothing.
  */
-export function SignOutDialog({
+export function UnsavedDialog({
   onStay,
   onLeave,
   returnFocusTo,
@@ -40,7 +40,7 @@ export function SignOutDialog({
       open
       title={
         <>
-          <WarningFilled className="signout-dialog__icon" aria-hidden />
+          <WarningFilled className="unsaved-dialog__icon" aria-hidden />
           {t('header.logoutUnsaved.title')}
         </>
       }
@@ -50,11 +50,11 @@ export function SignOutDialog({
       onCancel={onStay}
       footer={null}
       width={400}
-      className="signout-dialog"
+      className="unsaved-dialog"
     >
       <p
         id={bodyId}
-        className="signout-dialog__body"
+        className="unsaved-dialog__body"
         ref={(el) => {
           // The dialog interrupts what the user was doing, so it is announced as an alert dialog.
           const dialog = el?.closest('[role="dialog"]');
@@ -64,7 +64,7 @@ export function SignOutDialog({
       >
         {t('header.logoutUnsaved.body')}
       </p>
-      <div className="signout-dialog__actions">
+      <div className="unsaved-dialog__actions">
         <Button type="primary" block ref={focusStay} onClick={onStay}>
           {t('header.logoutUnsaved.stay')}
         </Button>

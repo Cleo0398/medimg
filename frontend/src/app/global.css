@@ -3534,13 +3534,13 @@ body {
   white-space: nowrap;
 }
 
-.signout-dialog {
+.unsaved-dialog {
   max-width: calc(100vw - 32px);
 }
-.signout-dialog .ant-modal-container {
+.unsaved-dialog .ant-modal-container {
   padding: 20px;
 }
-.signout-dialog .ant-modal-title {
+.unsaved-dialog .ant-modal-title {
   display: flex;
   gap: 8px;
   font-size: 16px;
@@ -3548,29 +3548,29 @@ body {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.signout-dialog__icon {
+.unsaved-dialog__icon {
   flex: none;
   margin-top: 4px;
   color: var(--ant-color-warning, #faad14);
 }
-.signout-dialog__body {
+.unsaved-dialog__body {
   margin: 12px 0 20px;
   line-height: 1.5;
   overflow-wrap: anywhere;
   word-break: var(--cjk-word-break, normal);
 }
-.signout-dialog__actions {
+.unsaved-dialog__actions {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.signout-dialog__actions .ant-btn {
+.unsaved-dialog__actions .ant-btn {
   min-height: 40px;
   height: auto;
   white-space: normal;
 }
 @media (min-width: 576px) {
-  .signout-dialog .ant-modal-container {
+  .unsaved-dialog .ant-modal-container {
     padding: 24px;
   }
 }

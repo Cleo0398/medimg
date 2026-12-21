@@ -596,7 +596,7 @@ for (const lang of LANGS) {
     await page.getByLabel(words.reports.sections.impression).fill(`${LONG_WORD} and more`);
     await page.getByRole('button', { name: words.header.logout, exact: true }).click();
 
-    const dialog = page.locator('.signout-dialog');
+    const dialog = page.locator('.unsaved-dialog');
     await expect(dialog.getByText(words.header.logoutUnsaved.title)).toBeVisible();
     await expect(
       dialog.getByRole('button', { name: words.header.logoutUnsaved.stay }),
@@ -614,7 +614,7 @@ for (const lang of LANGS) {
         )
         .toBe(true);
     }
-    await expectFitsPhones(page, lang, '.signout-dialog');
+    await expectFitsPhones(page, lang, '.unsaved-dialog');
 
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();

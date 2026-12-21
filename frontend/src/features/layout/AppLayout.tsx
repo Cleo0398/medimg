@@ -39,8 +39,8 @@ import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import type { Messages } from '@/i18n/locales/vi';
 import { NO_OVERRIDE, viewerTheme } from '@/app/viewerTheme';
 import { LanguageSwitch } from './LanguageSwitch';
-import { SignOutDialog } from './SignOutDialog';
-import { useSignOut } from './useSignOut';
+import { UnsavedDialog } from './UnsavedDialog';
+import { useLeaving } from './useLeaving';
 import { useWorkspaceStore } from './workspaceStore';
 
 interface NavItem {
@@ -82,7 +82,7 @@ export default function AppLayout() {
   const user = useAuthStore((s) => s.user);
   // While a temporary password must be replaced, nothing else is offered.
   const mustChangePassword = useAuthStore(selectPasswordChangeRequired);
-  const { signOut, busy, spinning, asking, stay, leave } = useSignOut();
+  const { signOut, busy, spinning, asking, stay, leave } = useLeaving();
   const logoutButton = useRef<HTMLButtonElement>(null);
   const nameId = useId();
   const can = useCan();
@@ -225,7 +225,7 @@ export default function AppLayout() {
                 </Space>
               </Layout.Header>
               {asking && (
-                <SignOutDialog onStay={stay} onLeave={leave} returnFocusTo={logoutButton} />
+                <UnsavedDialog onStay={stay} onLeave={leave} returnFocusTo={logoutButton} />
               )}
               <Layout.Content className="app-content">
                 <ErrorBoundary resetKey={location.pathname}>
