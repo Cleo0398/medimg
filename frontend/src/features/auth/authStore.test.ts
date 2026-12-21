@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { tokens, doctor } from '@/test/fixtures';
-import { AUTH_STORAGE_KEY, primaryRole, selectIsAuthenticated, useAuthStore } from './authStore';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { admin, tokens, doctor } from '@/test/fixtures';
+import {
+  AUTH_STORAGE_KEY,
+  primaryRole,
+  selectIsAuthenticated,
+  setUserChangedHandler,
+  useAuthStore,
+} from './authStore';
 
 describe('authStore', () => {
   it('starts logged out', () => {
@@ -142,5 +148,89 @@ describe('authStore', () => {
       act();
       expect(useAuthStore.getState().pendingRefresh).toBeNull();
     });
+  });
+});
+
+describe('a write outside the refresh lock', () => {
+  const memoryPending = { refreshToken: 'T0', secret: 'a'.repeat(43) };
+  const storedPending = { refreshToken: 'T1', secret: 'b'.repeat(43) };
+
+  /** What another tab wrote: a rotated token and its pending record. */
+  function writeAsOtherTab(user = doctor, refreshToken: string | null = 'T1') {
+    const raw = JSON.stringify({
+      state: { refreshToken, user, pendingRefresh: refreshToken ? storedPending : null },
+      version: 1,
+    });
+    localStorage.setItem(AUTH_STORAGE_KEY, raw);
+    return raw;
+  }
+
+  function stored() {
+    return (
+      JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}') as {
+        state: { refreshToken: string | null; pendingRefresh: unknown; user: typeof doctor };
+      }
+    ).state;
+  }
+
+  /** Every action that persists without handing over a session or signing out. */
+  const ACTIONS = [
+    {
+      name: 'requirePasswordChange',
+      start: doctor,
+      act: () => useAuthStore.getState().requirePasswordChange(),
+      flag: true,
+    },
+    {
+      name: 'passwordChanged',
+      start: { ...doctor, passwordChangeRequired: true },
+      act: () => useAuthStore.getState().passwordChanged(),
+      flag: false,
+    },
+  ];
+
+  afterEach(() => setUserChangedHandler(null));
+
+  function startInMemory(user: typeof doctor) {
+    useAuthStore.getState().setSession(tokens('acc', 'T0', user));
+    useAuthStore.setState({ pendingRefresh: memoryPending });
+  }
+
+  it.each(ACTIONS)('$name keeps the token and pending record another tab stored', (action) => {
+    startInMemory(action.start);
+    writeAsOtherTab(action.start);
+
+    action.act();
+
+    const state = stored();
+    expect(state.refreshToken).toBe('T1');
+    expect(state.pendingRefresh).toEqual(storedPending);
+    expect(state.user.passwordChangeRequired).toBe(action.flag);
+    expect(useAuthStore.getState().refreshToken).toBe('T1');
+    expect(useAuthStore.getState().accessToken).toBe('acc');
+  });
+
+  it.each(ACTIONS)('$name leaves a sign-out from another tab alone', (action) => {
+    startInMemory(action.start);
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+
+    action.act();
+
+    expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBeNull();
+    expect(useAuthStore.getState().refreshToken).toBeNull();
+    expect(useAuthStore.getState().signedOutElsewhere).toBe(true);
+  });
+
+  it.each(ACTIONS)('$name changes nothing when another user signed in', (action) => {
+    startInMemory(action.start);
+    const raw = writeAsOtherTab(admin);
+    const userChanged = vi.fn();
+    setUserChangedHandler(userChanged);
+
+    action.act();
+
+    expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(raw);
+    expect(userChanged).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().user).toEqual(action.start);
   });
 });

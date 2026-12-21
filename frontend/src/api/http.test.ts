@@ -1,6 +1,6 @@
 import { delay, http as mock, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { useAuthStore } from '@/features/auth/authStore';
+import { AUTH_STORAGE_KEY, useAuthStore } from '@/features/auth/authStore';
 import { patient, tokens } from '@/test/fixtures';
 import { API, server } from '@/test/server';
 import { authApi, patientsApi } from './endpoints';
@@ -33,6 +33,47 @@ function sessionRevoked() {
     { status: 401 },
   );
 }
+
+describe('a password-change answer in a tab that is behind', () => {
+  it('marks the stored user without putting an older token back', async () => {
+    useAuthStore.getState().setSession(tokens('good', 'T0'));
+    const pending = { refreshToken: 'T1', secret: 'k'.repeat(43) };
+    localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({
+        state: { refreshToken: 'T1', user: tokens('x', 'T1').user, pendingRefresh: pending },
+        version: 1,
+      }),
+    );
+    server.use(
+      mock.get(`${API}/patients/:id`, () =>
+        HttpResponse.json(
+          {
+            type: 'https://medimg.dev/problems/password-change-required',
+            title: 'Forbidden',
+            status: 403,
+          },
+          { status: 403 },
+        ),
+      ),
+    );
+
+    await expect(patientsApi.get(patient.id)).rejects.toBeDefined();
+
+    const state = (
+      JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}') as {
+        state: {
+          refreshToken: string;
+          pendingRefresh: unknown;
+          user: { passwordChangeRequired: boolean };
+        };
+      }
+    ).state;
+    expect(state.refreshToken).toBe('T1');
+    expect(state.pendingRefresh).toEqual(pending);
+    expect(state.user.passwordChangeRequired).toBe(true);
+  });
+});
 
 describe('http client auth', () => {
   it('attaches the access token as a Bearer header', async () => {
