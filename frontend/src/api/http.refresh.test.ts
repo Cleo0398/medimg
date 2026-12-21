@@ -1,4 +1,4 @@
-import { http as mock, HttpResponse } from 'msw';
+import { delay, http as mock, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AUTH_STORAGE_KEY,
@@ -624,6 +624,159 @@ describe('a refusal while another session is stored', () => {
     await expect.poll(() => givenBack).toEqual([{ refreshToken: 'ref-new' }]);
     expect(userChanged).not.toHaveBeenCalled();
     expect(useAuthStore.getState().refreshToken).toBe('A1');
+    expect(useAuthStore.getState().sessionExpired).toBe(false);
+  });
+});
+
+describe('a refusal after another tab stored a session of the same user', () => {
+  const P9 = { refreshToken: 'T9', secret: 'p'.repeat(43) };
+
+  function refuse(status = 401) {
+    return HttpResponse.json({ title: 'Refused', status }, { status });
+  }
+
+  /** The first send is refused after another tab stored T9; `second` answers the send for T9. */
+  function serveRefusedThenStored(second: (body: RefreshBody) => Response | Promise<Response>) {
+    const bodies: RefreshBody[] = [];
+    server.use(
+      mock.post(`${API}/auth/refresh`, async ({ request }) => {
+        const body = (await request.json()) as RefreshBody;
+        bodies.push(body);
+        if (bodies.length === 1) {
+          storeFromOtherTab('T9', doctor, P9);
+          return refuse();
+        }
+        return second(body);
+      }),
+    );
+    return bodies;
+  }
+
+  describe.each([
+    ['with Web Locks', true],
+    ['without Web Locks', false],
+  ])('%s', (_name, withLocks) => {
+    it('refreshes once more with the stored token, presents its secret, and resolves', async () => {
+      if (withLocks) installLocks();
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      const bodies = serveRefusedThenStored(() => HttpResponse.json(tokens('acc-new', 'ref-new')));
+
+      await expect(refreshAccessToken()).resolves.toBe('acc-new');
+
+      expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
+      expect(bodies[1]?.recoverySecret).toBe(P9.secret);
+      const s = useAuthStore.getState();
+      expect(s.refreshToken).toBe('ref-new');
+      expect(s.accessToken).toBe('acc-new');
+      expect(s.sessionExpired).toBe(false);
+    });
+
+    it.each([401, 400])(
+      'ends the session after two sends when the second gets a %i',
+      async (status) => {
+        if (withLocks) installLocks();
+        useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+        const bodies = serveRefusedThenStored(() => refuse(status));
+
+        await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+        expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
+        expect(useAuthStore.getState().sessionExpired).toBe(true);
+        expect(useAuthStore.getState().refreshToken).toBeNull();
+      },
+    );
+
+    it('ends the session in this tab only when yet another session is stored by then', async () => {
+      if (withLocks) installLocks();
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      const bodies = serveRefusedThenStored(() => {
+        storeFromOtherTab('T10', doctor, { refreshToken: 'T10', secret: 'q'.repeat(43) });
+        return refuse();
+      });
+
+      await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+      expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
+      expect(useAuthStore.getState().sessionExpired).toBe(true);
+      expect(JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}')).toMatchObject({
+        state: { refreshToken: 'T10' },
+      });
+    });
+
+    it('shares the second refresh with a request that started it meanwhile', async () => {
+      if (withLocks) installLocks();
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      const bodies: RefreshBody[] = [];
+      let beside: Promise<string> | undefined;
+      server.use(
+        mock.post(`${API}/auth/refresh`, async ({ request }) => {
+          const body = (await request.json()) as RefreshBody;
+          bodies.push(body);
+          if (body.refreshToken === 'T0') {
+            storeFromOtherTab('T9', doctor, P9);
+            handleAuthStorageEvent(new StorageEvent('storage', { key: AUTH_STORAGE_KEY }));
+            beside = refreshAccessToken();
+            await delay(20);
+            return refuse();
+          }
+          await delay(100);
+          return HttpResponse.json(tokens('acc-new', 'ref-new'));
+        }),
+      );
+
+      await expect(refreshAccessToken()).resolves.toBe('acc-new');
+      await expect(beside).resolves.toBe('acc-new');
+
+      expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
+    });
+
+    it.each([
+      ['a network error', () => HttpResponse.error()],
+      ['a 503', () => refuse(503)],
+    ])('keeps the stored session when the second refresh gets %s', async (_case, answer) => {
+      if (withLocks) installLocks();
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      serveRefusedThenStored(answer);
+
+      const error: unknown = await refreshAccessToken().catch((e: unknown) => e);
+
+      expect(error).not.toBeInstanceOf(SessionExpiredError);
+      const s = useAuthStore.getState();
+      expect(s.refreshToken).toBe('T9');
+      expect(s.sessionExpired).toBe(false);
+      expect(JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}')).toMatchObject({
+        state: { refreshToken: 'T9' },
+      });
+      expect(storedPending()?.refreshToken).toBe('T9');
+    });
+  });
+
+  it('refreshes once with the session this tab holds when storage cannot be read', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const bodies: RefreshBody[] = [];
+    server.use(
+      mock.post(`${API}/auth/refresh`, async ({ request }) => {
+        const body = (await request.json()) as RefreshBody;
+        bodies.push(body);
+        if (bodies.length === 1) {
+          useAuthStore.getState().clear();
+          useAuthStore.getState().setSession(tokens('acc-b', 'B1'));
+          return refuse();
+        }
+        return HttpResponse.json(tokens('acc-new', 'ref-new'));
+      }),
+    );
+    const unreadable = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage unavailable');
+    });
+
+    try {
+      await expect(refreshAccessToken()).resolves.toBe('acc-new');
+    } finally {
+      unreadable.mockRestore();
+    }
+
+    expect(sentTokens(bodies)).toEqual(['T0', 'B1']);
     expect(useAuthStore.getState().sessionExpired).toBe(false);
   });
 });

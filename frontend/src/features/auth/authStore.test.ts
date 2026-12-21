@@ -7,6 +7,7 @@ import {
   setUserChangedHandler,
   useAuthStore,
   type RefusedSession,
+  type SignOutOptions,
 } from './authStore';
 
 /** The session a refresh was sent for: the token that was sent and the user it belonged to. */
@@ -273,7 +274,8 @@ describe('a sign-out the server drove', () => {
     [
       'expire',
       'sessionExpired',
-      (session: RefusedSession) => useAuthStore.getState().expire(session),
+      (session: RefusedSession, options?: SignOutOptions) =>
+        useAuthStore.getState().expire(session, options),
     ],
     [
       'signOutAfterPasswordChange',
@@ -366,6 +368,19 @@ describe('a sign-out the server drove', () => {
     });
   });
 
+  it('ends the session in this tab only when it is the last attempt', () => {
+    const pending = { refreshToken: 'T9', secret: 'p'.repeat(43) };
+    startAs('T0');
+    const raw = writeRaw({ refreshToken: 'T9', user: doctor, pendingRefresh: pending });
+
+    expect(useAuthStore.getState().expire(sessionOf('T0'), { last: true })).toBe('ended');
+
+    expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(raw);
+    const s = useAuthStore.getState();
+    expect(s.refreshToken).toBeNull();
+    expect(s.sessionExpired).toBe(true);
+  });
+
   describe('which session this tab holds', () => {
     it('does not trust a stored user that differs from the one this tab holds', () => {
       const userChanged = vi.fn();
@@ -391,6 +406,41 @@ describe('a sign-out the server drove', () => {
       expect(useAuthStore.getState().refreshToken).toBe('A1');
     });
   });
+
+  describe.each(sessionActions)(
+    '%s with the same user stored under another token',
+    (_name, flag, act) => {
+      const pending = { refreshToken: 'T9', secret: 'p'.repeat(43) };
+
+      function storeNewer() {
+        startAs('T0');
+        useAuthStore.setState({ accessToken: 'acc-at-send' });
+        return writeRaw({ refreshToken: 'T9', user: doctor, pendingRefresh: pending });
+      }
+
+      it('takes that session up without writing it back, and drops the old access token', () => {
+        const raw = storeNewer();
+
+        expect(act(sessionOf('T0'), { accessAtSend: 'acc-at-send' })).toBe('taken-up');
+
+        expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(raw);
+        const s = useAuthStore.getState();
+        expect(s.refreshToken).toBe('T9');
+        expect(s.pendingRefresh).toEqual(pending);
+        expect(s.accessToken).toBeNull();
+        expect(s[flag]).toBe(false);
+      });
+
+      it('keeps the access token of a session this tab signed in to itself', () => {
+        startAs('T9');
+        useAuthStore.setState({ accessToken: 'acc-own', pendingRefresh: pending });
+
+        expect(act(sessionOf('T0'), { accessAtSend: 'acc-at-send' })).toBe('taken-up');
+
+        expect(useAuthStore.getState().accessToken).toBe('acc-own');
+      });
+    },
+  );
 
   describe('revoke', () => {
     it("leaves another user's stored session as it is", () => {

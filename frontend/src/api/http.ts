@@ -42,14 +42,25 @@ function sessionInMemory(): RefusedSession {
   return { refreshToken, userId: user?.id ?? null };
 }
 
-let refreshInFlight: { refreshToken: string; promise: Promise<string> } | null = null;
+/** A refresh shared by every request that needs one, keyed by the token it sends. */
+interface Flight {
+  refreshToken: string;
+  promise: Promise<string>;
+  /** A second attempt: it must not hand the work on to a third. */
+  last: boolean;
+}
+
+let refreshInFlight: Flight | null = null;
+
+/** The refresh was refused and a session stored meanwhile has been taken up: try it. */
+const TAKEN_UP = Symbol('taken-up');
 
 /**
  * Refreshes under the lock all tabs share. Once it is held, whatever another tab stored meanwhile
  * is taken up first: its rotated token is the one the server will accept, and its sign-out or a
  * different user's sign-in ends this refresh.
  */
-function doRefresh(): Promise<string> {
+function doRefresh(flight: Flight): Promise<string | typeof TAKEN_UP> {
   return withRefreshLock(async () => {
     // Made before storage is read: from the read to the request nothing may be awaited, or this
     // tab could write its state over what another tab stored in between.
@@ -58,7 +69,7 @@ function doRefresh(): Promise<string> {
     const stored = readStoredSession();
     const outcome = stored ? applyStoredSession(stored) : 'unchanged';
     if (outcome === 'signed-out' || outcome === 'user-changed') throw new SessionExpiredError(held);
-    const { refreshToken, user } = useAuthStore.getState();
+    const { refreshToken, user, accessToken } = useAuthStore.getState();
     if (!refreshToken) throw new SessionExpiredError(held);
     const sent: RefusedSession = { refreshToken, userId: user?.id ?? null };
     const isCurrentSession = () => useAuthStore.getState().refreshToken === refreshToken;
@@ -72,6 +83,8 @@ function doRefresh(): Promise<string> {
       body.recoveryHash = recovery.hash;
       useAuthStore.setState({ pendingRefresh: { refreshToken, secret: recovery.secret } });
     }
+    // Requests that ask for a refresh from now on join this one under the token it sends.
+    flight.refreshToken = refreshToken;
     try {
       const { data } = await authHttp.post<TokenResponse>('/auth/refresh', body);
       // Another tab signed out, or in as someone else, while the refresh was in flight: its
@@ -103,7 +116,12 @@ function doRefresh(): Promise<string> {
       ) {
         // A tab that already ended its session (logged out, or followed another tab's sign-out)
         // shows its own notice, not this one.
-        if (useAuthStore.getState().refreshToken !== null) useAuthStore.getState().expire(sent);
+        if (useAuthStore.getState().refreshToken !== null) {
+          const result = useAuthStore
+            .getState()
+            .expire(sent, { last: flight.last, accessAtSend: accessToken });
+          if (result === 'taken-up') return TAKEN_UP;
+        }
         throw new SessionExpiredError(sent, error);
       }
       throw error;
@@ -112,21 +130,48 @@ function doRefresh(): Promise<string> {
 }
 
 /**
+ * One refresh for `flight`. When the server refuses it and another tab has stored a session of the
+ * same user meanwhile, that session is taken up and refreshed once more. The second refresh starts
+ * after the lock of the first is released: Web Locks are not re-entrant, so waiting for the lock
+ * from inside it would never end. It joins a flight that already exists for that token, or starts
+ * one, and is marked as the last, so there is never a third attempt.
+ */
+async function runFlight(flight: Flight): Promise<string> {
+  const first = await doRefresh(flight);
+  if (first !== TAKEN_UP) return first;
+  const { refreshToken } = useAuthStore.getState();
+  if (!refreshToken) throw new SessionExpiredError(sessionInMemory());
+  const existing = refreshInFlight;
+  if (existing && existing !== flight && existing.refreshToken === refreshToken) {
+    existing.last = true;
+    return existing.promise;
+  }
+  return startFlight(refreshToken, true).promise;
+}
+
+function startFlight(refreshToken: string, last: boolean): Flight {
+  const flight = { refreshToken, last } as Flight;
+  refreshInFlight = flight;
+  flight.promise = runFlight(flight).finally(() => {
+    if (refreshInFlight === flight) refreshInFlight = null;
+  });
+  return flight;
+}
+
+/**
  * Single-flight token refresh: concurrent callers share one `/auth/refresh` request
  * (refresh tokens rotate, so two parallel refreshes would invalidate each other).
- * The shared request is tied to the refresh token it was started with, so a new session
+ * The shared request is tied to the refresh token it sends, so a new session
  * never reuses a refresh started for an old one.
  */
 export function refreshAccessToken(): Promise<string> {
   const { refreshToken } = useAuthStore.getState();
   if (!refreshToken) return Promise.reject(new SessionExpiredError(sessionInMemory()));
-  if (refreshInFlight?.refreshToken !== refreshToken) {
-    const promise = doRefresh().finally(() => {
-      if (refreshInFlight?.promise === promise) refreshInFlight = null;
-    });
-    refreshInFlight = { refreshToken, promise };
-  }
-  return refreshInFlight.promise;
+  const flight =
+    refreshInFlight?.refreshToken === refreshToken
+      ? refreshInFlight
+      : startFlight(refreshToken, false);
+  return flight.promise;
 }
 
 /** Current access token, refreshing first if only a refresh token is available. */

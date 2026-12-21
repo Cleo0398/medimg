@@ -424,6 +424,45 @@ describe('ChangePasswordPage', () => {
       expect(useAuthStore.getState().passwordChangedSignIn).toBe(false);
     });
 
+    it('renews with a session another tab stored when the first renewal is refused', async () => {
+      signIn(true);
+      passwordEndpoint();
+      const sent: string[] = [];
+      server.use(
+        mock.post(`${API}/auth/refresh`, async ({ request }) => {
+          sent.push(((await request.json()) as { refreshToken: string }).refreshToken);
+          if (sent.length === 1) {
+            localStorage.setItem(
+              AUTH_STORAGE_KEY,
+              JSON.stringify({
+                state: {
+                  refreshToken: 'T9',
+                  user: { ...doctor, passwordChangeRequired: true },
+                  pendingRefresh: null,
+                },
+                version: 1,
+              }),
+            );
+            return HttpResponse.json(
+              { status: 401, detail: 'Refresh token revoked' },
+              { status: 401 },
+            );
+          }
+          return HttpResponse.json(
+            tokens('acc-2', 'ref-2', { ...doctor, passwordChangeRequired: false }),
+          );
+        }),
+      );
+      const router = renderAt('/account/password');
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+
+      expect(await screen.findByText('Password changed')).toBeInTheDocument();
+      expect(sent).toEqual(['ref', 'T9']);
+      expect(router.state.location.pathname).not.toBe('/login');
+      expect(useAuthStore.getState().passwordChangedSignIn).toBe(false);
+    });
+
     it('asks to sign in again when the server ended the session with the change', async () => {
       signIn(true);
       passwordEndpoint();

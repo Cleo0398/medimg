@@ -87,8 +87,9 @@ export default function ChangePasswordPage() {
       } catch (error) {
         if (error instanceof SessionExpiredError) {
           // The server ended this session too: the login page says why.
-          useAuthStore.getState().signOutAfterPasswordChange(error.session);
-          return;
+          const result = useAuthStore.getState().signOutAfterPasswordChange(error.session);
+          // The same user signed in again meanwhile: that session goes on like a renewed one.
+          if (result !== 'taken-up') return;
         }
         // Offline for a moment: the session stays, the next request refreshes as usual.
       }

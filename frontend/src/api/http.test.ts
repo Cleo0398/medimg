@@ -138,6 +138,30 @@ describe('a server sign-out while another user is stored', () => {
   });
 });
 
+describe('a refresh refused after another tab signed in again', () => {
+  it('replays the waiting request with the session that was stored meanwhile', async () => {
+    useAuthStore.getState().setSession(tokens('expired', 'T0'));
+    const sent: string[] = [];
+    server.use(
+      protectedPatient('fresh'),
+      mock.post(`${API}/auth/refresh`, async ({ request }) => {
+        sent.push(((await request.json()) as { refreshToken: string }).refreshToken);
+        if (sent.length === 1) {
+          storedRecord('T9', doctor);
+          return HttpResponse.json({ title: 'Unauthorized', status: 401 }, { status: 401 });
+        }
+        return HttpResponse.json(tokens('fresh', 'T10'));
+      }),
+    );
+
+    await expect(patientsApi.get(patient.id)).resolves.toEqual(patient);
+
+    expect(sent).toEqual(['T0', 'T9']);
+    expect(useAuthStore.getState().refreshToken).toBe('T10');
+    expect(useAuthStore.getState().sessionExpired).toBe(false);
+  });
+});
+
 describe('http client auth', () => {
   it('attaches the access token as a Bearer header', async () => {
     useAuthStore.getState().setSession(tokens('good', 'r1'));
