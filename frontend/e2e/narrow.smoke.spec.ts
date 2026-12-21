@@ -4,7 +4,7 @@
  * keep their names, and a case page whose study card stacks. All four languages: Vietnamese has
  * the longest words, Japanese and Korean the tallest glyphs and their own line breaking.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { syntheticChestXray } from './fixtures/png';
 import {
   DATE_PATTERN,
@@ -467,6 +467,19 @@ for (const lang of LANGS) {
   }
 }
 
+/** A region that scrolls sideways is a keyboard stop, and one that fits is not. */
+async function expectStopExactlyWhenScrolling(region: Locator, message: string) {
+  await expect
+    .poll(
+      () =>
+        region.evaluate(
+          (el) => el.scrollWidth > el.clientWidth + 1 === (el.getAttribute('tabindex') === '0'),
+        ),
+      { message },
+    )
+    .toBe(true);
+}
+
 /** The study card, with its dates and the longest usual run time. */
 for (const lang of LANGS) {
   test(`the case page stacks the study card (${lang})`, async ({ page }) => {
@@ -492,15 +505,25 @@ for (const lang of LANGS) {
     await page.setViewportSize({ width: 768, height: 800 });
     await expectNoSidewaysScroll(page);
     await expect.poll(() => region.evaluate(splitMatches, RUN_TIME_PATTERN)).toEqual([]);
+    // The box is a keyboard stop exactly when it scrolls, and the arrow key then moves it.
+    await expectStopExactlyWhenScrolling(region, 'at 768 px');
+    if (await region.evaluate((el) => el.scrollWidth > el.clientWidth + 1)) {
+      await region.focus();
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(() => region.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    }
 
-    // On a wide screen the history does not start to scroll: only a phone gets a keyboard stop
-    // for it.
+    // Rounding can make the table a pixel taller than its box: no scrollbar may appear for that.
+    await expect(region).toHaveCSS('overflow-y', 'hidden');
+
+    // On a wide screen the history does not scroll, so it is no keyboard stop.
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect
       .poll(() => region.evaluate((el) => el.scrollWidth > el.clientWidth), {
         message: 'at 1280 px',
       })
       .toBe(false);
+    await expectStopExactlyWhenScrolling(region, 'at 1280 px');
     await expectNoSidewaysScroll(page);
   });
 }

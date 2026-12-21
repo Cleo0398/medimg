@@ -1070,8 +1070,9 @@ body {
   min-width: 0;
 }
 
+/* Sideways only: a table that rounds to a pixel taller than the box must not bring a scrollbar. */
 .study-jobs {
-  overflow-x: auto;
+  overflow: auto hidden;
 }
 
 .study-card__body {

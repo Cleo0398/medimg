@@ -1,6 +1,6 @@
 import { ArrowLeftOutlined, CloudUploadOutlined, StarFilled } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Card, Empty, Grid, Result, Skeleton, Table, Tag, Tooltip, Typography } from 'antd';
+import { Button, Card, Empty, Result, Skeleton, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -19,6 +19,7 @@ import { PresignedThumbnail } from '@/shared/components/PresignedThumbnail';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { hasText } from '@/shared/lib/hasText';
 import { formatDateTime, formatDurationMs } from '@/shared/lib/format';
+import { useScrollsSideways } from '@/shared/lib/useScrollsSideways';
 import { CaseSummary } from './CaseSummary';
 
 /**
@@ -181,8 +182,8 @@ function StudyCard({ study, onThumbError }: { study: StudyDto; onThumbError: () 
 function StudyJobsTable({ studyId }: { studyId: string }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  // Only a narrow screen scrolls the table, so only there the region is a tab stop.
-  const narrow = Grid.useBreakpoint().sm === false;
+  // The region is a tab stop exactly when the table scrolls inside it.
+  const { ref: regionRef, scrolls } = useScrollsSideways();
   const jobs = useQuery({
     queryKey: queryKeys.studies.predictions(studyId),
     queryFn: () => studiesApi.predictions(studyId),
@@ -249,7 +250,8 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
       <div
         className="study-jobs"
         role="region"
-        tabIndex={narrow ? 0 : undefined}
+        ref={regionRef}
+        tabIndex={scrolls ? 0 : undefined}
         aria-label={t('caseDetail.aiHistory')}
       >
         <Table<PredictionDto>
