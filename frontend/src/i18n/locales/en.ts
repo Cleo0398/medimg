@@ -183,7 +183,7 @@ export const en: Messages = {
     signedOutElsewhere: 'You signed out in another tab.',
     sessionRevoked:
       'Your session was ended. Sign in again; if that fails, contact an administrator.',
-    refreshDeferred: 'Cannot reach the server yet. Please try again in a few seconds.',
+    refreshDeferred: 'Cannot reach the server yet. Please try again in a moment.',
     features: {
       upload:
         'Upload X-rays (PNG/JPG, DICOM) or 3D scans (NIfTI, DICOM, image stacks) and manage cases',

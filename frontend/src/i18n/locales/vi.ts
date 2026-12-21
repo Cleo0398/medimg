@@ -183,7 +183,7 @@ export const vi = {
     signedOutElsewhere: 'Bạn đã đăng xuất ở một thẻ khác.',
     sessionRevoked:
       'Phiên đăng nhập của bạn đã bị kết thúc. Hãy đăng nhập lại; nếu không được, hãy liên hệ quản trị viên.',
-    refreshDeferred: 'Chưa kết nối lại được máy chủ. Vui lòng thử lại sau ít giây.',
+    refreshDeferred: 'Chưa kết nối lại được máy chủ. Vui lòng thử lại sau giây lát.',
     features: {
       upload:
         'Tải X-quang (PNG/JPG, DICOM) hoặc ảnh 3D (NIfTI, DICOM, chồng ảnh) và quản lý ca bệnh',
