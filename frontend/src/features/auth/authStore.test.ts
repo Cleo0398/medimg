@@ -3,6 +3,7 @@ import { admin, tokens, doctor } from '@/test/fixtures';
 import {
   AUTH_STORAGE_KEY,
   primaryRole,
+  readStoredSession,
   selectIsAuthenticated,
   setUserChangedHandler,
   useAuthStore,
@@ -130,7 +131,7 @@ describe('authStore', () => {
   });
 
   describe('the pending refresh secret', () => {
-    const pending = { refreshToken: 'ref-1', secret: 's'.repeat(43) };
+    const pending = { refreshToken: 'ref-1', secrets: ['s'.repeat(43)], lastSentAt: 0 };
     const withPending = () => {
       useAuthStore.getState().setSession(tokens('acc-1', 'ref-1'));
       useAuthStore.setState({ pendingRefresh: pending });
@@ -142,6 +143,69 @@ describe('authStore', () => {
         state: { pendingRefresh: unknown };
       };
       expect(stored.state.pendingRefresh).toEqual(pending);
+    });
+
+    function storeRecord(pendingRefresh: unknown) {
+      localStorage.setItem(
+        AUTH_STORAGE_KEY,
+        JSON.stringify({
+          state: { refreshToken: 'ref-1', user: doctor, pendingRefresh },
+          version: 1,
+        }),
+      );
+    }
+
+    it('keeps the list of secrets and when the last one was sent', () => {
+      const stored = {
+        refreshToken: 'ref-1',
+        secrets: ['a'.repeat(43), 'b'.repeat(43)],
+        lastSentAt: 5,
+      };
+      storeRecord(stored);
+      expect(readStoredSession()?.pendingRefresh).toEqual(stored);
+    });
+
+    it('reads a record that holds one secret as a list of one, sent a long time ago', () => {
+      storeRecord({ refreshToken: 'ref-1', secret: 'o'.repeat(43) });
+      expect(readStoredSession()?.pendingRefresh).toEqual({
+        refreshToken: 'ref-1',
+        secrets: ['o'.repeat(43)],
+        lastSentAt: 0,
+      });
+    });
+
+    it('reads a record that holds one secret as a list of one when the store starts', async () => {
+      storeRecord({ refreshToken: 'ref-1', secret: 'o'.repeat(43) });
+      vi.resetModules();
+      const fresh = await import('./authStore');
+      expect(fresh.useAuthStore.getState().refreshToken).toBe('ref-1');
+      expect(fresh.useAuthStore.getState().pendingRefresh).toEqual({
+        refreshToken: 'ref-1',
+        secrets: ['o'.repeat(43)],
+        lastSentAt: 0,
+      });
+    });
+
+    it('keeps the newest 16 of a longer list', () => {
+      const secrets = Array.from({ length: 20 }, (_, i) => String(i).padStart(43, 'x'));
+      storeRecord({ refreshToken: 'ref-1', secrets, lastSentAt: 1 });
+      expect(readStoredSession()?.pendingRefresh?.secrets).toEqual(secrets.slice(4));
+    });
+
+    it('reads a missing time as long ago', () => {
+      storeRecord({ refreshToken: 'ref-1', secrets: ['a'.repeat(43)] });
+      expect(readStoredSession()?.pendingRefresh?.lastSentAt).toBe(0);
+    });
+
+    it.each([
+      ['an empty list', { refreshToken: 'ref-1', secrets: [], lastSentAt: 0 }],
+      ['a list of numbers', { refreshToken: 'ref-1', secrets: [1, 2], lastSentAt: 0 }],
+      ['no token', { secrets: ['a'.repeat(43)], lastSentAt: 0 }],
+      ['no secret at all', { refreshToken: 'ref-1' }],
+      ['a string', 'secret'],
+    ])('reads %s as no record', (_name, record) => {
+      storeRecord(record);
+      expect(readStoredSession()?.pendingRefresh).toBeNull();
     });
 
     it.each([
@@ -163,8 +227,8 @@ describe('authStore', () => {
 });
 
 describe('a write outside the refresh lock', () => {
-  const memoryPending = { refreshToken: 'T0', secret: 'a'.repeat(43) };
-  const storedPending = { refreshToken: 'T1', secret: 'b'.repeat(43) };
+  const memoryPending = { refreshToken: 'T0', secrets: ['a'.repeat(43)], lastSentAt: 0 };
+  const storedPending = { refreshToken: 'T1', secrets: ['b'.repeat(43)], lastSentAt: 0 };
 
   /** What another tab wrote: a rotated token and its pending record. */
   function writeAsOtherTab(user = doctor, refreshToken: string | null = 'T1') {
@@ -369,7 +433,7 @@ describe('a sign-out the server drove', () => {
   });
 
   it('ends the session in this tab only when it is the last attempt', () => {
-    const pending = { refreshToken: 'T9', secret: 'p'.repeat(43) };
+    const pending = { refreshToken: 'T9', secrets: ['p'.repeat(43)], lastSentAt: 0 };
     startAs('T0');
     const raw = writeRaw({ refreshToken: 'T9', user: doctor, pendingRefresh: pending });
 
@@ -410,7 +474,7 @@ describe('a sign-out the server drove', () => {
   describe.each(sessionActions)(
     '%s with the same user stored under another token',
     (_name, flag, act) => {
-      const pending = { refreshToken: 'T9', secret: 'p'.repeat(43) };
+      const pending = { refreshToken: 'T9', secrets: ['p'.repeat(43)], lastSentAt: 0 };
 
       function storeNewer() {
         startAs('T0');

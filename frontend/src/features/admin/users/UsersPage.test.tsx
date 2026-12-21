@@ -1,10 +1,12 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AdminUserDto } from '@/api/types';
+import i18n, { setLanguage } from '@/i18n';
 import { useAuthStore } from '@/features/auth/authStore';
 import { admin, adminUser, listedDoctor, page, secondAdmin, tokens } from '@/test/fixtures';
+import { BUNDLES } from '@/test/bundles';
 import { findModal } from '@/test/modal';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
@@ -609,4 +611,43 @@ describe('UsersPage lock, unlock, reset', () => {
       'Change your own password from the account menu instead.',
     );
   });
+});
+
+describe('UsersPage when the session refresh is held back', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it.each(['vi', 'ja'] as const)(
+    'shows the deferred line in %s as the error of the action, and keeps the session',
+    async (language) => {
+      const user = userEvent.setup();
+      const b = usersBackend([adminUser(), listedDoctor]);
+      renderUsers();
+      const row = await rowOf('doctor');
+      await user.click(within(row).getByRole('button', { name: 'Lock' }));
+      const confirm = await findModal('Lock doctor?');
+      // After a reload only the refresh token is known, and the refreshes sent so far for it have
+      // got no reply: the next one has to wait.
+      useAuthStore.setState({
+        accessToken: null,
+        pendingRefresh: {
+          refreshToken: 'ref',
+          secrets: Array.from({ length: 6 }, (_, i) => String(i).padStart(43, 'a')),
+          lastSentAt: Date.now(),
+        },
+      });
+      await setLanguage(language);
+      const messages = BUNDLES[language];
+
+      await user.click(
+        within(confirm).getByRole('button', { name: messages.admin.users.actions.lock }),
+      );
+
+      expect(await screen.findByText(messages.auth.refreshDeferred)).toBeInTheDocument();
+      expect(b.bodies).toEqual([]);
+      expect(useAuthStore.getState().refreshToken).toBe('ref');
+      expect(useAuthStore.getState().sessionExpired).toBe(false);
+    },
+  );
 });

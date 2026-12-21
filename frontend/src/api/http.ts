@@ -7,9 +7,11 @@ import {
   useAuthStore,
   type RefusedSession,
 } from '@/features/auth/authStore';
+import i18n from '@/i18n';
 import { isPasswordChangeRequired, isSessionRevoked, parseBlobBody } from './problem';
 import { newRecoverySecret } from './recoverySecret';
 import { withRefreshLock } from './refreshLock';
+import { appendSecret, nextAllowedSend } from './refreshSpacing';
 import type { RefreshRequest, TokenResponse } from './types';
 
 export const API_BASE = '/api/v1';
@@ -35,6 +37,18 @@ export class SessionExpiredError extends Error {
     super('Session expired', { cause });
     this.name = 'SessionExpiredError';
     this.session = session;
+  }
+}
+
+/**
+ * Thrown when a refresh is not sent because the last one for the same token left too recently.
+ * The session is kept: the next request, once the gap has passed, refreshes as usual. The message
+ * is the line to show, in the language of the moment it is thrown.
+ */
+export class RefreshDeferredError extends Error {
+  constructor() {
+    super(i18n.t('auth.refreshDeferred'));
+    this.name = 'RefreshDeferredError';
   }
 }
 
@@ -83,13 +97,28 @@ function doRefresh(flight: Flight): Promise<string | typeof TAKEN_UP> {
     const isCurrentSession = () => useAuthStore.getState().refreshToken === refreshToken;
     const body: RefreshRequest = { refreshToken };
     if (recovery) {
-      // The secret of an earlier request for this same token whose reply never arrived proves
-      // this is the same client asking again. A new one is kept for this request before it
-      // leaves, so that if this reply is lost as well, the next attempt can use it.
-      const earlier = useAuthStore.getState().pendingRefresh;
-      if (earlier?.refreshToken === refreshToken) body.recoverySecret = earlier.secret;
+      // The secrets of earlier requests for this same token whose replies never arrived prove this
+      // is the same client asking again. A new one is kept for this request before it leaves, so
+      // that if this reply is lost as well, the next attempt can use it. A record kept for another
+      // token is not this one's, and is replaced.
+      const kept = useAuthStore.getState().pendingRefresh;
+      const earlier = kept?.refreshToken === refreshToken ? kept : null;
+      const unconfirmed = earlier?.secrets ?? [];
+      const now = Date.now();
+      // Too soon after the last send: nothing is sent, and the secret drawn above is dropped
+      // unused, so the record stays as it is.
+      if (earlier && nextAllowedSend(now, earlier.lastSentAt, unconfirmed.length) > now) {
+        throw new RefreshDeferredError();
+      }
+      if (unconfirmed.length > 0) body.recoverySecrets = unconfirmed;
       body.recoveryHash = recovery.hash;
-      useAuthStore.setState({ pendingRefresh: { refreshToken, secret: recovery.secret } });
+      useAuthStore.setState({
+        pendingRefresh: {
+          refreshToken,
+          secrets: appendSecret(unconfirmed, recovery.secret),
+          lastSentAt: now,
+        },
+      });
     }
     // Requests that ask for a refresh from now on join this one under the token it sends.
     flight.refreshToken = refreshToken;
@@ -234,8 +263,9 @@ http.interceptors.request.use(async (config) => {
   // After a reload only the refresh token is known: renew before sending, instead of
   // spending a guaranteed 401 round-trip.
   const token = await getValidAccessToken().catch((error: unknown) => {
-    // The session is over: sending the request without a token would only start another refresh.
-    if (error instanceof SessionExpiredError) throw error;
+    // The session is over, or the refresh was held back: sending the request without a token would
+    // only start another refresh.
+    if (error instanceof SessionExpiredError || error instanceof RefreshDeferredError) throw error;
     return null;
   });
   if (userId !== null && sessionInMemory().userId !== userId) {

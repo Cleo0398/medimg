@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
+import { SECRET_LIST_LIMIT } from '@/api/refreshSpacing';
 import type { Role, TokenResponse, UserDto } from '@/api/types';
 
 /**
@@ -11,8 +12,10 @@ import type { Role, TokenResponse, UserDto } from '@/api/types';
  *   refresh token before the first API call (see `api/http.ts`).
  * - `refreshToken` (7 days, rotated on every refresh) and `user` are persisted to
  *   localStorage so the session survives reloads and new tabs.
- * - `pendingRefresh` (persisted) is the secret of the refresh request that left last: if its reply
- *   never arrives, the next refresh proves with it that the same client is asking again.
+ * - `pendingRefresh` (persisted) lists the secrets of the refresh requests for the current token
+ *   whose reply has not been stored, and when the last one left: if a reply never arrives, the next
+ *   refresh proves with them that the same client is asking again, and waits out the gap that the
+ *   number of unanswered sends calls for (see `api/refreshSpacing.ts`).
  * - `sessionExpired`, `sessionRevoked`, `signedOutElsewhere` and `passwordChangedSignIn` (memory
  *   only) tell the login page why the user was sent back to it.
  * - Tabs share the persisted part: a rotated refresh token, a sign-out or another user's sign-in
@@ -27,10 +30,12 @@ import type { Role, TokenResponse, UserDto } from '@/api/types';
  *   session alone (see `endServerSession`).
  */
 export interface PendingRefresh {
-  /** The refresh token the request was sent with. */
+  /** The refresh token the requests were sent with. */
   refreshToken: string;
-  /** The recovery secret whose hash that request carried. */
-  secret: string;
+  /** The recovery secrets whose hashes those requests carried, oldest first. */
+  secrets: string[];
+  /** When the last of those requests was sent, in milliseconds since the epoch. */
+  lastSentAt: number;
 }
 
 /** The session a request was about: the token that was sent and the user it belonged to. */
@@ -187,6 +192,17 @@ export const useAuthStore = create<AuthState>()(
         user: state.user,
         pendingRefresh: state.pendingRefresh,
       }),
+      // The pending record is read the way another tab's is, so one written by an older release
+      // is a list of one here too.
+      merge: (persisted, current) => {
+        const stored = (persisted ?? {}) as Partial<StoredSession>;
+        return {
+          ...current,
+          refreshToken: stored.refreshToken ?? null,
+          user: stored.user ?? null,
+          pendingRefresh: parsePendingRefresh(stored.pendingRefresh),
+        };
+      },
     },
   ),
 );
@@ -198,12 +214,26 @@ export interface StoredSession {
   pendingRefresh: PendingRefresh | null;
 }
 
+/**
+ * A record as storage holds it. One written before the list existed holds a single `secret` and
+ * counts as a list of one, sent long ago.
+ */
 function parsePendingRefresh(value: unknown): PendingRefresh | null {
   if (!value || typeof value !== 'object') return null;
-  const { refreshToken, secret } = value as Partial<PendingRefresh>;
-  return typeof refreshToken === 'string' && typeof secret === 'string'
-    ? { refreshToken, secret }
-    : null;
+  const { refreshToken, secrets, secret, lastSentAt } = value as {
+    refreshToken?: unknown;
+    secrets?: unknown;
+    secret?: unknown;
+    lastSentAt?: unknown;
+  };
+  if (typeof refreshToken !== 'string') return null;
+  const list = Array.isArray(secrets) ? secrets : [secret];
+  if (list.length === 0 || !list.every((item) => typeof item === 'string')) return null;
+  return {
+    refreshToken,
+    secrets: list.slice(-SECRET_LIST_LIMIT),
+    lastSentAt: typeof lastSentAt === 'number' && Number.isFinite(lastSentAt) ? lastSentAt : 0,
+  };
 }
 
 function parseStoredSession(raw: string | null): StoredSession | undefined {

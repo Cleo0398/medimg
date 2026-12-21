@@ -57,8 +57,11 @@ export interface RefreshRequest {
   refreshToken: string;
   /** SHA-256 (lower-case hex) of the secret that a later retry of this request will send. */
   recoveryHash?: string;
-  /** The secret whose hash an earlier request for the same token carried. */
-  recoverySecret?: string;
+  /**
+   * The secrets whose hashes earlier requests for the same token carried, oldest first, at most
+   * 16. Left out when there are none.
+   */
+  recoverySecrets?: string[];
 }
 
 export interface TokenResponse {
