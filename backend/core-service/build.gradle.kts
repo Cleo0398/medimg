@@ -18,10 +18,10 @@ repositories {
     mavenCentral()
 }
 
-val awsSdkVersion = "2.60.0"
-val springdocVersion = "3.2.1"
+val awsSdkVersion = "2.61.3"
+val springdocVersion = "3.3.0"
 val archunitVersion = "1.5.1"
-val openHtmlToPdfVersion = "1.2.4"
+val openHtmlToPdfVersion = "1.2.8"
 
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
