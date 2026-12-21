@@ -59,7 +59,8 @@ class ReportController {
     /** {@code keyImages}, when given, lists every key image once, in the new order; {@code rowVersion} as last read. */
     record UpdateRequest(@Size(max = 2000) String clinicalInfo, @Size(max = 4000) String technique,
                          @Size(max = 10_000) String findingsText, @Size(max = 4000) String impression,
-                         @Size(max = 6, groups = ListSize.class) List<@Valid KeyImageRequest> keyImages, @NotNull Long rowVersion) {
+                         @Size(max = 6, groups = ListSize.class) List<@NotNull @Valid KeyImageRequest> keyImages,
+                         @NotNull Long rowVersion) {
     }
 
     record InitKeyImageRequest(@NotBlank String contentType, @Positive long size, @Size(max = 200) String caption) {

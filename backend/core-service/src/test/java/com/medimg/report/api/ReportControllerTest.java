@@ -63,6 +63,14 @@ class ReportControllerTest {
     }
 
     @Test
+    void aNullKeyImageIsRefused() throws Exception {
+        update("{\"rowVersion\":1,\"keyImages\":[null]}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("keyImages[0]"));
+        verifyNoInteractions(reports);
+    }
+
+    @Test
     void validRequestsReachTheService() throws Exception {
         update("{\"rowVersion\":1,\"impression\":\"ok\"}").andExpect(status().isOk());
         update("{\"rowVersion\":1,\"keyImages\":[{\"id\":\"" + UUID.randomUUID() + "\",\"caption\":\"c\"}]}")

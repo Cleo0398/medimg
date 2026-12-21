@@ -108,6 +108,31 @@ class ImagingControllerTest {
     }
 
     @Test
+    void aNullFileIsRefused() throws Exception {
+        init("{\"patientId\":\"" + PATIENT + "\",\"files\":[null]}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("files[0]"));
+        verifyNoInteractions(uploads);
+    }
+
+    @Test
+    void aNullCompletedFileIsRefused() throws Exception {
+        complete("{\"files\":[null]}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("files[0]"));
+        verifyNoInteractions(uploads);
+    }
+
+    @Test
+    void nullPartsAreRefusedWithOneError() throws Exception {
+        complete("{\"files\":[{\"fileId\":\"" + UPLOAD + "\",\"parts\":[null,null,null]}]}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.length()").value(1))
+                .andExpect(jsonPath("$.errors[0].field").value("files[0].parts"));
+        verifyNoInteractions(uploads);
+    }
+
+    @Test
     void validRequestsReachTheService() throws Exception {
         init("{\"patientId\":\"" + PATIENT + "\",\"files\":[" + FILE + "],\"sliceSpacingMm\":[0.7,0.7,2.5]}")
                 .andExpect(status().isCreated());

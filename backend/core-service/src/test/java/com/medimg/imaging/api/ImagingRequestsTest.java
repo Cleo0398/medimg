@@ -110,6 +110,25 @@ class ImagingRequestsTest {
     }
 
     @Test
+    void nullElementsAreRefused() {
+        var id = UUID.randomUUID();
+
+        assertThat(paths(check(new InitRequest(id, Arrays.asList((FileRequest) null), null, null, null))))
+                .containsExactly("files[0].<list element>");
+        assertThat(paths(check(new CompleteRequest(Arrays.asList((CompletedFileRequest) null)))))
+                .containsExactly("files[0].<list element>");
+    }
+
+    @Test
+    void nullPartsGiveOneErrorOnTheList() {
+        var parts = Arrays.asList((PartRequest) null, null, null, null, null);
+        var violations = check(new CompleteRequest(List.of(new CompletedFileRequest(UUID.randomUUID(), parts))));
+
+        assertThat(violations).hasSize(1);
+        assertThat(paths(violations)).containsExactly("files[0].parts");
+    }
+
+    @Test
     void validRequestsHaveNoViolation() {
         var id = UUID.randomUUID();
 

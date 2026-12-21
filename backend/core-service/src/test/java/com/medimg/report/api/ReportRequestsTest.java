@@ -2,6 +2,7 @@ package com.medimg.report.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -44,6 +45,12 @@ class ReportRequestsTest {
         var request = update("x".repeat(4001), List.of(new KeyImageRequest(null, null)));
 
         assertThat(paths(request)).containsExactlyInAnyOrder("impression", "keyImages[0].id");
+    }
+
+    @Test
+    void nullKeyImagesAreRefused() {
+        assertThat(paths(update("ok", Arrays.asList((KeyImageRequest) null))))
+                .containsExactly("keyImages[0].<list element>");
     }
 
     @Test

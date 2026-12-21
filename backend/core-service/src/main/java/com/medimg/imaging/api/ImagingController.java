@@ -26,6 +26,7 @@ import com.medimg.shared.security.AccessPolicy;
 import com.medimg.shared.storage.ObjectStoragePort.UploadedPart;
 import com.medimg.shared.web.ListSizeFirst;
 import com.medimg.shared.web.ListSizeFirst.ListSize;
+import com.medimg.shared.web.NoNullElements;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -50,19 +51,23 @@ class ImagingController {
      * One file per upload: a 2D image (PNG, JPEG, DICOM), a ZIP (DICOM series or PNG/JPEG slices) or a NIfTI volume.
      * {@code sliceSpacingMm} ({@code [x, y, z]}) is the voxel spacing of a ZIP of slices; 1 mm is assumed without it.
      */
-    record InitRequest(@NotNull UUID patientId, @NotNull @Size(min = 1, max = 1, groups = ListSize.class) List<@Valid FileRequest> files,
+    record InitRequest(@NotNull UUID patientId,
+                       @NotNull @Size(min = 1, max = 1, groups = ListSize.class) List<@NotNull @Valid FileRequest> files,
                        @Size(max = 10) String modalityHint, @Size(max = 30) String bodyPartHint,
-                       @Size(min = 3, max = 3, groups = ListSize.class) List<@NotNull @DecimalMin("0.01") @DecimalMax("20") Double> sliceSpacingMm) {
+                       @Size(min = 3, max = 3, groups = ListSize.class)
+                       List<@NotNull @DecimalMin("0.01") @DecimalMax("20") Double> sliceSpacingMm) {
     }
 
     record PartRequest(@Positive int partNumber, @NotBlank @Size(max = 100) String etag) {
     }
 
-    record CompletedFileRequest(@NotNull UUID fileId, @NotEmpty @Size(max = 10_000, groups = ListSize.class) List<@Valid PartRequest> parts) {
+    record CompletedFileRequest(@NotNull UUID fileId,
+                                @NotEmpty @NoNullElements @Size(max = 10_000, groups = ListSize.class)
+                                List<@Valid PartRequest> parts) {
     }
 
     /** The parts of each file uploaded in parts, with the ETag returned for each; omitted when there is none. */
-    record CompleteRequest(@NotNull @Size(max = 1, groups = ListSize.class) List<@Valid CompletedFileRequest> files) {
+    record CompleteRequest(@NotNull @Size(max = 1, groups = ListSize.class) List<@NotNull @Valid CompletedFileRequest> files) {
     }
 
     private final UploadService uploads;
