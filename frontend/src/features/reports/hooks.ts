@@ -142,29 +142,49 @@ export class KeyImageTooLargeError extends Error {
   }
 }
 
-/** init → presigned PUT of the PNG (exactly the declared size) → complete → report read again. */
+/**
+ * init → presigned PUT of the PNG (exactly the declared size) → complete → report read again.
+ * Each step is a request of its own, so once `signal` aborts (the tab no longer holds the user
+ * that started this) the chain stops before the next one is sent.
+ */
 export async function uploadKeyImage(
   queryClient: QueryClient,
   reportId: Uuid,
   png: Blob,
   caption: string,
+  signal: AbortSignal,
 ): Promise<ReportDto> {
+  signal.throwIfAborted();
   if (png.size > KEY_IMAGE_MAX_BYTES) throw new KeyImageTooLargeError();
   const init = await reportsApi.initKeyImage(reportId, {
     contentType: 'image/png',
     size: png.size,
     ...(caption ? { caption } : {}),
   });
-  await putToPresignedUrl(init.putUrl, png, 'image/png');
+  signal.throwIfAborted();
+  await putToPresignedUrl(init.putUrl, png, 'image/png', undefined, signal);
+  signal.throwIfAborted();
   await reportsApi.completeKeyImage(reportId, init.imageId);
-  return reloadReport(queryClient, reportId);
+  signal.throwIfAborted();
+  const saved = await reloadReport(queryClient, reportId);
+  signal.throwIfAborted();
+  return saved;
 }
 
 export function useAddKeyImage() {
   const queryClient = useQueryClient();
   return useMutation({
     scope: REPORT_SCOPE,
-    mutationFn: ({ reportId, png, caption }: { reportId: Uuid; png: Blob; caption: string }) =>
-      uploadKeyImage(queryClient, reportId, png, caption),
+    mutationFn: ({
+      reportId,
+      png,
+      caption,
+      signal,
+    }: {
+      reportId: Uuid;
+      png: Blob;
+      caption: string;
+      signal: AbortSignal;
+    }) => uploadKeyImage(queryClient, reportId, png, caption, signal),
   });
 }
