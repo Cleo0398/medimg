@@ -304,6 +304,32 @@ describe('a request made while nobody is signed in', () => {
   });
 });
 
+describe('a request made when only a refresh token is known', () => {
+  it('is renewed and sent again after its 401, as before', async () => {
+    useAuthStore.getState().setSession(tokens('old', 'R0'));
+    useAuthStore.setState({ accessToken: null });
+    const seen: Array<string | null> = [];
+    let refreshes = 0;
+    server.use(
+      mock.get(`${API}/patients/:id`, ({ request }) => {
+        seen.push(request.headers.get('Authorization'));
+        return seen.length === 1
+          ? HttpResponse.json({ status: 401 }, { status: 401 })
+          : HttpResponse.json(patient);
+      }),
+      mock.post(`${API}/auth/refresh`, () => {
+        refreshes += 1;
+        return HttpResponse.json(tokens(`acc-${refreshes}`, `R${refreshes}`));
+      }),
+    );
+
+    await expect(patientsApi.get(patient.id)).resolves.toEqual(patient);
+
+    expect(seen).toEqual(['Bearer acc-1', 'Bearer acc-2']);
+    expect(refreshes).toBe(2);
+  });
+});
+
 describe('a request made as one user', () => {
   /** Another user takes over this tab: the first one logs out and an admin signs in. */
   function adminTakesOver() {
