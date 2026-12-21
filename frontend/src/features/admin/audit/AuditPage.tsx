@@ -24,6 +24,7 @@ import { auditApi } from '@/api/endpoints';
 import { errorMessage } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { AuditEntryDto, AuditOutcome, AuditQuery } from '@/api/types';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { bytesToGb } from '../resources/resources';
 import { checkRange, parseDay, toDay } from '@/shared/lib/dateRange';
@@ -41,6 +42,9 @@ import {
   workerSettingsChanges,
   type SettingsChangeField,
 } from './auditFilters';
+
+/** What an export is bound to: the user who started it, and the end of that binding. */
+type ExportOwner = ReturnType<typeof sameUserSignal>;
 
 interface FilterForm {
   period: [Dayjs | null, Dayjs | null] | null;
@@ -171,17 +175,25 @@ export default function AuditPage() {
     placeholderData: keepPreviousData,
   });
 
+  // The file is saved, and the result shown, only for the user who asked for it.
   const exportCsv = useMutation({
-    mutationFn: () => auditApi.exportCsv(filters),
+    mutationFn: async ({ signal }: ExportOwner) => {
+      const exported = await auditApi.exportCsv(filters);
+      signal.throwIfAborted();
+      return exported;
+    },
     onSuccess: ({ blob, fileName }) => {
       const name = fileName ?? `audit-${filters.from}-${filters.to}.csv`;
       downloadBlob(blob, name);
       void message.success(t('admin.audit.exported', { name }));
     },
-    onError: (error) =>
+    onError: (error, { signal }) => {
+      if (signal.aborted) return;
       void message.error(
         `${t('admin.audit.exportFailed')}: ${errorMessage(error, t('common.unexpectedError'))}`,
-      ),
+      );
+    },
+    onSettled: (_data, _error, { release }) => release(),
   });
 
   const apply = (values: FilterForm) => {
@@ -267,7 +279,7 @@ export default function AuditPage() {
         <Button
           icon={<DownloadOutlined aria-hidden />}
           loading={exportCsv.isPending}
-          onClick={() => exportCsv.mutate()}
+          onClick={() => exportCsv.mutate(sameUserSignal())}
         >
           {t('admin.audit.export')}
         </Button>
