@@ -72,6 +72,8 @@ describe('glossary', () => {
 
     it.each([
       ['findingLabels.Lung Lesion', 'source', 'only inside 陳旧性肺病変'],
+      ['findingLabels.Mass', 'source', 'found on Tokyo Medical and Dental University'],
+      ['findingLabels.Mass', 'source', 'only inside 横隔膜の腫瘤影'],
       ['findingLabels.Lung Lesion', 'koSource', 'without the space'],
       ['findingLabels.Fibrosis', 'koSource', 'only inside 특발폐섬유증'],
       ['viewer.mpr.views.sagittal', 'koSource', 'Korean Wikipedia'],

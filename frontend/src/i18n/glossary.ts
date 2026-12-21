@@ -133,7 +133,7 @@ export const FINDING_LABELS: readonly GlossaryEntry[] = [
     ja: '腫瘤影',
     ko: '종괴',
     koSource: `found on ${K1}`,
-    source: `found on ${J1}`,
+    source: `found on ${J2}; ${J1} has it only inside 横隔膜の腫瘤影`,
   },
   {
     key: 'findingLabels.Hernia',
