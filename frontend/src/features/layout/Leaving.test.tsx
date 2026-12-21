@@ -1,0 +1,347 @@
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { useAuthStore } from '@/features/auth/authStore';
+import { setLanguage } from '@/i18n';
+import { finalReport, report, tokens } from '@/test/fixtures';
+import {
+  gate,
+  goToCases,
+  logoutButton,
+  LONG,
+  openApp,
+  otherDoctor,
+  SAVE_WAIT,
+  serveApp,
+  settle,
+  signedOut,
+  STAY,
+  TITLE,
+  typeImpression,
+} from '@/test/leavingApp';
+
+const LEAVE_PAGE = 'Leave anyway';
+const BODY =
+  'Go back to the draft to try again or copy the text. If you leave this draft now, the latest changes may be lost.';
+
+const onCases = () => screen.queryByText('The cases page');
+const messageShown = () =>
+  document.querySelector('.ant-message-notice:not(.ant-message-fade-leave)');
+
+describe('Leaving a draft whose save does not work', () => {
+  beforeEach(async () => {
+    await setLanguage('en');
+  });
+  afterEach(() => {
+    act(() => useAuthStore.getState().clear());
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  describe('every way out', () => {
+    it('asks when a link is followed and the save is refused, and keeps the text', async () => {
+      const user = userEvent.setup();
+      const seen = serveApp({ answers: [500] });
+      const { router } = openApp();
+      const impression = await typeImpression('Not saved.');
+
+      await goToCases(user);
+
+      expect(await screen.findByText(TITLE)).toBeInTheDocument();
+      expect(screen.getByText(BODY)).toBeInTheDocument();
+      expect(onCases()).not.toBeInTheDocument();
+      expect(router.state.location.pathname).toMatch(/\/report$/);
+      expect(impression).toHaveValue('Not saved.');
+      expect(seen.events).toEqual(['PUT']);
+      expect(screen.getByRole('button', { name: STAY })).toHaveFocus();
+    });
+
+    it('asks at once, with no request, when a conflict is already shown', async () => {
+      const user = userEvent.setup();
+      const seen = serveApp({ answers: [409] });
+      openApp();
+      await typeImpression('Out of date.');
+      await screen.findByText('This draft was changed elsewhere', undefined, SAVE_WAIT);
+
+      await goToCases(user);
+
+      expect(await screen.findByText(TITLE)).toBeInTheDocument();
+      expect(seen.events).toEqual(['PUT']);
+    });
+
+    it('asks from the account menu', async () => {
+      const user = userEvent.setup();
+      serveApp({ answers: [500] });
+      openApp();
+      await typeImpression('From the menu.');
+
+      await user.click(screen.getByRole('button', { name: 'Account menu' }));
+      await user.click(await screen.findByRole('menuitem', { name: /Change password/ }));
+
+      expect(await screen.findByText(TITLE)).toBeInTheDocument();
+      expect(screen.queryByText('The password page')).not.toBeInTheDocument();
+    });
+
+    it('asks on the browser Back, and Back to the draft keeps the address', async () => {
+      const user = userEvent.setup();
+      serveApp({ answers: [500] });
+      const { router } = openApp({ earlierPage: true });
+      const impression = await typeImpression('Back is held.');
+
+      await act(() => router.navigate(-1));
+      expect(await screen.findByText(TITLE)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: STAY }));
+
+      await waitFor(() => expect(screen.queryByText(TITLE)).not.toBeInTheDocument());
+      expect(router.state.location.pathname).toMatch(/\/report$/);
+      expect(impression).toHaveValue('Back is held.');
+    });
+
+    it('asks when another version is chosen in the list', async () => {
+      const user = userEvent.setup();
+      const seen = serveApp({
+        answers: [500],
+        initial: report({ version: 2 }),
+        others: [finalReport({ id: 'rep-0', version: 1 })],
+      });
+      openApp();
+      const impression = await typeImpression('Second version.');
+
+      await user.click(await screen.findByRole('button', { name: /Version 1|Signed/ }));
+
+      expect(await screen.findByText(TITLE)).toBeInTheDocument();
+      expect(screen.getByText(BODY)).toBeInTheDocument();
+      expect(impression).toHaveValue('Second version.');
+      expect(seen.events).toEqual(['PUT']);
+    });
+
+    it('asks when a caption save that was in flight fails', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const image = { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/k1.png' };
+      const seen = serveApp({
+        initial: report({ keyImages: [image] }),
+        answers: [500],
+        holds: [hold.opened],
+      });
+      openApp();
+      const caption = await screen.findByLabelText('Caption of key image 1');
+      await user.clear(caption);
+      await user.type(caption, 'New caption{Enter}');
+      await waitFor(() => expect(seen.puts).toHaveLength(1));
+
+      await goToCases(user);
+      hold.open();
+
+      expect(await screen.findByText(TITLE)).toBeInTheDocument();
+      expect(onCases()).not.toBeInTheDocument();
+    });
+  });
+
+  describe('when the save works', () => {
+    it('saves first and opens the page afterwards, with no question', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const seen = serveApp({ holds: [hold.opened] });
+      openApp();
+      await typeImpression('Saved, then gone.');
+
+      await goToCases(user);
+      await waitFor(() => expect(seen.puts).toHaveLength(1));
+      expect(onCases()).not.toBeInTheDocument();
+      hold.open();
+
+      expect(await screen.findByText('The cases page')).toBeInTheDocument();
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      expect(seen.puts[0]?.body.impression).toBe('Saved, then gone.');
+      expect(seen.events).toEqual(['PUT']);
+    });
+
+    it('opens the page at once, with no request, when nothing is unsaved', async () => {
+      const user = userEvent.setup();
+      const seen = serveApp();
+      openApp();
+      await screen.findByLabelText('Impression');
+
+      await goToCases(user);
+
+      expect(await screen.findByText('The cases page')).toBeInTheDocument();
+      expect(seen.events).toEqual([]);
+      expect(messageShown()).toBeNull();
+    });
+
+    it('shows no sign for a quick save and "Saving…" at the top for a slow one', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      serveApp({ holds: [hold.opened] });
+      openApp();
+      await typeImpression('Slow save.');
+
+      await goToCases(user);
+      expect(messageShown()).toBeNull();
+      await waitFor(() => expect(messageShown()).not.toBeNull(), { timeout: 2000 });
+      expect(messageShown()).toHaveTextContent('Saving…');
+
+      hold.open();
+      await screen.findByText('The cases page');
+      await waitFor(() => expect(messageShown()).toBeNull());
+    });
+  });
+
+  describe('the question', () => {
+    it(
+      'opens after 5 s of a slow save, and the page opens when the save then succeeds',
+      async () => {
+        const user = userEvent.setup();
+        const hold = gate();
+        const seen = serveApp({ holds: [hold.opened] });
+        openApp();
+        await typeImpression('Slow line.');
+
+        await goToCases(user);
+        expect(await screen.findByText(TITLE, undefined, { timeout: 8000 })).toBeInTheDocument();
+        expect(seen.events).toEqual(['PUT']);
+        hold.open();
+
+        expect(await screen.findByText('The cases page')).toBeInTheDocument();
+        expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      },
+      LONG,
+    );
+
+    it(
+      'never opens the page for a save that arrives after going back to the draft',
+      async () => {
+        const user = userEvent.setup();
+        const hold = gate();
+        serveApp({ holds: [hold.opened] });
+        openApp();
+        await typeImpression('Late line.');
+        await goToCases(user);
+        await screen.findByText(TITLE, undefined, { timeout: 8000 });
+
+        await user.click(screen.getByRole('button', { name: STAY }));
+        hold.open();
+        await settle();
+
+        expect(onCases()).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Impression')).toHaveValue('Late line.');
+      },
+      LONG,
+    );
+
+    it('leaves anyway, tries the save once more, and says nothing when that fails', async () => {
+      const user = userEvent.setup();
+      const seen = serveApp({ answers: [500, 500] });
+      openApp();
+      await typeImpression('Dropped.');
+      await goToCases(user);
+      await screen.findByText(TITLE);
+
+      await user.click(screen.getByRole('button', { name: LEAVE_PAGE }));
+
+      expect(await screen.findByText('The cases page')).toBeInTheDocument();
+      await waitFor(() => expect(seen.puts).toHaveLength(2));
+      await settle();
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      expect(document.querySelector('.ant-message-notice-error')).toBeNull();
+    });
+  });
+
+  describe('with a log-out', () => {
+    it('lets a log-out take over a held page change, with one question', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const seen = serveApp({ answers: [500], holds: [hold.opened] });
+      openApp();
+      await typeImpression('Both.');
+      await goToCases(user);
+      await waitFor(() => expect(seen.puts).toHaveLength(1));
+
+      await user.click(logoutButton());
+      hold.open();
+
+      expect(await screen.findByText(TITLE)).toBeInTheDocument();
+      expect(screen.queryByText(LEAVE_PAGE)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Log out anyway' })).toBeInTheDocument();
+      expect(onCases()).not.toBeInTheDocument();
+    });
+
+    it('ignores a link while the log-out question is open', async () => {
+      const user = userEvent.setup();
+      serveApp({ answers: [500] });
+      openApp();
+      await typeImpression('Question first.');
+      fireEvent.click(logoutButton());
+      await screen.findByText(TITLE);
+
+      await goToCases(user);
+      await settle();
+
+      expect(onCases()).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Log out anyway' })).toBeInTheDocument();
+    });
+
+    it('ends on the sign-in page after "Log out anyway", with no second question', async () => {
+      const user = userEvent.setup();
+      serveApp({ answers: [500] });
+      openApp();
+      await typeImpression('Out.');
+      fireEvent.click(logoutButton());
+      await screen.findByText(TITLE);
+
+      await user.click(screen.getByRole('button', { name: 'Log out anyway' }));
+
+      await signedOut();
+      expect(screen.queryByRole('button', { name: LEAVE_PAGE })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('when another user takes over the tab', () => {
+    it('drops the page change with no question while the save runs', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const seen = serveApp({ holds: [hold.opened] });
+      openApp();
+      await typeImpression('Mine.');
+      await goToCases(user);
+      await waitFor(() => expect(seen.puts).toHaveLength(1));
+
+      act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
+      hold.open();
+      await settle();
+
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      expect(onCases()).not.toBeInTheDocument();
+      expect(seen.events).toEqual(['PUT']);
+    });
+
+    it('closes the question with no message and sends nothing for the new user', async () => {
+      const user = userEvent.setup();
+      const seen = serveApp({ answers: [500] });
+      openApp();
+      await typeImpression('Mine too.');
+      await goToCases(user);
+      await screen.findByText(TITLE);
+
+      act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
+
+      await waitFor(() => expect(screen.queryByText(TITLE)).not.toBeInTheDocument());
+      await settle();
+      expect(seen.events).toEqual(['PUT']);
+      expect(document.querySelector('.ant-message-notice-error')).toBeNull();
+    });
+  });
+
+  it('asks nothing when a forced password change replaces the layout', async () => {
+    const seen = serveApp({ answers: [500] });
+    openApp();
+    await typeImpression('Before the change.');
+
+    act(() => useAuthStore.getState().requirePasswordChange());
+
+    expect(await screen.findByText('The password page')).toBeInTheDocument();
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    expect(seen.events.filter((e) => e === 'logout')).toEqual([]);
+  });
+});

@@ -40,6 +40,7 @@ import type { Messages } from '@/i18n/locales/vi';
 import { NO_OVERRIDE, viewerTheme } from '@/app/viewerTheme';
 import { LanguageSwitch } from './LanguageSwitch';
 import { UnsavedDialog } from './UnsavedDialog';
+import { LeaveGuardContext } from '@/features/auth/leaveGuard';
 import { useLeaving } from './useLeaving';
 import { useWorkspaceStore } from './workspaceStore';
 
@@ -82,7 +83,7 @@ export default function AppLayout() {
   const user = useAuthStore((s) => s.user);
   // While a temporary password must be replaced, nothing else is offered.
   const mustChangePassword = useAuthStore(selectPasswordChangeRequired);
-  const { signOut, busy, spinning, asking, stay, leave } = useLeaving();
+  const { signOut, confirmLeave, busy, spinning, asking, stay, leave } = useLeaving();
   const logoutButton = useRef<HTMLButtonElement>(null);
   const nameId = useId();
   const can = useCan();
@@ -225,11 +226,18 @@ export default function AppLayout() {
                 </Space>
               </Layout.Header>
               {asking && (
-                <UnsavedDialog onStay={stay} onLeave={leave} returnFocusTo={logoutButton} />
+                <UnsavedDialog
+                  kind={asking}
+                  onStay={stay}
+                  onLeave={leave}
+                  returnFocusTo={logoutButton}
+                />
               )}
               <Layout.Content className="app-content">
                 <ErrorBoundary resetKey={location.pathname}>
-                  <Outlet />
+                  <LeaveGuardContext.Provider value={confirmLeave}>
+                    <Outlet />
+                  </LeaveGuardContext.Provider>
                 </ErrorBoundary>
               </Layout.Content>
             </Layout>

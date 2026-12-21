@@ -158,6 +158,10 @@ export const ko: Messages = {
       stay: '초안으로 돌아가기',
       leave: '그대로 로그아웃',
     },
+    leaveUnsaved: {
+      body: '초안으로 돌아가면 다시 시도하거나 내용을 복사할 수 있습니다. 지금 이 초안에서 나가면 최근 변경 내용이 사라질 수 있습니다.',
+      leave: '그대로 나가기',
+    },
     account: '계정 메뉴',
     changePassword: '비밀번호 변경',
     about: 'MedImg 소개',

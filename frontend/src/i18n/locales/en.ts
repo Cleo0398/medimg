@@ -158,6 +158,10 @@ export const en: Messages = {
       stay: 'Back to the draft',
       leave: 'Log out anyway',
     },
+    leaveUnsaved: {
+      body: 'Go back to the draft to try again or copy the text. If you leave this draft now, the latest changes may be lost.',
+      leave: 'Leave anyway',
+    },
     account: 'Account menu',
     changePassword: 'Change password',
     about: 'About',

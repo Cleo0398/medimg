@@ -8,10 +8,13 @@ import { useTranslation } from 'react-i18next';
  * the focus, and Escape does the same. A click outside decides nothing.
  */
 export function UnsavedDialog({
+  kind,
   onStay,
   onLeave,
   returnFocusTo,
 }: {
+  /** Logging out, or leaving the draft for another page or version. */
+  kind: 'logout' | 'page';
   onStay: () => void;
   onLeave: () => void;
   /** Where the focus goes when the control that opened the dialog is gone (the account menu). */
@@ -62,14 +65,14 @@ export function UnsavedDialog({
           dialog?.setAttribute('aria-describedby', bodyId);
         }}
       >
-        {t('header.logoutUnsaved.body')}
+        {t(kind === 'logout' ? 'header.logoutUnsaved.body' : 'header.leaveUnsaved.body')}
       </p>
       <div className="unsaved-dialog__actions">
         <Button type="primary" block ref={focusStay} onClick={onStay}>
           {t('header.logoutUnsaved.stay')}
         </Button>
         <Button danger block onClick={onLeave}>
-          {t('header.logoutUnsaved.leave')}
+          {t(kind === 'logout' ? 'header.logoutUnsaved.leave' : 'header.leaveUnsaved.leave')}
         </Button>
       </div>
     </Modal>

@@ -44,6 +44,7 @@ import {
 } from '@/api/types';
 import { useCan, useCurrentUserId } from '@/features/auth/permissions';
 import { sameUserSignal } from '@/features/auth/sameUser';
+import { useLeaveGuard } from '@/features/auth/leaveGuard';
 import { useStudyFindings } from '@/features/review/hooks';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
@@ -85,6 +86,7 @@ export default function ReportPage() {
   const { t } = useTranslation();
   const can = useCan();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const guard = useLeaveGuard();
 
   const study = useQuery({
     queryKey: queryKeys.studies.detail(studyId),
@@ -181,7 +183,7 @@ export default function ReportPage() {
             <VersionHistory
               reports={visible}
               selectedId={selected?.id ?? null}
-              onSelect={setSelectedId}
+              onSelect={(id) => guard(() => setSelectedId(id))}
             />
           </aside>
         </div>

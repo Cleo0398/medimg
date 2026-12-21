@@ -158,6 +158,10 @@ export const ja: Messages = {
       stay: '下書きに戻る',
       leave: 'このままログアウト',
     },
+    leaveUnsaved: {
+      body: '下書きに戻ると、再試行したり内容をコピーしたりできます。今この下書きから離れると、最新の変更が失われる可能性があります。',
+      leave: 'このまま離れる',
+    },
     account: 'アカウントメニュー',
     changePassword: 'パスワードを変更',
     about: 'MedImgについて',
