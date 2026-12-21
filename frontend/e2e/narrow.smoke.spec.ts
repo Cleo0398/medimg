@@ -866,6 +866,28 @@ for (const lang of LANGS) {
   });
 }
 
+const MONTH_HEADING = {
+  ja: /\d{4}年\s*\d{1,2}月/,
+  ko: /\d{4}년\s*\d{1,2}월/,
+} as const;
+
+for (const lang of ['ja', 'ko'] as const) {
+  test(`the date picker of the dashboard names the month in the language (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, { ...authApi, 'GET /api/v1/dashboard': dashboardBody() }, new Map());
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/dashboard');
+    await expect(page.locator('.stat-card')).toHaveCount(5);
+    await page.getByText(MESSAGES[lang].dashboard.range.custom, { exact: true }).click();
+    await page.getByRole('textbox').first().click();
+    await expect(
+      page.locator('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)'),
+    ).toBeVisible();
+    await expect(page.locator('.ant-picker-header-view').first()).toHaveText(MONTH_HEADING[lang]);
+  });
+}
+
 test('the sign-in page keeps Korean words whole at 320 px', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('medimg.lang', 'ko'));
   await page.goto('/login');
