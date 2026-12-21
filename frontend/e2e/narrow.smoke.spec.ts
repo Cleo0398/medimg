@@ -7,6 +7,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { syntheticChestXray } from './fixtures/png';
 import { isCjk, LANGS, MESSAGES, splitWords, type Lang } from './fixtures/languages';
+import { dashboardBody } from './fixtures/dashboard';
 import { DIMS, generateSyntheticStudy, LABELS, SPACING } from './fixtures/synthetic';
 
 test.use({ viewport: { width: 320, height: 720 } });
@@ -773,62 +774,16 @@ for (const lang of ['ja', 'ko'] as const) {
   });
 }
 
-/** A dashboard with a little of everything, so the cards, charts and tables are all drawn. */
-function dashboardBody() {
-  const days = ['2026-11-23', '2026-11-24', '2026-11-25'];
-  return {
-    from: days[0],
-    to: days[2],
-    zone: 'Asia/Ho_Chi_Minh',
-    totals: {
-      cases: 12,
-      studies: 15,
-      studiesByInputType: { IMAGE_2D: 9, NIFTI: 6 },
-      jobs: 1234,
-      jobsByStatus: { DONE: 1200, FAILED: 4, QUEUED: 30 },
-      reports: { draft: 2, final: 7 },
-    },
-    processing: {
-      perModel: [
-        {
-          modelCode: 'cxr-multilabel',
-          jobs: 1100,
-          avgMs: 2150,
-          p50Ms: 1800,
-          p95Ms: 5400,
-          avgInferenceMs: 640,
-        },
-        {
-          modelCode: 'ct-totalseg',
-          jobs: 134,
-          avgMs: 95_000,
-          p50Ms: 90_000,
-          p95Ms: 130_000,
-          avgInferenceMs: 71_000,
-        },
-      ],
-    },
-    review: { reviewed: 40, accepted: 30, edited: 5, rejected: 5, acceptanceRate: 0.75 },
-    labels: [],
-    daily: days.map((date, i) => ({ date, cases: i, jobs: i * 3, failedJobs: 0 })),
-    recentJobs: [
-      {
-        jobId: JOB_ID,
-        studyId: STUDY_ID,
-        modelCode: 'cxr-multilabel',
-        status: 'DONE',
-        queuedAt: '2026-11-25T08:10:00Z',
-        finishedAt: '2026-11-25T08:10:03Z',
-      },
-    ],
-  };
-}
-
 for (const lang of LANGS) {
   test(`the dashboard has no sideways scroll and its cards reflow from columns to one (${lang})`, async ({
     page,
   }) => {
-    await serve(page, lang, { ...authApi, 'GET /api/v1/dashboard': dashboardBody() }, new Map());
+    await serve(
+      page,
+      lang,
+      { ...authApi, 'GET /api/v1/dashboard': dashboardBody(JOB_ID, STUDY_ID) },
+      new Map(),
+    );
     const columns: Record<number, number> = {};
     for (const width of [768, 576, 320]) {
       await page.setViewportSize({ width, height: 800 });
@@ -875,7 +830,12 @@ for (const lang of ['ja', 'ko'] as const) {
   test(`the date picker of the dashboard names the month in the language (${lang})`, async ({
     page,
   }) => {
-    await serve(page, lang, { ...authApi, 'GET /api/v1/dashboard': dashboardBody() }, new Map());
+    await serve(
+      page,
+      lang,
+      { ...authApi, 'GET /api/v1/dashboard': dashboardBody(JOB_ID, STUDY_ID) },
+      new Map(),
+    );
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/dashboard');
     await expect(page.locator('.stat-card')).toHaveCount(5);

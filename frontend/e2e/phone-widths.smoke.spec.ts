@@ -1,0 +1,654 @@
+/**
+ * Real-browser layout check at phone widths (390, 360 and 320 px) on the production build, with a
+ * mocked API: no sideways scroll, nothing outside the window and no text cut inside its button or
+ * label, with a long case code and long values, in all four languages. A test loads a page and
+ * narrows the window step by step; a page that has to be opened again for each width says so.
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { syntheticChestXray } from './fixtures/png';
+import { dashboardBody } from './fixtures/dashboard';
+import { LANGS, MESSAGES, splitWords, type Lang } from './fixtures/languages';
+
+const WIDTHS = [390, 360, 320] as const;
+const HEIGHT = 720;
+const SIGNED = 'X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=e2e';
+
+/** One word of 40 characters, no space: the layout has to cut it. */
+const LONG_WORD = 'Cardiomegaly'.repeat(4).slice(0, 40);
+/** A case code of 32 characters, no hyphen. */
+const LONG_CODE = `CASE${'X'.repeat(28)}`;
+
+const PATIENT_ID = '61616161-6161-4161-8161-616161616161';
+const UPLOAD_ID = '62626262-6262-4262-8262-626262626262';
+const STUDY_ID = '63636363-6363-4363-8363-636363636363';
+
+const doctor = {
+  id: 'u1',
+  username: 'doctor',
+  fullName: 'Dr. Demo Nguyen Van An',
+  roles: ['DOCTOR'],
+};
+const admin = { id: 'u2', username: 'admin', fullName: 'Admin Demo', roles: ['ADMIN'] };
+type Who = typeof doctor;
+
+type Json = Record<string, unknown>;
+
+const patient = {
+  id: PATIENT_ID,
+  code: LONG_CODE,
+  birthYear: 1970,
+  sex: 'M',
+  note: null,
+  studyCount: 0,
+  createdAt: '2026-11-25T08:00:00Z',
+  sample: null,
+  latestStudy: null,
+  lastAiRun: null,
+};
+
+function authApi(who: Who): Json {
+  return {
+    'POST /api/v1/auth/refresh': {
+      accessToken: 'access',
+      refreshToken: 'refresh',
+      expiresIn: 900,
+      user: who,
+    },
+    'GET /api/v1/me': who,
+  };
+}
+
+/** Serves `api` for /api/ paths (exact path, `METHOD /path`), and accepts a PUT to /medimg/. */
+async function serve(page: Page, lang: Lang, who: Who, api: Json) {
+  await page.route('**/*', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/')) {
+      const body = api[`${request.method()} ${url.pathname}`];
+      if (body === undefined) return route.fulfill({ status: 404, json: { status: 404 } });
+      return route.fulfill({ status: request.method() === 'POST' ? 201 : 200, json: body });
+    }
+    if (url.pathname.startsWith('/medimg/')) return route.fulfill({ status: 200, body: '' });
+    return route.fallback();
+  });
+  await page.addInitScript(
+    ([u, language]) => {
+      localStorage.setItem('medimg.lang', String(language));
+      localStorage.setItem(
+        'medimg.auth',
+        JSON.stringify({ state: { refreshToken: 'refresh', user: u }, version: 1 }),
+      );
+    },
+    [who, lang] as const,
+  );
+}
+
+/** What the page shows outside the window, and what is cut inside its own button or label. */
+async function offenders(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = [];
+    const width = window.innerWidth;
+    const scrollsInside = (el: Element) => !!el.closest('.ant-table-content, .ant-table-body');
+    const visible = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    const describe = (el: Element) =>
+      `${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0] ?? ''} "${(el.textContent ?? '').trim().slice(0, 30)}"`;
+    const within =
+      'button, a, label, input, textarea, .ant-select, .ant-tag, .ant-alert, h1, h2, h3, .ant-card, .ant-picker';
+    for (const el of document.querySelectorAll(within)) {
+      if (!visible(el) || scrollsInside(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.right > width + 0.5 || r.left < -0.5) found.push(`outside: ${describe(el)}`);
+    }
+    for (const el of document.querySelectorAll('.ant-btn, label')) {
+      if (!visible(el)) continue;
+      if (el.scrollWidth > el.clientWidth + 1) found.push(`cut: ${describe(el)}`);
+    }
+    if (document.documentElement.scrollWidth > width) {
+      found.push(`page scrolls sideways by ${document.documentElement.scrollWidth - width}`);
+    }
+    return found;
+  });
+}
+
+/** Narrows the window step by step and checks the page at each width. */
+async function expectFitsPhones(page: Page, lang: Lang, scope = '.page') {
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: HEIGHT });
+    await expect.poll(() => offenders(page), { message: `at ${width} px` }).toEqual([]);
+    if (lang === 'ko') {
+      await expect
+        .poll(() => page.locator(scope).first().evaluate(splitWords), { message: `at ${width} px` })
+        .toEqual([]);
+    }
+  }
+}
+
+const model = {
+  id: 'm1',
+  code: 'cxr',
+  version: '1',
+  name: 'Chest X-ray classifier, general purpose',
+  task: 'CLASSIFICATION_2D',
+  labels: ['Cardiomegaly'],
+};
+
+function uploadApi(outcome: 'done' | 'failed'): Json {
+  const result =
+    outcome === 'done'
+      ? {
+          uploadId: UPLOAD_ID,
+          status: 'DONE',
+          error: null,
+          studyId: STUDY_ID,
+          progress: 100,
+          inputType: 'IMAGE_2D',
+        }
+      : {
+          uploadId: UPLOAD_ID,
+          status: 'FAILED',
+          error: `Image is larger than 50 megapixels ${LONG_WORD}`,
+          studyId: null,
+          progress: 30,
+          inputType: 'IMAGE_2D',
+        };
+  return {
+    ...authApi(doctor),
+    [`GET /api/v1/patients/${PATIENT_ID}`]: patient,
+    'GET /api/v1/patients': {
+      content: [patient],
+      page: 0,
+      size: 20,
+      totalElements: 1,
+      totalPages: 1,
+    },
+    'GET /api/v1/models': [model],
+    'POST /api/v1/uploads/init': {
+      uploadId: UPLOAD_ID,
+      files: [
+        {
+          fileId: 'f1',
+          name: 'scan.png',
+          putUrl: `/medimg/uploads/${UPLOAD_ID}/f1/scan.png?${SIGNED}`,
+          expiresAt: '2030-01-01T00:00:00Z',
+        },
+      ],
+    },
+    [`POST /api/v1/uploads/${UPLOAD_ID}/complete`]: result,
+    [`GET /api/v1/uploads/${UPLOAD_ID}`]: result,
+  };
+}
+
+const LONG_FILE_NAME = `chest-radiograph-posteroanterior-view-${'0'.repeat(12)}.png`;
+
+/**
+ * Opens the upload page on the chosen case (step 1). The function it returns goes on to step 2
+ * and picks a file with a long name.
+ */
+async function pickFile(page: Page, lang: Lang) {
+  await page.goto(`/upload?caseId=${PATIENT_ID}`);
+  await expect(page.getByText(LONG_CODE).first()).toBeVisible();
+  return async () => {
+    await page.getByRole('button', { name: MESSAGES[lang].common.next }).click();
+    await page.locator('input[type=file]').setInputFiles({
+      name: LONG_FILE_NAME,
+      mimeType: 'image/png',
+      buffer: syntheticChestXray(64),
+    });
+    await expect(page.getByTestId('picked-file')).toBeVisible();
+  };
+}
+
+/** The long file name is shown in full, on as many lines as it needs, and is not cut with dots. */
+async function expectFileNameWhole(page: Page) {
+  await page.setViewportSize({ width: 320, height: HEIGHT });
+  const name = page.locator('.picked-file__name');
+  await expect(name).toHaveText(LONG_FILE_NAME);
+  await expect
+    .poll(() =>
+      name.evaluate((el) => ({
+        wide: el.scrollWidth > el.clientWidth,
+        high: el.scrollHeight > el.clientHeight + 1,
+        dots: getComputedStyle(el).textOverflow === 'ellipsis',
+      })),
+    )
+    .toEqual({ wide: false, high: false, dots: false });
+}
+
+/** The open list shows every option in full: two long names may differ only at the end. */
+async function expectOptionsWhole(page: Page, list: string) {
+  await page.setViewportSize({ width: 320, height: HEIGHT });
+  await page.getByRole('combobox', { name: list }).click();
+  const options = page.locator('.ant-select-dropdown .ant-select-item-option-content');
+  await expect(options.first()).toBeVisible();
+  await expect
+    .poll(() =>
+      options.evaluateAll((all) =>
+        all.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent),
+      ),
+    )
+    .toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(options.first()).toBeHidden();
+}
+
+for (const lang of LANGS) {
+  test(`upload: the case, the file and the finished step fit a phone (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, doctor, uploadApi('done'));
+    const toStepTwo = await pickFile(page, lang);
+    await expectFitsPhones(page, lang);
+    await expectOptionsWhole(page, MESSAGES[lang].upload.searchCase);
+
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await toStepTwo();
+    await expectFitsPhones(page, lang);
+    await expectFileNameWhole(page);
+
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await page.getByRole('button', { name: MESSAGES[lang].upload.start }).click();
+    await expect(
+      page.getByRole('button', { name: MESSAGES[lang].upload.openViewer }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('combobox', { name: MESSAGES[lang].upload.chooseModel }),
+    ).toBeVisible();
+    await expectFitsPhones(page, lang);
+    await expectOptionsWhole(page, MESSAGES[lang].upload.chooseModel);
+  });
+
+  test(`upload: a failed upload fits a phone and its error is readable (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, doctor, uploadApi('failed'));
+    const toStepTwo = await pickFile(page, lang);
+    await toStepTwo();
+    await page.getByRole('button', { name: MESSAGES[lang].upload.start }).click();
+    await expect(page.getByRole('button', { name: MESSAGES[lang].upload.tryAgain })).toBeVisible();
+    await expect(page.getByText(LONG_WORD, { exact: false })).toBeVisible();
+    await expectFitsPhones(page, lang);
+    // The error text has room to be read: it is not squeezed into a few characters.
+    await page.setViewportSize({ width: 320, height: HEIGHT });
+    const widths = () =>
+      page.evaluate(() => {
+        const width = (q: string) => document.querySelector(q)?.getBoundingClientRect().width ?? 0;
+        return {
+          alert: Math.round(width('.ant-result .ant-alert')),
+          body: Math.round(width('.ant-result-body')),
+          text: Math.round(width('.ant-result .ant-alert-section')),
+        };
+      });
+    await expect.poll(async () => (await widths()).alert - (await widths()).body).toBe(0);
+    expect((await widths()).text).toBeGreaterThan(90);
+  });
+}
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The box of an element once it has stopped moving and growing (a popup opens with a motion). */
+async function settledBox(page: Page, selector: string): Promise<Box> {
+  let last = '';
+  let same = 0;
+  for (let i = 0; i < 50; i += 1) {
+    const box = await page.locator(selector).first().boundingBox();
+    const now = JSON.stringify(box);
+    same = box && now === last ? same + 1 : 0;
+    if (same >= 3 && box) return box;
+    last = now;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`${selector} did not settle`);
+}
+
+/** The window's own edges and height: what an open calendar has to stay inside. */
+function expectBoxInWindow(box: Box, width: number) {
+  expect(box.x).toBeGreaterThanOrEqual(-0.5);
+  expect(box.y).toBeGreaterThanOrEqual(-0.5);
+  expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+  expect(box.y + box.height).toBeLessThanOrEqual(HEIGHT + 0.5);
+}
+
+const OPEN_CALENDAR = '.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)';
+const CONTAINER = `${OPEN_CALENDAR} .ant-picker-panel-container`;
+const PANEL_ONE = `${OPEN_CALENDAR} .ant-picker-panel:nth-child(1)`;
+const PANEL_TWO = `${OPEN_CALENDAR} .ant-picker-panel:nth-child(2)`;
+const ENABLED_DAY = '.ant-picker-cell-in-view:not(.ant-picker-cell-disabled)';
+
+/**
+ * The period field opens a calendar that stays inside the window with part of the second month
+ * showing; a later month can be reached, a start day is chosen in the upper month and an end day
+ * in the lower one, and the field then shows both dates whole.
+ */
+async function expectCalendarWorks(page: Page, open: () => Promise<void>) {
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: HEIGHT });
+    await page.reload();
+    await open();
+    await expect(page.locator(OPEN_CALENDAR)).toBeVisible();
+    const container = await settledBox(page, CONTAINER);
+    expectBoxInWindow(container, width);
+    await expect(page.locator('.ant-picker-range').first()).toBeVisible();
+
+    // The lower month starts inside the scrolled box, so it is clear that there is more below.
+    const lower = await settledBox(page, PANEL_TWO);
+    expect(lower.y + 20).toBeLessThan(container.y + container.height);
+
+    const heading = page.locator(`${PANEL_TWO} .ant-picker-header-view`);
+    const before = (await heading.textContent()) ?? '';
+    await page.locator(`${PANEL_TWO} .ant-picker-header-next-btn`).click();
+    await expect(heading).not.toHaveText(before);
+    await page.locator(`${PANEL_ONE} .ant-picker-header-prev-btn`).click();
+    await page.locator(`${PANEL_ONE} .ant-picker-header-prev-btn`).click();
+
+    await page.locator(`${PANEL_ONE} ${ENABLED_DAY}`).first().click();
+    await page.locator(`${PANEL_TWO} ${ENABLED_DAY}`).first().click();
+    await expect(page.locator(OPEN_CALENDAR)).toBeHidden();
+    const inputs = page.locator('.ant-picker-range input');
+    await expect(inputs).toHaveCount(2);
+    for (const input of await inputs.all()) {
+      await expect(input).toHaveValue(/\d{2}\/\d{2}\/\d{4}/);
+      expect(await input.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+  }
+}
+
+const auditEntry = (id: number, entityId: string) => ({
+  id,
+  occurredAt: '2026-11-25T08:00:00Z',
+  userId: null,
+  username: 'someone',
+  action: 'LOGIN_FAILED',
+  entityType: 'USER',
+  entityId,
+  outcome: 'FAILURE',
+  clientIp: '10.0.0.1',
+  userAgent: null,
+  detail: null,
+});
+
+function auditApi(rows = [auditEntry(1, LONG_CODE), auditEntry(2, 'u-2')]): Json {
+  return {
+    ...authApi(admin),
+    'GET /api/v1/admin/audit': {
+      content: rows,
+      page: 0,
+      size: 20,
+      totalElements: rows.length,
+      totalPages: rows.length ? 1 : 0,
+    },
+    'GET /api/v1/admin/audit/actions': ['LOGIN_FAILED'],
+  };
+}
+
+/** The filter rows, and the two buttons at the end, have room between them (at 320 px). */
+async function expectFormSpacing(page: Page) {
+  await page.setViewportSize({ width: 320, height: HEIGHT });
+  const spacing = await page.getByRole('search').evaluate((form) => {
+    const rect = (el: Element) => el.getBoundingClientRect();
+    const items = [...form.querySelectorAll(':scope > .ant-form-item')].map(rect);
+    const rows = items.slice(1).map((next, i) => next.top - (items[i]?.bottom ?? 0));
+    const buttons = [...form.querySelectorAll('button')].slice(-2).map(rect);
+    const [first, second] = buttons;
+    const between =
+      first && second ? Math.max(second.top - first.bottom, second.left - first.right) : 0;
+    return { rows: Math.min(...rows), between };
+  });
+  expect(spacing.rows).toBeGreaterThanOrEqual(8);
+  expect(spacing.between).toBeGreaterThanOrEqual(8);
+}
+
+for (const lang of LANGS) {
+  test(`audit log: the filters fit a phone, and the period calendar can be used (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, admin, auditApi());
+    await page.goto('/admin/audit');
+    await expect(page.getByRole('search')).toBeVisible();
+    await expect(page.locator('.ant-table-tbody tr.ant-table-row')).toHaveCount(2);
+    await expectFitsPhones(page, lang);
+    await expectFormSpacing(page);
+
+    await expectCalendarWorks(page, () =>
+      page.getByRole('search').locator('.ant-picker-range input').first().click(),
+    );
+
+    // With no entries at all the page still fits.
+    await serve(page, lang, admin, auditApi([]));
+    await page.goto('/admin/audit');
+    await expect(page.locator('.ant-table-placeholder')).toBeVisible();
+    await expectFitsPhones(page, lang);
+  });
+
+  test(`dashboard: the custom period and its calendar fit a phone (${lang})`, async ({ page }) => {
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    await serve(page, lang, admin, {
+      ...authApi(admin),
+      'GET /api/v1/dashboard': dashboardBody(UPLOAD_ID, STUDY_ID),
+    });
+    await page.goto(`/dashboard?from=${day(9)}&to=${day(3)}`);
+    await expect(page.locator('.stat-card')).toHaveCount(5);
+    await expectFitsPhones(page, lang, '.dashboard__range');
+
+    await expectCalendarWorks(page, () =>
+      page.locator('.dashboard__range .ant-picker-range input').first().click(),
+    );
+  });
+}
+
+const sampleStudy = {
+  studyId: STUDY_ID,
+  inputType: 'IMAGE_2D',
+  modality: 'DX',
+  thumbnailUrl: `/medimg/thumb.png?${SIGNED}`,
+  latestPrediction: { jobId: UPLOAD_ID, modelCode: 'cxr', status: 'DONE' },
+};
+
+const LONG_TITLE = `Chestradiographpostero${'a'.repeat(22)}`;
+
+for (const lang of LANGS) {
+  test(`not found, no access and the samples fit a phone (${lang})`, async ({ page }) => {
+    await serve(page, lang, doctor, {
+      ...authApi(doctor),
+      'GET /api/v1/samples': [
+        {
+          patientId: PATIENT_ID,
+          code: LONG_CODE,
+          title: LONG_TITLE,
+          description: `A sample with a long description ${LONG_WORD}`,
+          source: LONG_WORD,
+          studies: [sampleStudy, { ...sampleStudy, studyId: PATIENT_ID, modality: 'CT' }],
+        },
+      ],
+    });
+    await page.route('**/medimg/thumb.png*', (route) =>
+      route.fulfill({ body: syntheticChestXray(64), contentType: 'image/png' }),
+    );
+
+    await page.goto('/no-such-page');
+    await expect(page.locator('.ant-result')).toBeVisible();
+    await expectFitsPhones(page, lang, '.ant-result');
+
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await page.goto('/admin/users');
+    await expect(page.locator('.ant-result-403')).toBeVisible();
+    await expectFitsPhones(page, lang, '.ant-result');
+
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await page.goto('/samples');
+    await expect(page.locator('.sample-card')).toBeVisible();
+    await expectFitsPhones(page, lang);
+  });
+}
+
+const patientWithCode = (code: string) => ({ ...patient, code });
+
+function reportApi(who: Who, status: 'DRAFT' | 'FINAL', code: string): Json {
+  const report = {
+    id: 'rep-1',
+    studyId: STUDY_ID,
+    version: 1,
+    status,
+    template: 'CXR',
+    language: 'en',
+    clinicalInfo: '',
+    technique: `DX chest, 512 x 512 ${LONG_WORD}`,
+    findingsText: '- Cardiomegaly (AI, score 0.87), accepted.',
+    impression: `Cardiomegaly ${LONG_WORD}`,
+    author: { id: doctor.id, fullName: doctor.fullName },
+    signedBy: status === 'FINAL' ? { id: doctor.id, fullName: doctor.fullName } : null,
+    signedAt: status === 'FINAL' ? '2026-11-25T09:00:00Z' : null,
+    amendsReportId: null,
+    keyImages: [],
+    createdAt: '2026-11-25T08:00:00Z',
+    updatedAt: '2026-11-25T08:30:00Z',
+    rowVersion: 1,
+  };
+  return {
+    ...authApi(who),
+    [`GET /api/v1/studies/${STUDY_ID}`]: {
+      id: STUDY_ID,
+      patientId: PATIENT_ID,
+      inputType: 'DICOM_2D',
+      modality: 'DX',
+      bodyPart: 'CHEST',
+      createdAt: '2026-11-25T08:00:00Z',
+      series: [],
+    },
+    [`GET /api/v1/patients/${PATIENT_ID}`]: patientWithCode(code),
+    [`GET /api/v1/studies/${STUDY_ID}/reports`]: [report],
+    [`GET /api/v1/studies/${STUDY_ID}/findings`]: [],
+    'GET /api/v1/reports/rep-1': report,
+  };
+}
+
+/** A short code and a long one: the long one has to wrap. */
+const CODES = ['CASE-1', LONG_CODE] as const;
+
+const REPORT_VARIANTS = [
+  { name: 'signed', who: doctor, status: 'FINAL' },
+  { name: "a doctor's draft", who: doctor, status: 'DRAFT' },
+  { name: 'a read-only draft', who: admin, status: 'DRAFT' },
+] as const;
+
+for (const lang of LANGS) {
+  for (const variant of REPORT_VARIANTS) {
+    test(`report: ${variant.name} fits a phone (${lang})`, async ({ page }) => {
+      for (const code of CODES) {
+        await serve(page, lang, variant.who, reportApi(variant.who, variant.status, code));
+        await page.goto(`/studies/${STUDY_ID}/report`);
+        await expect(page.locator('.report-page .ant-card').first()).toBeVisible();
+        await expect(page.getByText(code).first()).toBeVisible();
+        await expectFitsPhones(page, lang);
+      }
+    });
+  }
+}
+
+const adminDoctor = {
+  id: 'u1',
+  username: 'doctor',
+  fullName: 'doctor',
+  roles: ['DOCTOR', 'ADMIN'],
+};
+
+const userRow = (id: string, username: string, email: string | null, roles: string[]) => ({
+  id,
+  username,
+  fullName: username,
+  email,
+  roles,
+  status: 'ACTIVE',
+  passwordChangeRequired: false,
+  lastLoginAt: '2026-12-10T08:00:00Z',
+  createdAt: '2026-11-01T08:00:00Z',
+  version: 0,
+});
+
+for (const lang of LANGS) {
+  test(`users: a user name and an e-mail address are on one line at 1280 px (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, adminDoctor, {
+      ...authApi(adminDoctor),
+      'GET /api/v1/admin/users': {
+        content: [
+          userRow('u1', 'doctor', 'doctor@example.test', ['DOCTOR', 'ADMIN']),
+          userRow('u2', 'reader', 'long.reader.name@example.test', ['DOCTOR']),
+          userRow('u3', 'a'.repeat(50), null, ['TECHNICIAN']),
+        ],
+        page: 0,
+        size: 20,
+        totalElements: 3,
+        totalPages: 1,
+      },
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/admin/users');
+    await expect(page.locator('.ant-table-tbody tr.ant-table-row')).toHaveCount(3);
+
+    for (const text of [
+      'doctor',
+      'reader',
+      'doctor@example.test',
+      'long.reader.name@example.test',
+    ]) {
+      const lines = await page
+        .locator('.ant-table-tbody')
+        .getByText(text, { exact: true })
+        .first()
+        .evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+        });
+      expect(lines, text).toBe(1);
+    }
+  });
+}
+
+const FIFTY = 'a'.repeat(50);
+
+for (const lang of LANGS) {
+  test(`users: a long name and e-mail address do not make the table scroll sideways at 1440 px (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, adminDoctor, {
+      ...authApi(adminDoctor),
+      'GET /api/v1/admin/users': {
+        content: [
+          userRow('u1', 'doctor', 'doctor@example.test', ['DOCTOR', 'ADMIN']),
+          {
+            ...userRow('u3', FIFTY, `${'c'.repeat(50)}@example.test`, ['TECHNICIAN']),
+            fullName: 'b'.repeat(50),
+          },
+        ],
+        page: 0,
+        size: 20,
+        totalElements: 2,
+        totalPages: 1,
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/admin/users');
+    await expect(page.locator('.ant-table-tbody tr.ant-table-row')).toHaveCount(2);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const content = document.querySelector('.ant-table-content');
+          return {
+            table: content ? content.scrollWidth - content.clientWidth : -1,
+            page: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        }),
+      )
+      .toEqual({ table: 0, page: 0 });
+  });
+}

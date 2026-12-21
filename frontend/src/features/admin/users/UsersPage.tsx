@@ -178,8 +178,10 @@ export default function UsersPage() {
       title: t('admin.users.columns.username'),
       dataIndex: 'username',
       render: (username: string, user) => (
-        <Space size={4}>
-          <Typography.Text strong>{username}</Typography.Text>
+        <Space size={4} wrap>
+          <Typography.Text strong className="user-name">
+            {username}
+          </Typography.Text>
           {user.id === me?.id && <Tag>{t('admin.users.you')}</Tag>}
         </Space>
       ),
@@ -189,8 +191,14 @@ export default function UsersPage() {
       dataIndex: 'fullName',
       render: (fullName: string, user) => (
         <div>
-          <div>{fullName}</div>
-          {user.email && <Typography.Text type="secondary">{user.email}</Typography.Text>}
+          <div>
+            <span className="user-full-name">{fullName}</span>
+          </div>
+          {user.email && (
+            <Typography.Text type="secondary" className="user-email">
+              {user.email}
+            </Typography.Text>
+          )}
         </div>
       ),
     },

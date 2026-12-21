@@ -1,6 +1,6 @@
 import { PlusOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Select, Space, Typography } from 'antd';
+import { Button, Select, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { patientsApi } from '@/api/endpoints';
@@ -43,10 +43,10 @@ export function CasePicker({ value, onChange }: CasePickerProps) {
     <div>
       <Typography.Paragraph>{t('upload.pickCase')}</Typography.Paragraph>
       {list.isError && <ProblemAlert error={list.error} style={{ marginBottom: 12 }} />}
-      <Space wrap>
+      <div className="inline-row">
         <Select<string>
           aria-label={t('upload.searchCase')}
-          style={{ width: 320 }}
+          style={{ width: 320, maxWidth: '100%' }}
           placeholder={t('upload.searchCase')}
           value={value?.id}
           loading={list.isFetching}
@@ -63,7 +63,7 @@ export function CasePicker({ value, onChange }: CasePickerProps) {
         <Button icon={<PlusOutlined />} onClick={() => setCreating(true)}>
           {t('upload.createCase')}
         </Button>
-      </Space>
+      </div>
       <NewCaseModal
         open={creating}
         onClose={() => setCreating(false)}
