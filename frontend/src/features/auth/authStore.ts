@@ -17,6 +17,11 @@ import type { Role, TokenResponse, UserDto } from '@/api/types';
  *   only) tell the login page why the user was sent back to it.
  * - Tabs share the persisted part: a rotated refresh token, a sign-out or another user's sign-in
  *   written by one tab is picked up by the others (see `handleAuthStorageEvent`).
+ * - Every `set` writes the whole persisted part from memory, so a tab whose `storage` event has not
+ *   arrived yet would put an older token or pending record back. An action that writes the
+ *   persisted part therefore hands over a new session (`setSession`), signs out, or goes through
+ *   `updateSession`, which takes up what storage holds first. The refresh writes its pending record
+ *   itself, after the same re-read.
  */
 export interface PendingRefresh {
   /** The refresh token the request was sent with. */
@@ -91,45 +96,60 @@ const authStorage: StateStorage = {
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => ({
-      accessToken: null,
-      refreshToken: null,
-      user: null,
-      pendingRefresh: null,
-      sessionExpired: false,
-      sessionRevoked: false,
-      signedOutElsewhere: false,
-      passwordChangedSignIn: false,
-      setSession: (tokens) =>
-        set({
-          accessToken: tokens.accessToken,
-          refreshToken: tokens.refreshToken,
-          user: tokens.user,
-          pendingRefresh: null,
-          ...NO_SIGN_OUT_REASON,
-        }),
-      clear: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON }),
-      expire: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, sessionExpired: true }),
-      revoke: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, sessionRevoked: true }),
-      signOutElsewhere: () =>
-        withoutPersisting(() =>
-          set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, signedOutElsewhere: true }),
-        ),
-      requirePasswordChange: () =>
-        set((s) =>
-          s.user && !s.user.passwordChangeRequired
-            ? { user: { ...s.user, passwordChangeRequired: true } }
-            : {},
-        ),
-      passwordChanged: () =>
-        set((s) =>
-          s.user?.passwordChangeRequired
-            ? { user: { ...s.user, passwordChangeRequired: false } }
-            : {},
-        ),
-      signOutAfterPasswordChange: () =>
-        set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, passwordChangedSignIn: true }),
-    }),
+    (set) => {
+      /**
+       * Applies `change` on top of what storage holds, in one synchronous step, so the write that
+       * follows carries the stored token and pending record. Nothing is applied when storage says
+       * the session ended or belongs to someone else: the other tab's state stays as it wrote it.
+       */
+      const updateSession = (change: (state: AuthState) => Partial<AuthState>): void => {
+        const stored = readStoredSession();
+        if (stored) {
+          const outcome = applyStoredSession(stored);
+          if (outcome === 'signed-out' || outcome === 'user-changed') return;
+        }
+        set(change);
+      };
+      return {
+        accessToken: null,
+        refreshToken: null,
+        user: null,
+        pendingRefresh: null,
+        sessionExpired: false,
+        sessionRevoked: false,
+        signedOutElsewhere: false,
+        passwordChangedSignIn: false,
+        setSession: (tokens) =>
+          set({
+            accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+            user: tokens.user,
+            pendingRefresh: null,
+            ...NO_SIGN_OUT_REASON,
+          }),
+        clear: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON }),
+        expire: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, sessionExpired: true }),
+        revoke: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, sessionRevoked: true }),
+        signOutElsewhere: () =>
+          withoutPersisting(() =>
+            set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, signedOutElsewhere: true }),
+          ),
+        requirePasswordChange: () =>
+          updateSession((s) =>
+            s.user && !s.user.passwordChangeRequired
+              ? { user: { ...s.user, passwordChangeRequired: true } }
+              : {},
+          ),
+        passwordChanged: () =>
+          updateSession((s) =>
+            s.user?.passwordChangeRequired
+              ? { user: { ...s.user, passwordChangeRequired: false } }
+              : {},
+          ),
+        signOutAfterPasswordChange: () =>
+          set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, passwordChangedSignIn: true }),
+      };
+    },
     {
       name: AUTH_STORAGE_KEY,
       version: 1,
