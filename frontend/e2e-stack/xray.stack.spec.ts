@@ -6,6 +6,7 @@ import {
   createCase,
   DEMO_PASSWORD,
   settled,
+  signIn,
   signInToDashboard,
   uniqueCode,
   upload,
@@ -129,6 +130,19 @@ test('a doctor takes a chest X-ray from upload to a signed PDF report', async ({
     .toContain(reportMessage('technique.inputCheck.NOT_CHEST_XRAY'));
   await page.getByLabel('Impression').fill('End-to-end test impression.');
   await expect(page.getByTestId('save-state')).toHaveText('All changes saved', { timeout: 15_000 });
+
+  // Words typed right before a log-out are saved first: they are there at the next sign-in.
+  const reportUrl = page.url();
+  await page.getByLabel('Impression').fill('Impression typed right before the log-out.');
+  await page.getByRole('button', { name: 'Log out', exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  // The sign-in may land on the dashboard or back on the report, so wait for the header only.
+  await signIn(page, 'doctor');
+  await expect(page.getByRole('button', { name: 'Log out', exact: true })).toBeVisible();
+  await page.goto(reportUrl);
+  await expect(page.getByLabel('Impression')).toHaveValue(
+    'Impression typed right before the log-out.',
+  );
   await page.getByRole('button', { name: /Sign and finalize/ }).click();
   const confirm = await settled(
     page.getByRole('dialog', { name: 'Sign and finalize this report?' }),

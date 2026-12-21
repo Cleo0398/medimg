@@ -152,6 +152,12 @@ export const en: Messages = {
     language: 'Language',
     languageLoadFailed: 'Could not load this language. Try again.',
     logout: 'Log out',
+    logoutUnsaved: {
+      title: 'Your latest changes to the draft are not saved yet',
+      body: 'Go back to the draft to try again or copy the text. If you log out now, the latest changes may be lost.',
+      stay: 'Back to the draft',
+      leave: 'Log out anyway',
+    },
     account: 'Account menu',
     changePassword: 'Change password',
     about: 'About',

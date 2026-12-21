@@ -151,6 +151,12 @@ export const vi = {
     language: 'Ngôn ngữ',
     languageLoadFailed: 'Không tải được ngôn ngữ này. Hãy thử lại.',
     logout: 'Đăng xuất',
+    logoutUnsaved: {
+      title: 'Thay đổi mới nhất trong bản nháp chưa được lưu',
+      body: 'Nếu quay lại bản nháp, bạn có thể thử lưu lại hoặc sao chép nội dung. Nếu đăng xuất bây giờ, thay đổi mới nhất có thể bị mất.',
+      stay: 'Quay lại bản nháp',
+      leave: 'Vẫn đăng xuất',
+    },
     account: 'Menu tài khoản',
     changePassword: 'Đổi mật khẩu',
     about: 'Giới thiệu',

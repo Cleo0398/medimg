@@ -5,6 +5,7 @@ import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { KeyImageOrderItem, ReportDto } from '@/api/types';
 import { sameUserSignal } from '@/features/auth/sameUser';
+import { registerUnsavedWork } from '@/features/auth/unsavedWork';
 import { cachedRowVersion, reloadReport, REPORT_SCOPE, storeReport } from './hooks';
 import {
   sameSections,
@@ -194,15 +195,36 @@ export function useDraftAutosave(report: ReportDto) {
     return fresh;
   }, [queryClient, replace]);
 
+  // While the editor is open, a sign-out can ask it to save first. A save that fails counts as
+  // unsaved even when it was the one in flight that failed: a failed key image change has already
+  // been put back to what the server has, so the editor alone no longer shows it.
+  useEffect(
+    () =>
+      registerUnsavedWork({
+        isUnsaved: () =>
+          ownerRef.current?.aborted !== true &&
+          (inFlightRef.current !== null ||
+            keyImagesRef.current !== null ||
+            !sameSections(valuesRef.current, savedRef.current)),
+        save: async () => {
+          const running = inFlightRef.current;
+          if (running && !(await running)) return false;
+          return saveRef.current();
+        },
+      }),
+    [],
+  );
+
   // Leaving the editor saves what is left (fire and forget); closing the tab asks first. The
-  // signal is taken here, so every mount has its own, and is released once that save is over.
+  // signal is taken here, so every mount has its own, and is released once that save is over. A
+  // sign-out in the meantime waits for that save, but nobody can go back to this page.
   useEffect(() => {
     const { signal, release } = sameUserSignal();
     ownerRef.current = signal;
     return () => {
       clearTimer();
-      // After a save in flight (whose result updates what the server is known to have).
-      void (inFlightRef.current ?? Promise.resolve(true))
+      let over = false;
+      const last = (inFlightRef.current ?? Promise.resolve(true))
         .then(() => {
           // The answer to the save that was in flight may have scheduled another one.
           clearTimer();
@@ -218,11 +240,21 @@ export function useDraftAutosave(report: ReportDto) {
             });
         })
         .catch(() => undefined)
-        .finally(release);
+        .finally(() => {
+          over = true;
+          release();
+          forget();
+        });
+      const forget = registerUnsavedWork({
+        silent: true,
+        isUnsaved: () => !over && !signal.aborted,
+        save: () => last.then(() => true),
+      });
     };
   }, [queryClient]);
 
-  const unsaved = state === 'pending' || state === 'saving' || state === 'error';
+  const unsaved =
+    state === 'pending' || state === 'saving' || state === 'error' || state === 'conflict';
   useEffect(() => {
     if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();

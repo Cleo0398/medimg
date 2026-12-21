@@ -152,6 +152,12 @@ export const ja: Messages = {
     language: '言語',
     languageLoadFailed: 'この言語を読み込めませんでした。もう一度お試しください。',
     logout: 'ログアウト',
+    logoutUnsaved: {
+      title: '下書きの最新の変更はまだ保存されていません',
+      body: '下書きに戻ると、再試行したり内容をコピーしたりできます。今ログアウトすると、最新の変更が失われる可能性があります。',
+      stay: '下書きに戻る',
+      leave: 'このままログアウト',
+    },
     account: 'アカウントメニュー',
     changePassword: 'パスワードを変更',
     about: 'MedImgについて',
