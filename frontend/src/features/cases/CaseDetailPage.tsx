@@ -21,6 +21,21 @@ import { hasText } from '@/shared/lib/hasText';
 import { formatDateTime, formatDurationMs } from '@/shared/lib/format';
 import { CaseSummary } from './CaseSummary';
 
+/**
+ * The top finding reads "name · score 0.87". The score and its word stay on one line, so a narrow
+ * column breaks between the name and the score instead of inside a word of the score.
+ */
+function TopFindingText({ text }: { text: string }) {
+  const at = text.lastIndexOf(' · ');
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at + 3)}
+      <span className="keep-together">{text.slice(at + 3)}</span>
+    </>
+  );
+}
+
 export default function CaseDetailPage() {
   const { caseId = '' } = useParams();
   const { t } = useTranslation();
@@ -205,10 +220,12 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
         if (isSegmentationResult(r)) return t('ai.structures', { count: r.findings.length });
         if (!top) return t('common.none');
         const { text, model } = topFinding(top, i18n.language, t, nameOf);
-        if (!model) return text;
+        if (!model) return <TopFindingText text={text} />;
         return (
           <Tooltip title={t('labels.modelLabel', { label: model })} trigger={['hover', 'focus']}>
-            <span tabIndex={0}>{text}</span>
+            <span tabIndex={0}>
+              <TopFindingText text={text} />
+            </span>
           </Tooltip>
         );
       },

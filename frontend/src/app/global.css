@@ -3473,3 +3473,8 @@ body {
 .run-time {
   white-space: nowrap;
 }
+
+/* A short phrase that a narrow column may wrap around, but not break inside. */
+.keep-together {
+  white-space: nowrap;
+}

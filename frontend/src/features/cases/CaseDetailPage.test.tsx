@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { http as mock, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PredictionDto } from '@/api/types';
@@ -101,6 +101,14 @@ describe('AI history on the case page', () => {
   });
 });
 
+/** The element that holds exactly `text`: the cell, or the focusable span inside it. */
+const holding = (text: string) =>
+  screen.findByText((_, el) =>
+    el
+      ? el.textContent === text && !Array.from(el.children).some((c) => c.textContent === text)
+      : false,
+  );
+
 describe('top finding on the case page', () => {
   afterEach(async () => {
     await i18n.changeLanguage('en');
@@ -109,26 +117,38 @@ describe('top finding on the case page', () => {
   it('shows the top finding with its score', async () => {
     renderCase([donePrediction], false);
 
-    expect(await screen.findByText('Cardiomegaly · score 0.87')).toBeInTheDocument();
+    expect(await holding('Cardiomegaly · score 0.87')).toBeInTheDocument();
     await act(() => i18n.changeLanguage('vi'));
-    expect(await screen.findByText('Bóng tim to · điểm 0,87')).toBeInTheDocument();
+    expect(await holding('Bóng tim to · điểm 0,87')).toBeInTheDocument();
   });
 
   it('opens the model label from the top finding, on keyboard focus too', async () => {
     renderCase([donePrediction], false);
     await act(() => i18n.changeLanguage('vi'));
 
-    const cell = await screen.findByText('Bóng tim to · điểm 0,87');
+    const cell = await holding('Bóng tim to · điểm 0,87');
     expect(cell.closest('td')).toHaveClass('jobs__top-col');
     expect(cell).toHaveAttribute('tabindex', '0');
     act(() => cell.focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Tên trong mô hình: Cardiomegaly');
   });
 
+  it('keeps the score with its word, so a line breaks between the name and the score', async () => {
+    renderCase([donePrediction], false);
+    await screen.findByText(/Cardiomegaly/);
+    const unit = () => document.querySelector('td.jobs__top-col .keep-together');
+
+    expect(unit()).toHaveTextContent(/^score 0\.87$/);
+    await act(() => i18n.changeLanguage('ja'));
+    await waitFor(() => expect(unit()).toHaveTextContent(/^スコア 0\.87$/));
+    // The cell reads the same as before: the unit adds no text.
+    expect(unit()?.closest('td')?.textContent).toMatch(/ · スコア 0\.87$/);
+  });
+
   it('gives the English top finding no model line and no tab stop', async () => {
     renderCase([donePrediction], false);
 
-    expect(await screen.findByText('Cardiomegaly · score 0.87')).not.toHaveAttribute('tabindex');
+    expect(await holding('Cardiomegaly · score 0.87')).not.toHaveAttribute('tabindex');
   });
 });
 
