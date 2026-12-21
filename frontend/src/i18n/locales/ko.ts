@@ -152,6 +152,12 @@ export const ko: Messages = {
     language: '언어',
     languageLoadFailed: '이 언어를 불러오지 못했습니다. 다시 시도해 주세요.',
     logout: '로그아웃',
+    logoutUnsaved: {
+      title: '초안의 최근 변경 내용이 아직 저장되지 않았습니다',
+      body: '초안으로 돌아가면 다시 시도하거나 내용을 복사할 수 있습니다. 지금 로그아웃하면 최근 변경 내용이 사라질 수 있습니다.',
+      stay: '초안으로 돌아가기',
+      leave: '그대로 로그아웃',
+    },
     account: '계정 메뉴',
     changePassword: '비밀번호 변경',
     about: 'MedImg 소개',
