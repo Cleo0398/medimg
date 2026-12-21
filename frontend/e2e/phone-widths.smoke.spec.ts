@@ -487,3 +487,68 @@ for (const lang of LANGS) {
     await expectFitsPhones(page, lang);
   });
 }
+
+const patientWithCode = (code: string) => ({ ...patient, code });
+
+function reportApi(who: Who, status: 'DRAFT' | 'FINAL', code: string): Json {
+  const report = {
+    id: 'rep-1',
+    studyId: STUDY_ID,
+    version: 1,
+    status,
+    template: 'CXR',
+    language: 'en',
+    clinicalInfo: '',
+    technique: `DX chest, 512 x 512 ${LONG_WORD}`,
+    findingsText: '- Cardiomegaly (AI, score 0.87), accepted.',
+    impression: `Cardiomegaly ${LONG_WORD}`,
+    author: { id: doctor.id, fullName: doctor.fullName },
+    signedBy: status === 'FINAL' ? { id: doctor.id, fullName: doctor.fullName } : null,
+    signedAt: status === 'FINAL' ? '2026-11-25T09:00:00Z' : null,
+    amendsReportId: null,
+    keyImages: [],
+    createdAt: '2026-11-25T08:00:00Z',
+    updatedAt: '2026-11-25T08:30:00Z',
+    rowVersion: 1,
+  };
+  return {
+    ...authApi(who),
+    [`GET /api/v1/studies/${STUDY_ID}`]: {
+      id: STUDY_ID,
+      patientId: PATIENT_ID,
+      inputType: 'DICOM_2D',
+      modality: 'DX',
+      bodyPart: 'CHEST',
+      createdAt: '2026-11-25T08:00:00Z',
+      series: [],
+    },
+    [`GET /api/v1/patients/${PATIENT_ID}`]: patientWithCode(code),
+    [`GET /api/v1/studies/${STUDY_ID}/reports`]: [report],
+    [`GET /api/v1/studies/${STUDY_ID}/findings`]: [],
+    'GET /api/v1/reports/rep-1': report,
+  };
+}
+
+/** A short code and a long one: the long one has to wrap. */
+const CODES = ['CASE-1', LONG_CODE] as const;
+
+const REPORT_VARIANTS = [
+  { name: 'signed', who: doctor, status: 'FINAL' },
+  { name: "a doctor's draft", who: doctor, status: 'DRAFT' },
+  { name: 'a read-only draft', who: admin, status: 'DRAFT' },
+] as const;
+
+for (const lang of LANGS) {
+  for (const variant of REPORT_VARIANTS) {
+    test(`report: ${variant.name} fits a phone (${lang})`, async ({ page }) => {
+      for (const code of CODES) {
+        await serve(page, lang, variant.who, reportApi(variant.who, variant.status, code));
+        await page.goto(`/studies/${STUDY_ID}/report`);
+        await expect(page.locator('.report-page .ant-card').first()).toBeVisible();
+        await expect(page.getByText(code).first()).toBeVisible();
+        await expectFitsPhones(page, lang);
+      }
+    });
+  }
+}
+

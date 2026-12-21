@@ -2353,8 +2353,9 @@ body {
   align-items: start;
 }
 
-.report-section__text {
+.ant-typography.report-section__text {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .report-versions {
@@ -3180,6 +3181,11 @@ body {
   overflow-wrap: break-word;
 }
 
+/* Korean keeps words whole, so a long Latin word in a report is cut only where it is wider than its box. */
+:root:lang(ko) .ant-typography.report-section__text {
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Rows that wrap, and forms that stack on a phone ---------- */
 .inline-row {
   display: flex;
@@ -3320,5 +3326,36 @@ body {
 
   .ant-result .ant-result-image {
     zoom: 0.7;
+  }
+
+  /* The title may wrap and the buttons of the card head go below it. */
+  .report-page .ant-card-head-wrapper {
+    flex-wrap: wrap;
+    padding-block: 12px;
+    row-gap: 8px;
+  }
+
+  .report-page .ant-card-small .ant-card-head-wrapper {
+    padding-block: 6px;
+    row-gap: 4px;
+  }
+
+  .report-page .ant-card-head-title {
+    flex: 1 1 100%;
+    padding-block: 0;
+    white-space: normal;
+  }
+
+  .report-page .ant-card-extra {
+    margin-inline-start: 0;
+    padding-block: 0;
+  }
+
+  /* A long name wraps inside its button. */
+  .report-page .ant-btn:not(.ant-btn-icon-only):not(.ant-btn-sm) {
+    height: auto;
+    min-height: 32px;
+    padding-block: 4px;
+    white-space: normal;
   }
 }
