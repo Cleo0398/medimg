@@ -8,11 +8,11 @@ const source = readFileSync(path.resolve(import.meta.dirname, 'global.css'), 'ut
 /** The stylesheet on one line per whitespace run, so a selector the formatter wrapped still reads whole. */
 const css = source.replace(/\s+/g, ' ').replace(/\( /g, '(').replace(/ \)/g, ')');
 
-/** The rules of `global.css` for one selector, in order. */
+/** The rules of `global.css` for one selector, in order; a selector in a list counts too. */
 function rulesFor(selector: string): string[] {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return Array.from(
-    css.matchAll(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'g')),
+    css.matchAll(new RegExp(`${escaped}\\s*[,{]([^}]*)\\}`, 'g')),
     (m) => m[1] ?? '',
   );
 }
@@ -37,6 +37,15 @@ describe('line breaking for Japanese and Korean', () => {
       /word-break:\s*keep-all/,
     );
   });
+
+  it.each([':root:lang(ko) .ant-typography', ':root:lang(ko) .ant-descriptions-item-content'])(
+    'keeps Korean whole in %s and breaks only a word longer than its box',
+    (selector) => {
+      const rules = rulesFor(selector).join('');
+      expect(rules).toMatch(/word-break:\s*keep-all/);
+      expect(rules).toMatch(/overflow-wrap:\s*break-word/);
+    },
+  );
 
   it('breaks Japanese text by the strict rules', () => {
     expect(rulesFor(':root:lang(ja)').join('')).toMatch(/line-break:\s*strict/);

@@ -3148,3 +3148,14 @@ body {
     white-space: nowrap;
   }
 }
+
+/*
+ * antd sets word-break: break-word on its own text, which lets a Korean word split at any letter
+ * and shrinks a box to one letter. keep-all with overflow-wrap: break-word breaks between words,
+ * and inside a word only when the word is wider than its box.
+ */
+:root:lang(ko) .ant-typography,
+:root:lang(ko) .ant-descriptions-item-content {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
