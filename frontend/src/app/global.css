@@ -3260,6 +3260,15 @@ body {
     width: 100%;
   }
 
+  /* Two whole dates need the room of the calendar icon, in a wide system font above all. */
+  .ant-picker-range .ant-picker-suffix {
+    display: none;
+  }
+
+  .ant-picker-range .ant-picker-range-separator {
+    padding-inline: 4px;
+  }
+
   .ant-picker-dropdown.ant-picker-dropdown-range .ant-picker-panel-container {
     max-height: 45dvh;
     overflow-y: auto;
