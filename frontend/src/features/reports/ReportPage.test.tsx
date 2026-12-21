@@ -639,6 +639,24 @@ describe('ReportPage', () => {
       const anchor = download.mock.contexts[0] as HTMLAnchorElement;
       expect(anchor.download).toBe(`report-${study.id.slice(0, 8)}-v1.pdf`);
     });
+
+    it('saves the draft preview once, and says so, when the browser blocks the tab', async () => {
+      const user = userEvent.setup();
+      serve([report()]);
+      const { spy } = browserOpen(true);
+      const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      openGuarded();
+
+      await user.click(await screen.findByRole('button', { name: /Preview PDF/ }));
+
+      expect(
+        await screen.findByText('The browser blocked the new tab, so the preview was downloaded.'),
+      ).toBeInTheDocument();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(download).toHaveBeenCalledTimes(1);
+      const anchor = download.mock.contexts[0] as HTMLAnchorElement;
+      expect(anchor.download).toBe(`report-${study.id.slice(0, 8)}-v1-draft.pdf`);
+    });
   });
 
   it('cuts the draft preview tab off from the page', async () => {
