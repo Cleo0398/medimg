@@ -16,14 +16,20 @@ import type { RefreshRequest, TokenResponse } from './types';
 
 export const API_BASE = '/api/v1';
 
+/**
+ * The server answers validation messages in the language of this header, so they are always
+ * English, which is what the pages mark them as.
+ */
+const ENGLISH = { 'Accept-Language': 'en' } as const;
+
 /** Authenticated client used by every API module. */
-export const http = axios.create({ baseURL: API_BASE, timeout: 30_000 });
+export const http = axios.create({ baseURL: API_BASE, timeout: 30_000, headers: ENGLISH });
 
 /**
  * Client for `/auth/*` (login, refresh, logout). It has no interceptors, so it never sends a
  * possibly expired access token and a 401 from these endpoints never triggers a refresh.
  */
-export const authHttp = axios.create({ baseURL: API_BASE, timeout: 15_000 });
+export const authHttp = axios.create({ baseURL: API_BASE, timeout: 15_000, headers: ENGLISH });
 
 /**
  * Thrown when the session cannot be renewed. `session` is the one the request was about: what was

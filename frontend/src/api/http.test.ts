@@ -744,3 +744,24 @@ describe('a refresh the spacing holds back', () => {
     });
   });
 });
+
+describe('the language of server messages', () => {
+  it('asks for English on a protected request and on a sign-in', async () => {
+    useAuthStore.setState({ accessToken: 'a', refreshToken: 'r', user: tokens('a', 'r').user });
+    const seen: Array<string | null> = [];
+    server.use(
+      mock.get(`${API}/patients/:id`, ({ request }) => {
+        seen.push(request.headers.get('Accept-Language'));
+        return HttpResponse.json(patient);
+      }),
+      mock.post(`${API}/auth/login`, ({ request }) => {
+        seen.push(request.headers.get('Accept-Language'));
+        return HttpResponse.json(tokens('a', 'b'));
+      }),
+    );
+
+    await patientsApi.get(patient.id);
+    await authApi.login({ username: 'doctor', password: 'x' });
+    expect(seen).toEqual(['en', 'en']);
+  });
+});
