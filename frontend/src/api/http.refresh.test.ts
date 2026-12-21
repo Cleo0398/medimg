@@ -1262,9 +1262,8 @@ describe('an accepted refresh while the same user signed in again', () => {
       await expect(refreshAccessToken()).resolves.toBe('acc-2');
 
       expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
-      await expect
-        .poll(() => givenBack)
-        .toEqual([{ refreshToken: 'ref-new' }, { refreshToken: 'ref-2' }]);
+      // Neither hand-back is waited for, so they may arrive in either order.
+      await expect.poll(() => sentTokens(givenBack).sort()).toEqual(['ref-2', 'ref-new']);
       expect(storedToken()).toBe('T10');
       const s = useAuthStore.getState();
       expect(s.refreshToken).toBe('T10');
