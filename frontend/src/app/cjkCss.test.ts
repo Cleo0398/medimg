@@ -39,13 +39,22 @@ describe('line breaking for Japanese and Korean', () => {
   });
 
   it.each([':root:lang(ko) .ant-typography', ':root:lang(ko) .ant-descriptions-item-content'])(
-    'keeps Korean whole in %s and breaks only a word longer than its box',
+    'keeps Korean whole in %s',
     (selector) => {
-      const rules = rulesFor(selector).join('');
-      expect(rules).toMatch(/word-break:\s*keep-all/);
-      expect(rules).toMatch(/overflow-wrap:\s*break-word/);
+      expect(rulesFor(selector).join('')).toMatch(/word-break:\s*keep-all/);
     },
   );
+
+  it.each([
+    ':root:lang(ko) .ant-typography:not(.finding-label)',
+    ':root:lang(ko) .ant-descriptions-item-content',
+  ])('breaks a word longer than its box in %s, and only that', (selector) => {
+    expect(rulesFor(selector).join('')).toMatch(/overflow-wrap:\s*break-word/);
+  });
+
+  it('leaves the finding names to be cut with an ellipsis', () => {
+    expect(rulesFor(':root:lang(ko) .ant-typography').join('')).not.toMatch(/overflow-wrap/);
+  });
 
   it('breaks Japanese text by the strict rules', () => {
     expect(rulesFor(':root:lang(ja)').join('')).toMatch(/line-break:\s*strict/);

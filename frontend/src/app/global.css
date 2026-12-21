@@ -3152,10 +3152,15 @@ body {
 /*
  * antd sets word-break: break-word on its own text, which lets a Korean word split at any letter
  * and shrinks a box to one letter. keep-all with overflow-wrap: break-word breaks between words,
- * and inside a word only when the word is wider than its box.
+ * and inside a word only when the word is wider than its box. The finding names are cut with an
+ * ellipsis instead and keep overflow-wrap: normal.
  */
 :root:lang(ko) .ant-typography,
 :root:lang(ko) .ant-descriptions-item-content {
   word-break: keep-all;
+}
+
+:root:lang(ko) .ant-typography:not(.finding-label),
+:root:lang(ko) .ant-descriptions-item-content {
   overflow-wrap: break-word;
 }
