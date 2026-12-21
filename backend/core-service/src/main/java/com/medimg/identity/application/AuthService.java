@@ -120,14 +120,16 @@ public class AuthService {
      * a replay cannot revoke the sessions in the middle of another refresh and leave its successor alive.
      *
      * <p>One exception to the re-use rule: a client that never received the answer of a rotation may ask for the
-     * successor again. It does so by presenting the rotated token with the secret whose hash it sent with the
-     * rotation, within {@code refreshRecoveryWindow} of that rotation and while the successor has not been used. The
-     * unused successor is then revoked and a new one issued.
+     * successor again. It does so by presenting the rotated token with the secrets of its unanswered requests, one
+     * of which is the secret whose hash the token holds, within {@code refreshRecoveryWindow} of the first rotation
+     * and while the successor has not been used. The unused successor is then revoked and a new one issued. A request
+     * never arms the hash of a secret it presents: on a rotated token that is a replay, on any other a bad request.
      */
     @Transactional(noRollbackFor = ApiException.class)
-    public TokenResponse refresh(String rawRefreshToken, String recoveryHash, String recoverySecret) {
+    public TokenResponse refresh(String rawRefreshToken, String recoveryHash, List<String> recoverySecrets) {
         Instant now = clock.instant();
         String tokenHash = sha256(rawRefreshToken);
+        List<String> secretHashes = hashesOf(recoverySecrets);
         UUID userId = refreshTokens.findUserIdByTokenHash(tokenHash)
                 .orElseThrow(() -> ApiException.unauthorized("Invalid refresh token"));
         users.lockById(userId).orElseThrow(() -> ApiException.unauthorized("Invalid refresh token"));
@@ -140,7 +142,7 @@ public class AuthService {
             throw ApiException.unauthorized("Invalid refresh token");
         }
         if (token.wasRotated()) {
-            Optional<RefreshToken> lost = unusedSuccessor(token, recoveryHash, recoverySecret, now);
+            Optional<RefreshToken> lost = unusedSuccessor(token, recoveryHash, secretHashes, now);
             if (lost.isPresent()) {
                 return recover(user, token, lost.get(), recoveryHash, now);
             }
@@ -155,23 +157,23 @@ public class AuthService {
         if (token.isExpired(now)) {
             throw ApiException.unauthorized("Refresh token expired");
         }
+        if (armsAPresentedSecret(secretHashes, recoveryHash)) {
+            throw ApiException.badRequest("Invalid refresh request");
+        }
         Issued issued = issueSession(user, now);
         token.rotate(now, issued.session().getId(), recoveryHash);
         return issued.response();
     }
 
     /**
-     * The successor of a rotated token, locked, when the secret opens the recovery and the successor is still unused.
-     * A request that asks for its next recovery with the hash of the secret it is using would leave that secret valid
-     * for another recovery, so it is refused like any other replay.
+     * The successor of a rotated token, locked, when one of the secrets opens the recovery and the successor is still
+     * unused. A request that asks for its next recovery with the hash of any secret it presents would leave that
+     * secret valid for another recovery, so it is refused like any other replay.
      */
-    private Optional<RefreshToken> unusedSuccessor(RefreshToken rotated, String nextRecoveryHash, String recoverySecret,
-                                                   Instant now) {
-        if (recoverySecret == null) {
-            return Optional.empty();
-        }
-        String secretHash = sha256(recoverySecret);
-        if (!rotated.canRecover(secretHash, now, props.refreshRecoveryWindow()) || sameHash(secretHash, nextRecoveryHash)) {
+    private Optional<RefreshToken> unusedSuccessor(RefreshToken rotated, String nextRecoveryHash,
+                                                   List<String> secretHashes, Instant now) {
+        if (secretHashes.isEmpty() || armsAPresentedSecret(secretHashes, nextRecoveryHash)
+                || !rotated.canRecover(secretHashes, now, props.refreshRecoveryWindow())) {
             return Optional.empty();
         }
         return refreshTokens.findByIdForUpdate(rotated.getReplacedBy()).filter(s -> !s.isRevoked());
@@ -295,8 +297,21 @@ public class AuthService {
         return new Issued(new TokenResponse(access, refresh, props.accessTokenTtl().toSeconds(), dto), session);
     }
 
-    private static boolean sameHash(String a, String b) {
-        return b != null && MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+    private static List<String> hashesOf(List<String> secrets) {
+        return secrets == null ? List.of() : secrets.stream().map(AuthService::sha256).toList();
+    }
+
+    /** True if {@code recoveryHash} is the hash of any presented secret; every hash is compared, with no early exit. */
+    private static boolean armsAPresentedSecret(List<String> secretHashes, String recoveryHash) {
+        if (recoveryHash == null) {
+            return false;
+        }
+        byte[] armed = recoveryHash.getBytes(StandardCharsets.UTF_8);
+        boolean same = false;
+        for (String hash : secretHashes) {
+            same |= MessageDigest.isEqual(armed, hash.getBytes(StandardCharsets.UTF_8));
+        }
+        return same;
     }
 
     static String sha256(String value) {
