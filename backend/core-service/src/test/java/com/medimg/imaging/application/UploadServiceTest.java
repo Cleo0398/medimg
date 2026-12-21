@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -33,6 +34,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.util.unit.DataSize;
@@ -43,6 +45,7 @@ import com.medimg.imaging.application.ImagingDtos.InitUpload;
 import com.medimg.imaging.application.ImagingDtos.InitUploadResponse;
 import com.medimg.imaging.application.ImagingDtos.PartUrl;
 import com.medimg.imaging.application.ImagingDtos.PresignedFile;
+import com.medimg.imaging.application.ImagingDtos.ErrorReason;
 import com.medimg.imaging.application.ImagingDtos.UploadDto;
 import com.medimg.imaging.application.UploadService.UploadCompleted;
 import com.medimg.imaging.domain.IngestInput;
@@ -212,6 +215,37 @@ class UploadServiceTest {
     }
 
     @Test
+    void refusedPartsHaveNoReason() {
+        UploadSession upload = storedInParts(1);
+        UploadFile file = upload.getFiles().getFirst();
+        doThrow(new MultipartUploadRejectedException(file.getStorageKey(), "InvalidPart"))
+                .when(storage).completeMultipartUpload(anyString(), anyString(), any());
+
+        UploadDto dto = service.complete(upload.getId(), List.of(new CompletedFile(file.getId(), List.of(part(1)))));
+
+        assertThat(dto.status()).isEqualTo("FAILED");
+        assertThat(dto.errorReason()).isNull();
+    }
+
+    @Test
+    void theDtoCarriesAStoredReasonWithItsNumbers() {
+        UploadSession upload = failedWith("TOO_FEW_SLICES", "{\"slices\": 8, \"minSlices\": 20, \"extra\": 1}");
+
+        assertThat(UploadService.toDto(upload).errorReason())
+                .isEqualTo(new ErrorReason("TOO_FEW_SLICES", Map.of("slices", 8L, "minSlices", 20L)));
+    }
+
+    @Test
+    void theDtoHasNoReasonForARowThatCannotBeTrusted() {
+        assertThat(UploadService.toDto(failedWith(null, null)).errorReason()).isNull();
+        assertThat(UploadService.toDto(failedWith("SOMETHING_NEW", null)).errorReason()).isNull();
+        assertThat(UploadService.toDto(failedWith("TOO_FEW_SLICES", null)).errorReason()).isNull();
+        assertThat(UploadService.toDto(failedWith("TOO_FEW_SLICES", "{\"slices\":8}")).errorReason()).isNull();
+        assertThat(UploadService.toDto(failedWith("TOO_FEW_SLICES", "garbage")).errorReason()).isNull();
+        assertThat(UploadService.toDto(failedWith("TOO_FEW_SLICES", "{\"slices\":8}")).error()).isEqualTo("Sentence");
+    }
+
+    @Test
     void completeChecksTheStoredObjectAndIsIdempotent() {
         UploadSession upload = stored("ct.nii", "application/octet-stream", TestFiles.nifti1());
         String key = upload.getFiles().getFirst().getStorageKey();
@@ -288,6 +322,15 @@ class UploadServiceTest {
         when(uploads.findById(upload.getId())).thenReturn(Optional.of(upload));
         when(storage.size(key)).thenReturn((long) content.length);
         when(storage.getFirstBytes(key, FileTypeDetector.HEAD_BYTES)).thenReturn(content);
+        return upload;
+    }
+
+    private static UploadSession failedWith(String code, String numbers) {
+        UploadSession upload = new UploadSession(UUID.randomUUID(), "CT", null, USER, NOW);
+        upload.addFile("ct.zip", 10, "application/zip");
+        upload.markFailed("Sentence", NOW);
+        ReflectionTestUtils.setField(upload, "errorCode", code);
+        ReflectionTestUtils.setField(upload, "errorNumbers", numbers);
         return upload;
     }
 

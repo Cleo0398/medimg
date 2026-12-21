@@ -2,8 +2,10 @@ package com.medimg.imaging.application;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Predicate;
 
 import org.slf4j.Logger;
@@ -14,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.medimg.imaging.application.IngestResult.Payload;
 import com.medimg.imaging.domain.Series;
 import com.medimg.imaging.domain.Study;
+import com.medimg.imaging.domain.UploadFailureReason;
 import com.medimg.imaging.domain.UploadSession;
 import com.medimg.imaging.domain.UploadSession.FailureOutcome;
 import com.medimg.imaging.infrastructure.SeriesRepository;
@@ -23,6 +26,7 @@ import com.medimg.patient.application.PatientService;
 import com.medimg.shared.storage.ObjectStoragePort;
 
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -33,6 +37,8 @@ import tools.jackson.databind.ObjectMapper;
 public class IngestResultHandler {
 
     private static final Logger log = LoggerFactory.getLogger(IngestResultHandler.class);
+
+    private static final long MAX_REASON_NUMBER = 1_000_000_000L;
 
     static final String UNREADABLE_RESULT = "The ingest worker returned an unreadable result";
 
@@ -72,7 +78,7 @@ public class IngestResultHandler {
         Instant now = clock.instant();
         if (isRejectedJobMessage(r)) {
             if (!upload.isTerminal()) {
-                fail(upload, r.error(), false, now);
+                fail(upload, r.error(), acceptedReason(r), false, now);
                 dispatcher.discardPending(upload.getId());
             }
             return;
@@ -86,7 +92,7 @@ public class IngestResultHandler {
             case STARTED -> upload.recordProgress(0, now);
             case PROGRESS -> upload.recordProgress(r.progress(), now);
             case DONE -> complete(upload, r.payloadJson(), now);
-            case FAILED -> fail(upload, r.error(), r.retryable(), now);
+            case FAILED -> fail(upload, r.error(), acceptedReason(r), r.retryable(), now);
         }
     }
 
@@ -96,7 +102,7 @@ public class IngestResultHandler {
             ingested = read(upload, payloadJson);
         } catch (JacksonException | IllegalArgumentException e) {
             log.error("Upload {}: unreadable DONE payload: {}", upload.getId(), e.getMessage());
-            fail(upload, UNREADABLE_RESULT, false, now);
+            fail(upload, UNREADABLE_RESULT, null, false, now);
             return;
         }
         Payload p = ingested.payload();
@@ -118,19 +124,60 @@ public class IngestResultHandler {
      * A retry is dispatched in this transaction, due after the backoff. Uploads of a deleted case are not retried.
      * The raw upload is deleted once the upload has failed for good: it cannot be resumed, only uploaded again.
      */
-    private void fail(UploadSession upload, String error, boolean retryable, Instant now) {
+    private void fail(UploadSession upload, String error, AcceptedReason reason, boolean retryable, Instant now) {
         String message = error == null || error.isBlank() ? "Processing failed, please upload the file again" : error;
         boolean retry = retryable && patients.exists(upload.getPatientId());
-        FailureOutcome outcome = upload.failAttempt(message, retry, props.volume().maxAttempts(), now);
+        FailureOutcome outcome = reason == null
+                ? upload.failAttempt(message, retry, props.volume().maxAttempts(), now)
+                : upload.failAttempt(message, reason.code(), reason.numbers(), retry, props.volume().maxAttempts(), now);
+        // The sentence may name a file inside the archive, so with a reason only the reason is logged.
+        String logged = reason == null ? message : "reason " + reason.code() + " " + reason.numbers();
         if (outcome == FailureOutcome.RETRY_SCHEDULED) {
             Instant due = now.plus(props.volume().backoffBefore(upload.getAttempt()));
             dispatcher.dispatch(upload, due);
             log.info("Upload {} ingest attempt {} failed ({}), attempt {} at {}", upload.getId(), upload.getAttempt() - 1,
-                    message, upload.getAttempt(), due);
+                    logged, upload.getAttempt(), due);
         } else {
             rawUploads.deleteAfterCommit(rawKey(upload));
-            log.warn("Upload {} failed after ingest attempt {}: {}", upload.getId(), upload.getAttempt(), message);
+            log.warn("Upload {} failed after ingest attempt {}: {}", upload.getId(), upload.getAttempt(), logged);
         }
+    }
+
+    private record AcceptedReason(UploadFailureReason code, Map<String, Long> numbers) {
+    }
+
+    /**
+     * The reason of a failed message, if it can be trusted: a code this version knows, with every number it names as
+     * a whole number from 0 to {@value #MAX_REASON_NUMBER}. Other keys are dropped. Anything else is no reason, and the
+     * upload fails with the sentence alone.
+     */
+    private AcceptedReason acceptedReason(IngestResult r) {
+        UploadFailureReason code = UploadFailureReason.of(r.reason()).orElse(null);
+        if (code == null) {
+            return null;
+        }
+        Map<String, Long> numbers = new LinkedHashMap<>();
+        if (code.numbers().isEmpty()) {
+            return new AcceptedReason(code, numbers);
+        }
+        JsonNode sent;
+        try {
+            sent = r.reasonNumbers() == null ? null : json.readTree(r.reasonNumbers());
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (sent == null || !sent.isObject()) {
+            return null;
+        }
+        for (String name : code.numbers()) {
+            JsonNode value = sent.get(name);
+            if (value == null || !value.isIntegralNumber() || !value.canConvertToLong()
+                    || value.longValue() < 0 || value.longValue() > MAX_REASON_NUMBER) {
+                return null;
+            }
+            numbers.put(name, value.longValue());
+        }
+        return new AcceptedReason(code, numbers);
     }
 
     /** {@code imageKey} is the normalised image (2D) or volume (3D); {@code pixelSpacing} that of a calibrated 2D image. */

@@ -48,6 +48,8 @@ class IngestResultConsumer extends StreamConsumer {
                 f.containsKey("progress") ? (int) Double.parseDouble(f.get("progress")) : 0,
                 f.get("payload"),
                 f.get("error"),
-                Boolean.parseBoolean(f.getOrDefault("retryable", "false")));
+                Boolean.parseBoolean(f.getOrDefault("retryable", "false")),
+                f.get("reason"),
+                f.get("reasonNumbers"));
     }
 }

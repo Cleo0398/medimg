@@ -4,7 +4,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -17,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.medimg.imaging.application.FileTypeDetector.FileType;
 import com.medimg.imaging.application.ImagingDtos.CompletedFile;
+import com.medimg.imaging.application.ImagingDtos.ErrorReason;
 import com.medimg.imaging.application.ImagingDtos.FileSpec;
 import com.medimg.imaging.application.ImagingDtos.InitUpload;
 import com.medimg.imaging.application.ImagingDtos.InitUploadResponse;
@@ -233,7 +236,22 @@ public class UploadService {
 
     static UploadDto toDto(UploadSession s) {
         return new UploadDto(s.getId(), s.getStatus().name(), s.getProgress(),
-                s.getInputType() == null ? null : s.getInputType().name(), s.getError(), s.getStudyId());
+                s.getInputType() == null ? null : s.getInputType().name(), s.getError(), errorReason(s), s.getStudyId());
+    }
+
+    /** The stored reason, if this version knows its code and the row holds every number the code names. */
+    private static ErrorReason errorReason(UploadSession s) {
+        return s.failureReason().map(reason -> {
+            Map<String, Long> stored = s.failureNumbers();
+            Map<String, Long> numbers = new LinkedHashMap<>();
+            for (String name : reason.numbers()) {
+                if (!stored.containsKey(name)) {
+                    return null;
+                }
+                numbers.put(name, stored.get(name));
+            }
+            return new ErrorReason(reason.name(), numbers);
+        }).orElse(null);
     }
 
     private static String upper(String value, String fallback) {

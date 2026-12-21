@@ -6,9 +6,17 @@ import java.util.UUID;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.medimg.imaging.domain.Study.InputType;
 
-/** A message read from the {@code imaging.results} stream. */
+/**
+ * A message read from the {@code imaging.results} stream. {@code reason} and {@code reasonNumbers} (a JSON object) are
+ * read as the text that was sent and checked by the handler; a message from an older worker has neither.
+ */
 public record IngestResult(UUID uploadId, int attempt, String workerId, Type type, int progress, String payloadJson,
-                           String error, boolean retryable) {
+                           String error, boolean retryable, String reason, String reasonNumbers) {
+
+    public IngestResult(UUID uploadId, int attempt, String workerId, Type type, int progress, String payloadJson,
+                        String error, boolean retryable) {
+        this(uploadId, attempt, workerId, type, progress, payloadJson, error, retryable, null, null);
+    }
 
     public enum Type { STARTED, PROGRESS, DONE, FAILED }
 
