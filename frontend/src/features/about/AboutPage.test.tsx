@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '@/features/auth/authStore';
 import i18n from '@/i18n';
 import { admin, doctor, researcher, technician, tokens } from '@/test/fixtures';
+import { chooseLanguage } from '@/test/language';
 import { renderWithProviders } from '@/test/render';
 import { server } from '@/test/server';
 import AboutPage from './AboutPage';
@@ -250,7 +251,7 @@ describe('AboutPage', () => {
     it('word the X-ray models in the Vietnamese terms of the app', async () => {
       const user = userEvent.setup();
       renderAbout();
-      await user.click(screen.getByText('VI'));
+      await chooseLanguage(user, 'Tiếng Việt');
 
       const text = document.body.textContent ?? '';
       expect(text).toContain('phát hiện');
@@ -293,7 +294,7 @@ describe('AboutPage', () => {
         'However, the dataset has the following attribution requirements:',
       );
 
-      await user.click(screen.getByText('VI'));
+      await chooseLanguage(user, 'Tiếng Việt');
       expect(row(nih, 'Điều khoản')).toHaveTextContent(
         'Tuy nhiên, bộ dữ liệu có các yêu cầu ghi nguồn sau:',
       );
@@ -352,7 +353,7 @@ describe('AboutPage', () => {
     it('keeps every quote in English, marked as English, whatever the language', async () => {
       const user = userEvent.setup();
       renderAbout();
-      await user.click(screen.getByText('VI'));
+      await chooseLanguage(user, 'Tiếng Việt');
 
       const quotes = document.querySelectorAll('blockquote');
       expect(quotes.length).toBeGreaterThanOrEqual(4);
@@ -394,7 +395,7 @@ describe('AboutPage', () => {
     renderAbout();
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('About MedImg');
-    await user.click(screen.getByText('VI'));
+    await chooseLanguage(user, 'Tiếng Việt');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Giới thiệu MedImg');
     expect(
       screen.getByRole('heading', { name: 'Mô hình phân loại X-quang ngực' }),

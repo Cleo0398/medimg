@@ -3102,3 +3102,49 @@ body {
 :is(:lang(ja), :lang(ko)) .demo-banner {
   line-height: 1.35;
 }
+
+/* ---------- Language control ---------- */
+.lang-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lang-select__control {
+  width: 140px;
+}
+
+.lang-select__code {
+  display: none;
+}
+
+.lang-select__list {
+  min-width: 140px;
+}
+
+/* Below 768 px the header and the About page show the two-letter code; the name stays for a
+   screen reader. The sign-in page always has room for the name. */
+@media (max-width: 767px) {
+  .app-header .lang-select__globe,
+  .about-page__actions .lang-select__globe {
+    display: none;
+  }
+  .app-header .lang-select__control,
+  .about-page__actions .lang-select__control {
+    width: 68px;
+  }
+  .app-header .lang-select__code,
+  .about-page__actions .lang-select__code {
+    display: inline;
+  }
+  .app-header .lang-select__name,
+  .about-page__actions .lang-select__name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+}

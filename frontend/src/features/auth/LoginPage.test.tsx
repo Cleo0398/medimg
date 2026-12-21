@@ -4,6 +4,7 @@ import { http as mock, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import i18n from '@/i18n';
 import { researcher, tokens } from '@/test/fixtures';
+import { chooseLanguage } from '@/test/language';
 import { LocationProbe, renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import { useAuthStore } from './authStore';
@@ -257,7 +258,7 @@ describe('LoginPage', () => {
     expect(link).toHaveFocus();
 
     try {
-      await user.click(screen.getByText('VI'));
+      await chooseLanguage(user, 'Tiếng Việt');
       expect(
         screen.getByRole('link', { name: 'Giới thiệu MedImg: mô hình và dữ liệu' }),
       ).toHaveAttribute('href', '/about');

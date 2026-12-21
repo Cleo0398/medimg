@@ -352,7 +352,7 @@ for (const lang of ['en', 'vi'] as const) {
 
     await expect(page.getByRole('button', { name: copy.account })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('button', { name: copy.logout })).toBeInViewport({ ratio: 1 });
-    await expect(page.locator('.app-header .ant-segmented')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.app-header .lang-select')).toBeInViewport({ ratio: 1 });
     const tagline = await page.locator('.app-header__tagline').boundingBox();
     if (!tagline) throw new Error('tagline not laid out');
     expect(tagline.height).toBeLessThanOrEqual(24);

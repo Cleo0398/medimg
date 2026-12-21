@@ -62,3 +62,46 @@ describe('line height for Japanese and Korean', () => {
     expect(rulesFor(`${CJK} .demo-banner`).join('')).toMatch(/line-height:\s*1\.35/);
   });
 });
+
+describe('the language control', () => {
+  const NARROW = '@media (max-width: 767px) {';
+
+  /** The text of the narrow-screen block, up to its closing brace. */
+  function narrowBlock(): string {
+    const start = css.indexOf(NARROW, css.indexOf('.lang-select {'));
+    expect(start).toBeGreaterThan(-1);
+    let depth = 0;
+    for (let i = start + NARROW.length - 1; i < css.length; i += 1) {
+      if (css[i] === '{') depth += 1;
+      if (css[i] === '}') depth -= 1;
+      if (depth === 0) return css.slice(start, i + 1);
+    }
+    return '';
+  }
+
+  it('is 140 px wide with the name shown, and the code hidden', () => {
+    expect(rulesFor('.lang-select__control').join('')).toMatch(/width:\s*140px/);
+    expect(rulesFor('.lang-select__code').join('')).toMatch(/display:\s*none/);
+    expect(rulesFor('.lang-select__list').join('')).toMatch(/min-width:\s*140px/);
+  });
+
+  it('shows the code in 68 px below 768 px in the header and on the About page only', () => {
+    const narrow = narrowBlock();
+    for (const place of ['.app-header', '.about-page__actions']) {
+      expect(narrow).toContain(`${place} .lang-select__control`);
+      expect(narrow).toContain(`${place} .lang-select__code`);
+    }
+    expect(narrow).toMatch(/\.lang-select__control[^{]*\{[^}]*width:\s*68px/);
+    expect(narrow).not.toContain('.login-page__lang');
+  });
+
+  it('keeps the name for a screen reader when the code is shown', () => {
+    const name = /\.lang-select__name[^{]*\{([^}]*)\}/.exec(narrowBlock())?.[1] ?? '';
+    expect(name).toMatch(/clip:\s*rect\(0,\s*0,\s*0,\s*0\)/);
+    expect(name).not.toMatch(/display:\s*none/);
+  });
+
+  it('hides the globe from 768 px down', () => {
+    expect(narrowBlock()).toMatch(/\.lang-select__globe[^{]*\{[^}]*display:\s*none/);
+  });
+});

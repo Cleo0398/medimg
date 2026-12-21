@@ -1,28 +1,69 @@
 import { GlobalOutlined } from '@ant-design/icons';
-import { App, Segmented } from 'antd';
+import { App, Select } from 'antd';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { OFFERED_LANGUAGES, setLanguage } from '@/i18n';
+import { setLanguage, SUPPORTED_LANGUAGES, type Language } from '@/i18n';
 
-type Offered = (typeof OFFERED_LANGUAGES)[number];
+/** Each language written in itself, whatever language the page is in. */
+const NAMES: Record<Language, string> = {
+  vi: 'Tiếng Việt',
+  en: 'English',
+  ja: '日本語',
+  ko: '한국어',
+};
 
-const LABELS: Record<Offered, string> = { vi: 'VI', en: 'EN' };
+function isSupported(language: string): language is Language {
+  return (SUPPORTED_LANGUAGES as readonly string[]).includes(language);
+}
 
+/**
+ * Chooses the language of the page. The selected value draws its name and, for narrow screens,
+ * its two-letter code; the stylesheet shows one of the two.
+ */
 export function LanguageSwitch() {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
-  const value: Offered = i18n.language === 'en' ? 'en' : 'vi';
+  const [loading, setLoading] = useState(false);
+  const current: Language = isSupported(i18n.language) ? i18n.language : 'vi';
+
+  const change = (language: Language) => {
+    setLoading(true);
+    setLanguage(language)
+      .catch(() => {
+        void message.error(t('header.languageLoadFailed'));
+      })
+      .finally(() => setLoading(false));
+  };
+
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-      <GlobalOutlined aria-label={t('header.language')} />
-      <Segmented<Offered>
+    <span className="lang-select">
+      <GlobalOutlined aria-hidden className="lang-select__globe" />
+      <Select<Language>
         size="small"
-        value={value}
-        options={OFFERED_LANGUAGES.map((l) => ({ label: LABELS[l], value: l }))}
-        onChange={(lng) => {
-          setLanguage(lng).catch(() => {
-            void message.error(t('header.languageLoadFailed'));
-          });
+        className="lang-select__control"
+        aria-label={t('header.language')}
+        value={current}
+        loading={loading}
+        popupMatchSelectWidth={false}
+        classNames={{ popup: { root: 'lang-select__list' } }}
+        options={SUPPORTED_LANGUAGES.map((language) => ({
+          value: language,
+          label: <span lang={language}>{NAMES[language]}</span>,
+        }))}
+        labelRender={({ value }) => {
+          const language = value as Language;
+          return (
+            <>
+              <span aria-hidden className="lang-select__code">
+                {language.toUpperCase()}
+              </span>
+              <span lang={language} className="lang-select__name">
+                {NAMES[language]}
+              </span>
+            </>
+          );
         }}
+        onChange={change}
       />
     </span>
   );
