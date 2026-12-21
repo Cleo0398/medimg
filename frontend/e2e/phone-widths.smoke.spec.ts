@@ -731,6 +731,20 @@ async function cutCardTitles(page: Page): Promise<string[]> {
   );
 }
 
+/** Titles, with the state beside them, that touch the top or bottom edge of their card head. */
+async function crampedCardTitles(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('.resources__grid .ant-card-head')].flatMap((head) => {
+      const title = head.querySelector('.ant-card-head-title');
+      if (!title) return [];
+      const edge = head.getBoundingClientRect();
+      const box = title.getBoundingClientRect();
+      const free = Math.min(box.top - edge.top, edge.bottom - box.bottom);
+      return free < 4 ? [(title.textContent ?? '').trim()] : [];
+    }),
+  );
+}
+
 for (const lang of LANGS) {
   for (const withSettings of [true, false]) {
     test(`resources: the page fits a phone ${withSettings ? '' : 'with a settings error '}(${lang})`, async ({
@@ -750,10 +764,14 @@ for (const lang of LANGS) {
     });
   }
 
-  test(`resources: the cards keep their width from a tablet up (${lang})`, async ({ page }) => {
+  test(`resources: the cards keep their width and show whole titles from a tablet up (${lang})`, async ({
+    page,
+  }) => {
     await serve(page, lang, admin, resourcesApi(true));
     await page.goto('/admin/resources');
     await expect(page.locator('.resources__grid .ant-card').first()).toBeVisible();
+    // The state beside a queue title comes with the settings and takes room from the title.
+    await expect(page.getByText(PAUSER).first()).toBeVisible();
     for (const width of [768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await expect
@@ -767,6 +785,8 @@ for (const lang of LANGS) {
           { message: `at ${width} px` },
         )
         .toBeGreaterThanOrEqual(319);
+      await expect.poll(() => cutCardTitles(page), { message: `at ${width} px` }).toEqual([]);
+      await expect.poll(() => crampedCardTitles(page), { message: `at ${width} px` }).toEqual([]);
     }
   });
 }

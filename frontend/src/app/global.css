@@ -2683,6 +2683,15 @@ body {
   margin-bottom: 24px;
 }
 
+/* A long title wraps instead of being cut, and keeps its distance from the edges of the head. */
+.resources__grid .ant-card-small .ant-card-head-wrapper {
+  padding-block: 6px;
+}
+
+.resources__grid .ant-card-head-title {
+  white-space: normal;
+}
+
 .resources__usage {
   display: grid;
   grid-template-columns: 72px 1fr;
