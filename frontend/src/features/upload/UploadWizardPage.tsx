@@ -250,7 +250,7 @@ export default function UploadWizardPage() {
               <ZipContentFields value={zipContent} onChange={changeZipContent} form={spacingForm} />
             )}
 
-            <Form layout="inline" style={{ marginTop: 16 }}>
+            <Form layout="inline" className="stack-form" style={{ marginTop: 16 }}>
               <Form.Item label={t('upload.modality')}>
                 <Select
                   aria-label={t('upload.modality')}
@@ -337,8 +337,8 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
         title={t(`upload.phases.${doneKey(flow.inputType, flow.kind)}`)}
         subTitle={t('upload.doneSubtitle')}
         extra={
-          <Space orientation="vertical" align="center" size="middle">
-            <Space wrap>
+          <div className="inline-column">
+            <div className="inline-row inline-row--center">
               <Button
                 type="primary"
                 icon={<EyeOutlined />}
@@ -347,8 +347,8 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
                 {t('upload.openViewer')}
               </Button>
               <RunAiButton studyId={flow.studyId} inputType={flow.inputType} />
-            </Space>
-            <Space>
+            </div>
+            <div className="inline-row inline-row--center">
               <Button type="link" onClick={onRestart}>
                 {t('upload.another')}
               </Button>
@@ -357,8 +357,8 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
                   {t('caseDetail.backToList')}
                 </Button>
               )}
-            </Space>
-          </Space>
+            </div>
+          </div>
         }
       />
     );
@@ -507,10 +507,10 @@ function RunAiButton({ studyId, inputType }: { studyId: Uuid; inputType: InputTy
   };
 
   return (
-    <Space.Compact>
+    <Space.Compact className="run-ai">
       <Select
         aria-label={t('upload.chooseModel')}
-        style={{ width: 220 }}
+        className="run-ai__model"
         loading={models.isPending}
         value={effectiveModel ?? undefined}
         onChange={setModelCode}

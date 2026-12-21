@@ -3173,3 +3173,123 @@ body {
 :root:lang(ko) .ant-steps-item-content {
   overflow-wrap: break-word;
 }
+
+/* ---------- Rows that wrap, and forms that stack on a phone ---------- */
+.inline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-row--center {
+  justify-content: center;
+}
+
+.inline-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  max-width: 100%;
+}
+
+.run-ai {
+  max-width: 100%;
+}
+
+.run-ai__model {
+  width: 220px;
+  min-width: 0;
+}
+
+.wizard-actions,
+.picked-file {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 575px) {
+  .stack-form.ant-form-inline {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .stack-form.ant-form-inline .ant-form-item {
+    width: 100%;
+    margin-inline-end: 0;
+  }
+
+  .stack-form .ant-form-item-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .stack-form .ant-form-item-label {
+    text-align: start;
+    padding-bottom: 4px;
+  }
+
+  .stack-form .ant-form-item-label > label {
+    height: auto;
+  }
+
+  .stack-form .ant-select {
+    max-width: 100%;
+  }
+
+  .run-ai {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .run-ai .run-ai__model {
+    width: 100%;
+  }
+
+  .run-ai .ant-select,
+  .run-ai .ant-btn {
+    border-radius: var(--ant-border-radius) !important;
+    margin-inline-start: 0 !important;
+  }
+
+  .inline-column .inline-row {
+    max-width: 100%;
+  }
+
+  /* A long file name takes its own line and wraps; there is no hover on a phone to read it in full. */
+  .picked-file__name {
+    flex: 1 1 calc(100% - 28px);
+    min-width: 0;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  /* Two long names in an open list may differ only at the end. */
+  .ant-select-dropdown .ant-select-item-option-content {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .ant-result {
+    padding-inline: 8px;
+  }
+
+  .ant-result .ant-result-body {
+    padding: 12px 0;
+  }
+
+  .ant-result .ant-alert {
+    padding: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .ant-result .ant-result-image {
+    zoom: 0.7;
+  }
+}

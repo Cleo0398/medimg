@@ -1,0 +1,282 @@
+/**
+ * Real-browser layout check at phone widths (390, 360 and 320 px) on the production build, with a
+ * mocked API: no sideways scroll, nothing outside the window and no text cut inside its button or
+ * label, with a long case code and long values, in all four languages. A test loads a page and
+ * narrows the window step by step; a page that has to be opened again for each width says so.
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { syntheticChestXray } from './fixtures/png';
+import { LANGS, MESSAGES, splitWords, type Lang } from './fixtures/languages';
+
+const WIDTHS = [390, 360, 320] as const;
+const HEIGHT = 720;
+const SIGNED = 'X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=e2e';
+
+/** One word of 40 characters, no space: the layout has to cut it. */
+const LONG_WORD = 'Cardiomegaly'.repeat(4).slice(0, 40);
+/** A case code of 32 characters, no hyphen. */
+const LONG_CODE = `CASE${'X'.repeat(28)}`;
+
+const PATIENT_ID = '61616161-6161-4161-8161-616161616161';
+const UPLOAD_ID = '62626262-6262-4262-8262-626262626262';
+const STUDY_ID = '63636363-6363-4363-8363-636363636363';
+
+const user = {
+  id: 'u1',
+  username: 'doctor',
+  fullName: 'Dr. Demo Nguyen Van An',
+  roles: ['DOCTOR'],
+};
+
+type Json = Record<string, unknown>;
+
+const patient = {
+  id: PATIENT_ID,
+  code: LONG_CODE,
+  birthYear: 1970,
+  sex: 'M',
+  note: null,
+  studyCount: 0,
+  createdAt: '2026-11-25T08:00:00Z',
+  sample: null,
+  latestStudy: null,
+  lastAiRun: null,
+};
+
+const authApi: Json = {
+  'POST /api/v1/auth/refresh': {
+    accessToken: 'access',
+    refreshToken: 'refresh',
+    expiresIn: 900,
+    user,
+  },
+  'GET /api/v1/me': user,
+};
+
+/** Serves `api` for /api/ paths (exact path, `METHOD /path`), and accepts a PUT to /medimg/. */
+async function serve(page: Page, lang: Lang, api: Json) {
+  await page.route('**/*', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/')) {
+      const body = api[`${request.method()} ${url.pathname}`];
+      if (body === undefined) return route.fulfill({ status: 404, json: { status: 404 } });
+      return route.fulfill({ status: request.method() === 'POST' ? 201 : 200, json: body });
+    }
+    if (url.pathname.startsWith('/medimg/')) return route.fulfill({ status: 200, body: '' });
+    return route.fallback();
+  });
+  await page.addInitScript(
+    ([u, language]) => {
+      localStorage.setItem('medimg.lang', String(language));
+      localStorage.setItem(
+        'medimg.auth',
+        JSON.stringify({ state: { refreshToken: 'refresh', user: u }, version: 1 }),
+      );
+    },
+    [user, lang] as const,
+  );
+}
+
+/** What the page shows outside the window, and what is cut inside its own button or label. */
+async function offenders(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = [];
+    const width = window.innerWidth;
+    const scrollsInside = (el: Element) => !!el.closest('.ant-table-content, .ant-table-body');
+    const visible = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    const describe = (el: Element) =>
+      `${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0] ?? ''} "${(el.textContent ?? '').trim().slice(0, 30)}"`;
+    const within =
+      'button, a, label, input, textarea, .ant-select, .ant-tag, .ant-alert, h1, h2, h3, .ant-card, .ant-picker';
+    for (const el of document.querySelectorAll(within)) {
+      if (!visible(el) || scrollsInside(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.right > width + 0.5 || r.left < -0.5) found.push(`outside: ${describe(el)}`);
+    }
+    for (const el of document.querySelectorAll('.ant-btn, label')) {
+      if (!visible(el)) continue;
+      if (el.scrollWidth > el.clientWidth + 1) found.push(`cut: ${describe(el)}`);
+    }
+    if (document.documentElement.scrollWidth > width) {
+      found.push(`page scrolls sideways by ${document.documentElement.scrollWidth - width}`);
+    }
+    return found;
+  });
+}
+
+/** Narrows the window step by step and checks the page at each width. */
+async function expectFitsPhones(page: Page, lang: Lang, scope = '.page') {
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: HEIGHT });
+    await expect.poll(() => offenders(page), { message: `at ${width} px` }).toEqual([]);
+    if (lang === 'ko') {
+      await expect
+        .poll(() => page.locator(scope).first().evaluate(splitWords), { message: `at ${width} px` })
+        .toEqual([]);
+    }
+  }
+}
+
+const model = {
+  id: 'm1',
+  code: 'cxr',
+  version: '1',
+  name: 'Chest X-ray classifier, general purpose',
+  task: 'CLASSIFICATION_2D',
+  labels: ['Cardiomegaly'],
+};
+
+function uploadApi(outcome: 'done' | 'failed'): Json {
+  const result =
+    outcome === 'done'
+      ? {
+          uploadId: UPLOAD_ID,
+          status: 'DONE',
+          error: null,
+          studyId: STUDY_ID,
+          progress: 100,
+          inputType: 'IMAGE_2D',
+        }
+      : {
+          uploadId: UPLOAD_ID,
+          status: 'FAILED',
+          error: `Image is larger than 50 megapixels ${LONG_WORD}`,
+          studyId: null,
+          progress: 30,
+          inputType: 'IMAGE_2D',
+        };
+  return {
+    ...authApi,
+    [`GET /api/v1/patients/${PATIENT_ID}`]: patient,
+    'GET /api/v1/patients': {
+      content: [patient],
+      page: 0,
+      size: 20,
+      totalElements: 1,
+      totalPages: 1,
+    },
+    'GET /api/v1/models': [model],
+    'POST /api/v1/uploads/init': {
+      uploadId: UPLOAD_ID,
+      files: [
+        {
+          fileId: 'f1',
+          name: 'scan.png',
+          putUrl: `/medimg/uploads/${UPLOAD_ID}/f1/scan.png?${SIGNED}`,
+          expiresAt: '2030-01-01T00:00:00Z',
+        },
+      ],
+    },
+    [`POST /api/v1/uploads/${UPLOAD_ID}/complete`]: result,
+    [`GET /api/v1/uploads/${UPLOAD_ID}`]: result,
+  };
+}
+
+const LONG_FILE_NAME = `chest-radiograph-posteroanterior-view-${'0'.repeat(12)}.png`;
+
+/**
+ * Opens the upload page on the chosen case (step 1). The function it returns goes on to step 2
+ * and picks a file with a long name.
+ */
+async function pickFile(page: Page, lang: Lang) {
+  await page.goto(`/upload?caseId=${PATIENT_ID}`);
+  await expect(page.getByText(LONG_CODE).first()).toBeVisible();
+  return async () => {
+    await page.getByRole('button', { name: MESSAGES[lang].common.next }).click();
+    await page.locator('input[type=file]').setInputFiles({
+      name: LONG_FILE_NAME,
+      mimeType: 'image/png',
+      buffer: syntheticChestXray(64),
+    });
+    await expect(page.getByTestId('picked-file')).toBeVisible();
+  };
+}
+
+/** The long file name is shown in full, on as many lines as it needs, and is not cut with dots. */
+async function expectFileNameWhole(page: Page) {
+  await page.setViewportSize({ width: 320, height: HEIGHT });
+  const name = page.locator('.picked-file__name');
+  await expect(name).toHaveText(LONG_FILE_NAME);
+  await expect
+    .poll(() =>
+      name.evaluate((el) => ({
+        wide: el.scrollWidth > el.clientWidth,
+        high: el.scrollHeight > el.clientHeight + 1,
+        dots: getComputedStyle(el).textOverflow === 'ellipsis',
+      })),
+    )
+    .toEqual({ wide: false, high: false, dots: false });
+}
+
+/** The open list shows every option in full: two long names may differ only at the end. */
+async function expectOptionsWhole(page: Page, list: string) {
+  await page.setViewportSize({ width: 320, height: HEIGHT });
+  await page.getByRole('combobox', { name: list }).click();
+  const options = page.locator('.ant-select-dropdown .ant-select-item-option-content');
+  await expect(options.first()).toBeVisible();
+  await expect
+    .poll(() =>
+      options.evaluateAll((all) =>
+        all.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent),
+      ),
+    )
+    .toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(options.first()).toBeHidden();
+}
+
+for (const lang of LANGS) {
+  test(`upload: the case, the file and the finished step fit a phone (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, uploadApi('done'));
+    const toStepTwo = await pickFile(page, lang);
+    await expectFitsPhones(page, lang);
+    await expectOptionsWhole(page, MESSAGES[lang].upload.searchCase);
+
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await toStepTwo();
+    await expectFitsPhones(page, lang);
+    await expectFileNameWhole(page);
+
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await page.getByRole('button', { name: MESSAGES[lang].upload.start }).click();
+    await expect(
+      page.getByRole('button', { name: MESSAGES[lang].upload.openViewer }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('combobox', { name: MESSAGES[lang].upload.chooseModel }),
+    ).toBeVisible();
+    await expectFitsPhones(page, lang);
+    await expectOptionsWhole(page, MESSAGES[lang].upload.chooseModel);
+  });
+
+  test(`upload: a failed upload fits a phone and its error is readable (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, uploadApi('failed'));
+    const toStepTwo = await pickFile(page, lang);
+    await toStepTwo();
+    await page.getByRole('button', { name: MESSAGES[lang].upload.start }).click();
+    await expect(page.getByRole('button', { name: MESSAGES[lang].upload.tryAgain })).toBeVisible();
+    await expect(page.getByText(LONG_WORD, { exact: false })).toBeVisible();
+    await expectFitsPhones(page, lang);
+    // The error text has room to be read: it is not squeezed into a few characters.
+    await page.setViewportSize({ width: 320, height: HEIGHT });
+    const widths = () =>
+      page.evaluate(() => {
+        const width = (q: string) => document.querySelector(q)?.getBoundingClientRect().width ?? 0;
+        return {
+          alert: Math.round(width('.ant-result .ant-alert')),
+          body: Math.round(width('.ant-result-body')),
+          text: Math.round(width('.ant-result .ant-alert-section')),
+        };
+      });
+    await expect.poll(async () => (await widths()).alert - (await widths()).body).toBe(0);
+    expect((await widths()).text).toBeGreaterThan(90);
+  });
+}
