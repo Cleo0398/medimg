@@ -2,6 +2,7 @@ import enUS from 'antd/locale/en_US';
 import viVN from 'antd/locale/vi_VN';
 import type { Locale as AntdLocale } from 'antd/es/locale';
 import dayjs from 'dayjs';
+import 'dayjs/locale/vi';
 import type { BackendModule } from 'i18next';
 
 /** What a language that is not in the first page load brings with it. */
@@ -42,13 +43,15 @@ const BUNDLED_ANTD: ReadonlyArray<readonly [string, AntdLocale]> = [
   ['en', enUS],
 ];
 const antdLocales = new Map<string, AntdLocale>(BUNDLED_ANTD);
-const dayjsLocales = new Map<string, string>();
+const BUNDLED_DAYJS: ReadonlyArray<readonly [string, string]> = [['vi', 'vi']];
+const dayjsLocales = new Map<string, string>(BUNDLED_DAYJS);
 
 /** Drops what lazy languages registered, so a test starts from the first page load. */
 export function forgetLoadedLanguages(): void {
   antdLocales.clear();
   BUNDLED_ANTD.forEach(([language, locale]) => antdLocales.set(language, locale));
   dayjsLocales.clear();
+  BUNDLED_DAYJS.forEach(([language, name]) => dayjsLocales.set(language, name));
 }
 
 /** antd's own texts for a language; English for one that is not loaded. */
