@@ -503,6 +503,21 @@ describe('the report language of a new report', () => {
     await i18n.changeLanguage('en');
   });
 
+  it.each(['vi', 'en', 'ja', 'ko'] as const)(
+    'describes the report language choice by its note in %s',
+    async (ui) => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+      serve([]);
+      await setLanguage(ui);
+      const messages = BUNDLES[ui];
+      open();
+
+      const note = await screen.findByText(messages.reports.languageNote);
+      const group = screen.getAllByRole('radio')[0]?.closest('[aria-describedby]');
+      expect(group?.getAttribute('aria-describedby')?.split(' ')).toContain(note.id);
+      expect(note.id).not.toBe('');
+    },
+  );
   it.each([
     ['vi', 'vi'],
     ['en', 'en'],

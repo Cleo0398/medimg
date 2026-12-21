@@ -28,7 +28,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 import { patientsApi, studiesApi } from '@/api/endpoints';
@@ -202,6 +202,7 @@ function CreateReportCard({
   const create = useCreateReport(study.id);
   const [template, setTemplate] = useState<ReportTemplate>(defaultTemplate(study.inputType));
   const [language, setLanguage] = useState<ReportLanguage>(defaultLanguage(i18n.language));
+  const languageNoteId = useId();
 
   return (
     <Card title={t('reports.create.title')}>
@@ -218,8 +219,12 @@ function CreateReportCard({
             }))}
           />
         </Form.Item>
-        <Form.Item label={t('reports.language')} extra={t('reports.languageNote')}>
+        <Form.Item
+          label={t('reports.language')}
+          extra={<span id={languageNoteId}>{t('reports.languageNote')}</span>}
+        >
           <Radio.Group
+            aria-describedby={languageNoteId}
             value={language}
             onChange={(e) => setLanguage(e.target.value as ReportLanguage)}
             optionType="button"
