@@ -38,16 +38,20 @@ describe('line breaking for Japanese and Korean', () => {
     );
   });
 
-  it.each([':root:lang(ko) .ant-typography', ':root:lang(ko) .ant-descriptions-item-content'])(
-    'keeps Korean whole in %s',
-    (selector) => {
-      expect(rulesFor(selector).join('')).toMatch(/word-break:\s*keep-all/);
-    },
-  );
+  it.each([
+    ':root:lang(ko) .ant-typography',
+    ':root:lang(ko) .ant-descriptions-item-content',
+    ':root:lang(ko) .ant-steps-item-title',
+    ':root:lang(ko) .ant-steps-item-content',
+  ])('keeps Korean whole in %s', (selector) => {
+    expect(rulesFor(selector).join('')).toMatch(/word-break:\s*keep-all/);
+  });
 
   it.each([
     ':root:lang(ko) .ant-typography:not(.finding-label)',
     ':root:lang(ko) .ant-descriptions-item-content',
+    ':root:lang(ko) .ant-steps-item-title',
+    ':root:lang(ko) .ant-steps-item-content',
   ])('breaks a word longer than its box in %s, and only that', (selector) => {
     expect(rulesFor(selector).join('')).toMatch(/overflow-wrap:\s*break-word/);
   });

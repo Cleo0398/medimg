@@ -196,6 +196,11 @@ body {
   margin-bottom: 16px;
 }
 
+/* A long case code wraps instead of making the page wider than the screen. */
+.page__header > :first-child {
+  min-width: 0;
+}
+
 .page__actions {
   display: flex;
   gap: 8px;
@@ -3156,11 +3161,15 @@ body {
  * ellipsis instead and keep overflow-wrap: normal.
  */
 :root:lang(ko) .ant-typography,
-:root:lang(ko) .ant-descriptions-item-content {
+:root:lang(ko) .ant-descriptions-item-content,
+:root:lang(ko) .ant-steps-item-title,
+:root:lang(ko) .ant-steps-item-content {
   word-break: keep-all;
 }
 
 :root:lang(ko) .ant-typography:not(.finding-label),
-:root:lang(ko) .ant-descriptions-item-content {
+:root:lang(ko) .ant-descriptions-item-content,
+:root:lang(ko) .ant-steps-item-title,
+:root:lang(ko) .ant-steps-item-content {
   overflow-wrap: break-word;
 }
