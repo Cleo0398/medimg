@@ -1,5 +1,6 @@
-import axios from 'axios';
+import axios, { isAxiosError } from 'axios';
 import { authHttp, http } from './http';
+import { StorageUploadError } from './problem';
 import type {
   QueueSettingsDto,
   ResourcesDto,
@@ -125,14 +126,22 @@ export async function putToPresignedUrl(
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  await storage.put(putUrl, file, {
-    headers: { 'Content-Type': contentType },
-    signal,
-    transformRequest: [(data: unknown) => data],
-    onUploadProgress: (e) => {
-      if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100));
-    },
-  });
+  try {
+    await storage.put(putUrl, file, {
+      headers: { 'Content-Type': contentType },
+      signal,
+      transformRequest: [(data: unknown) => data],
+      onUploadProgress: (e) => {
+        if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100));
+      },
+    });
+  } catch (error) {
+    // A cancelled upload passes through as it is; anything else is the storage's doing.
+    if (isAxiosError(error) && error.code !== 'ERR_CANCELED') {
+      throw new StorageUploadError(error.response?.status ?? null, error);
+    }
+    throw error;
+  }
   onProgress?.(100);
 }
 

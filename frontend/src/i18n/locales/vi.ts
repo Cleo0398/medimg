@@ -221,6 +221,7 @@ export const vi = {
       O: 'Khác',
     },
     form: {
+      codeTaken: 'Mã ca này đã tồn tại',
       code: 'Mã ca',
       codeHint: 'Để trống để tự sinh (CASE-xxxxxx)',
       birthYear: 'Năm sinh',
@@ -493,6 +494,10 @@ export const vi = {
     },
   },
   ai: {
+    cancelConflict:
+      'Chưa huỷ được vì trạng thái của lượt chạy vừa thay đổi. Hãy xem trạng thái mới trước khi thử lại.',
+    retryConflict:
+      'Chưa chạy lại được: chỉ chạy lại được lượt chạy đã thất bại hoặc đã huỷ. Hãy xem trạng thái mới trước khi thử lại.',
     title: 'Phân tích AI',
     model: 'Mô hình',
     noModels: 'Chưa có mô hình AI cho loại ảnh này',
@@ -565,6 +570,8 @@ export const vi = {
     },
   },
   review: {
+    inSignedReport:
+      'Phát hiện này nằm trong báo cáo đã ký nên không xoá được. Nếu cần sửa, hãy tạo bản bổ sung cho báo cáo.',
     column: 'Duyệt',
     status: {
       PENDING: 'Chưa duyệt',
@@ -687,6 +694,7 @@ export const vi = {
     },
     languageNote: 'Báo cáo được viết bằng tiếng Anh hoặc tiếng Việt.',
     create: {
+      exists: 'Ca chụp này đã có báo cáo. Hãy tải lại trang để mở báo cáo đó.',
       title: 'Báo cáo mới',
       intro:
         'Bản nháp được điền sẵn các phát hiện đã chấp nhận hoặc đã sửa (của AI và của bác sĩ), các chú thích có nhãn, ghi chú hoặc số đo, và kỹ thuật chụp của ca chụp.',
@@ -739,6 +747,8 @@ export const vi = {
       downloaded: 'Trình duyệt chặn mở thẻ mới nên bản xem trước đã được tải về.',
     },
     sign: {
+      conflict:
+        'Chữ ký của bạn chưa được ghi nhận. Báo cáo đang được tải lại; hãy kiểm tra trước khi tiếp tục.',
       button: 'Ký và chốt',
       hint: 'Sau khi ký, báo cáo không sửa được nữa; mọi điều chỉnh phải qua bản bổ sung.',
       needsImpression: 'Hãy viết phần kết luận trước',
@@ -765,6 +775,7 @@ export const vi = {
         'Phần Mô tả có thể chưa có các phát hiện này. Dùng “Điền lại từ các phát hiện đã duyệt” để viết lại phần đó.',
     },
     discard: {
+      changed: 'Không huỷ được vì bản nháp vừa được ký hoặc thay đổi. Hãy tải lại trang để xem.',
       button: 'Huỷ bản nháp',
       confirm: 'Huỷ bản nháp này cùng các ảnh khoá?',
       done: 'Đã huỷ bản nháp',
@@ -774,6 +785,7 @@ export const vi = {
       open: 'Mở PDF',
     },
     amend: {
+      exists: 'Báo cáo này đã có bản nháp hoặc phiên bản mới hơn. Hãy tải lại trang để xem.',
       button: 'Tạo bản bổ sung',
       hint: 'Báo cáo đã ký là bản chốt. Để sửa hoặc bổ sung, hãy tạo bản bổ sung (phiên bản tiếp theo).',
       done: 'Đã tạo bản bổ sung v{{version}}',
@@ -787,6 +799,8 @@ export const vi = {
     signedLine: '{{name}} ký lúc {{time}}',
     updatedLine: 'Lưu lần cuối {{time}}',
     addImage: {
+      exists:
+        'Ca chụp này vừa có báo cáo do người khác tạo. Hãy bấm Thêm lần nữa để thêm ảnh vào báo cáo đó.',
       button: 'Thêm vào báo cáo',
       tooltip: 'Chụp khung đang xem (kèm chú thích đang hiện) làm ảnh khoá của báo cáo',
       title: 'Thêm ảnh khoá vào báo cáo',
@@ -1101,6 +1115,7 @@ export const vi = {
         selfReset: 'Hãy đổi mật khẩu của chính bạn từ menu tài khoản.',
       },
       form: {
+        notSaved: 'Chưa lưu được thay đổi',
         createTitle: 'Người dùng mới',
         editTitle: 'Sửa {{username}}',
         username: 'Tên đăng nhập',
@@ -1268,6 +1283,30 @@ export const vi = {
     },
   },
   errors: {
+    detail: 'Chi tiết (tiếng Anh):',
+    field: 'Không được chấp nhận. Xem lý do ở phía trên.',
+    validation: 'Có giá trị chưa hợp lệ. Hãy kiểm tra lại các ô đã nhập.',
+    forbidden: 'Bạn không có quyền thực hiện thao tác này.',
+    notFound: 'Không tìm thấy dữ liệu này. Có thể dữ liệu đã bị xoá.',
+    conflict:
+      'Không thực hiện được vì dữ liệu vừa thay đổi hoặc không cho phép thao tác này. Hãy tải lại trang rồi thử lại.',
+    tooManyRequests: 'Quá nhiều yêu cầu. Vui lòng đợi vài phút rồi thử lại.',
+    rejected: 'Máy chủ không chấp nhận yêu cầu này (HTTP {{status}}).',
+    server: 'Máy chủ gặp lỗi (HTTP {{status}}). Vui lòng thử lại sau giây lát.',
+    network: 'Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.',
+    timeout:
+      'Máy chủ trả lời quá lâu. Nếu bạn vừa lưu hoặc gửi gì đó, hãy tải lại trang để kiểm tra trước khi làm lại.',
+    storage: 'Kho lưu trữ từ chối tệp (HTTP {{status}}). Hãy thử lại.',
+    storageNetwork: 'Không gửi được tệp tới kho lưu trữ. Hãy kiểm tra mạng rồi thử lại.',
+    lastAdmin:
+      'Đây là quản trị viên hoạt động cuối cùng. Trước tiên, hãy cấp vai trò Quản trị cho một tài khoản đang hoạt động khác.',
+    modelDisabled:
+      'Quản trị viên đã tắt mô hình này nên không chạy được. Hãy chọn mô hình khác hoặc liên hệ quản trị viên.',
+    modelStatus:
+      'Mô hình này đang thử nghiệm hoặc đã ngừng dùng nên không bật/tắt được. Danh sách đang được tải lại.',
+    exportTooLarge:
+      'Tệp xuất sẽ có {{rows}} dòng, nhiều hơn mức tối đa {{max}} dòng. Hãy chọn khoảng thời gian ngắn hơn hoặc thêm bộ lọc.',
+    dateRange: 'Khoảng thời gian không hợp lệ hoặc quá dài. Hãy chọn khoảng khác.',
     notFoundTitle: 'Không tìm thấy trang',
     notFoundBody: 'Đường dẫn bạn mở không tồn tại.',
     boundaryTitle: 'Giao diện gặp lỗi',
