@@ -48,6 +48,8 @@ interface Calls {
   previewAnswered: number;
   /** Links to the signed PDF the server has answered. */
   pdfAnswered: number;
+  /** Signings and refills the server has answered. */
+  confirmedAnswered: number;
 }
 
 /** What the server writes into Technique and Findings on a refill. */
@@ -70,6 +72,10 @@ interface ServeOptions {
   holdPdfLink?: Promise<void>;
   /** The held link is refused instead of given. */
   failPdfLink?: boolean;
+  /** The signing or the refill is answered once this promise settles. */
+  holdConfirmed?: Promise<void>;
+  /** The held signing or refill is refused as out of date. */
+  refuseConfirmed?: boolean;
 }
 
 function serve(
@@ -82,6 +88,8 @@ function serve(
     holdPreview,
     holdPdfLink,
     failPdfLink,
+    holdConfirmed,
+    refuseConfirmed = false,
   }: ServeOptions = {},
 ) {
   let reports = initial;
@@ -97,6 +105,7 @@ function serve(
     previews: [],
     previewAnswered: 0,
     pdfAnswered: 0,
+    confirmedAnswered: 0,
   };
   const put = (r: ReportDto) => {
     reports = reports.some((x) => x.id === r.id)
@@ -160,6 +169,9 @@ function serve(
     mock.post(`${API}/reports/:id/finalize`, async ({ params, request }) => {
       const body = (await request.json()) as FinalizeReportRequest;
       calls.finalized.push(body);
+      await holdConfirmed;
+      calls.confirmedAnswered += 1;
+      if (refuseConfirmed) return HttpResponse.json({ status: 409 }, { status: 409 });
       const current = find(params.id);
       return HttpResponse.json(
         put({
@@ -174,8 +186,10 @@ function serve(
     mock.post(`${API}/reports/:id/refill`, async ({ params, request }) => {
       const body = (await request.json()) as RefillReportRequest;
       calls.refilled.push(body);
+      await holdConfirmed;
+      calls.confirmedAnswered += 1;
       const current = find(params.id);
-      if (conflictOnRefill || body.rowVersion !== current.rowVersion) {
+      if (conflictOnRefill || refuseConfirmed || body.rowVersion !== current.rowVersion) {
         return HttpResponse.json({ status: 409, detail: 'Stale row version' }, { status: 409 });
       }
       return HttpResponse.json(
@@ -699,13 +713,13 @@ describe('ReportPage', () => {
           .some((heading) => !heading.closest('.ant-modal')?.classList.contains('ant-zoom-leave'));
 
       /** The draft has text and the dialog is open. */
-      async function openDialog() {
+      async function openDialog(options: ServeOptions = {}) {
         const user = userEvent.setup();
-        const calls = serve([report({ impression: 'Cardiomegaly.' })]);
-        openGuarded();
+        const calls = serve([report({ impression: 'Cardiomegaly.' })], options);
+        const { queryClient } = openGuarded();
         await user.click(await screen.findByRole('button', { name: button }));
         const dialog = await findModal(title);
-        return { user, calls, dialog };
+        return { user, calls, dialog, queryClient };
       }
 
       it.each([
@@ -737,6 +751,33 @@ describe('ReportPage', () => {
 
         await waitFor(() => expect(sent(calls)).toHaveLength(1));
       });
+
+      it.each([
+        ['answered', false],
+        ['refused', true],
+      ])(
+        'shows and stores nothing for the next user when the confirmed request is %s late',
+        async (_how, refuseConfirmed) => {
+          const hold = gate();
+          const { user, calls, dialog, queryClient } = await openDialog({
+            holdConfirmed: hold.opened,
+            refuseConfirmed,
+          });
+          await user.click(within(dialog).getByRole('button', { name: ok }));
+          await waitFor(() => expect(sent(calls)).toHaveLength(1));
+
+          await changeUser();
+          const readsBefore = calls.details;
+          hold.open();
+          await waitFor(() => expect(calls.confirmedAnswered).toBe(1));
+          await settle();
+
+          expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+          expect(calls.details).toBe(readsBefore);
+          expect(queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+          expect(sent(calls)).toHaveLength(1);
+        },
+      );
 
       it('does not open when the page was left and the user changed while the draft is saved', async () => {
         const user = userEvent.setup();
