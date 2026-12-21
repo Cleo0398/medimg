@@ -689,6 +689,7 @@ export const ja: Messages = {
       vi: 'Tiếng Việt',
       en: 'English',
     },
+    languageNote: 'レポートは英語またはベトナム語で作成されます。',
     create: {
       title: '新規レポート',
       intro:

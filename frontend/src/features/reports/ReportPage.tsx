@@ -218,7 +218,7 @@ function CreateReportCard({
             }))}
           />
         </Form.Item>
-        <Form.Item label={t('reports.language')}>
+        <Form.Item label={t('reports.language')} extra={t('reports.languageNote')}>
           <Radio.Group
             value={language}
             onChange={(e) => setLanguage(e.target.value as ReportLanguage)}

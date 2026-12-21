@@ -687,6 +687,7 @@ export const en: Messages = {
       vi: 'Vietnamese',
       en: 'English',
     },
+    languageNote: 'Reports are written in English or Vietnamese.',
     create: {
       title: 'New report',
       intro:

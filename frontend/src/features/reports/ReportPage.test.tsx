@@ -12,6 +12,8 @@ import type {
   UserDto,
 } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
+import i18n, { setLanguage } from '@/i18n';
+import { BUNDLES } from '@/test/bundles';
 import {
   aiFinding,
   doctor,
@@ -494,4 +496,56 @@ describe('ReportPage', () => {
     expect(screen.queryByRole('button', { name: /Refill/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Preview PDF/ })).toBeInTheDocument();
   });
+});
+
+describe('the report language of a new report', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it.each([
+    ['vi', 'vi'],
+    ['en', 'en'],
+    ['ja', 'en'],
+    ['ko', 'en'],
+  ] as const)('in %s the draft is made in %s unless another is chosen', async (ui, chosen) => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+    const calls = serve([]);
+    await setLanguage(ui);
+    const messages = BUNDLES[ui];
+    open();
+
+    expect(await screen.findByText(messages.reports.create.title)).toBeInTheDocument();
+    expect(screen.getByText(messages.reports.languageNote)).toBeInTheDocument();
+    const checked = screen
+      .getAllByRole('radio')
+      .filter((radio) => (radio as HTMLInputElement).checked)
+      .map((radio) => radio.getAttribute('value'));
+    expect(checked).toEqual([chosen]);
+    await user.click(
+      screen.getByRole('button', { name: new RegExp(messages.reports.create.submit) }),
+    );
+
+    await waitFor(() => expect(calls.created).toEqual([{ template: 'CXR', language: chosen }]));
+  });
+
+  it.each(['vi', 'en', 'ja', 'ko'] as const)(
+    'offers Vietnamese and English only, named as the %s file names them',
+    async (ui) => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+      serve([]);
+      await setLanguage(ui);
+      const messages = BUNDLES[ui];
+      open();
+
+      expect(await screen.findByText(messages.reports.create.title)).toBeInTheDocument();
+      expect(screen.getAllByRole('radio').map((radio) => radio.getAttribute('value'))).toEqual([
+        'vi',
+        'en',
+      ]);
+      expect(screen.getByText(messages.reports.languages.vi)).toBeInTheDocument();
+      expect(screen.getByText(messages.reports.languages.en)).toBeInTheDocument();
+    },
+  );
 });

@@ -685,6 +685,7 @@ export const vi = {
       vi: 'Tiếng Việt',
       en: 'Tiếng Anh',
     },
+    languageNote: 'Báo cáo được viết bằng tiếng Anh hoặc tiếng Việt.',
     create: {
       title: 'Báo cáo mới',
       intro:
