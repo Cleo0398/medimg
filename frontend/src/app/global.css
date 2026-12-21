@@ -1070,8 +1070,9 @@ body {
   min-width: 0;
 }
 
+/* Sideways only: a table that rounds to a pixel taller than the box must not bring a scrollbar. */
 .study-jobs {
-  overflow-x: auto;
+  overflow: auto hidden;
 }
 
 .study-card__body {
@@ -2677,9 +2678,18 @@ body {
 /* Admin resources page: queue and worker cards. */
 .resources__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 16px;
   margin-bottom: 24px;
+}
+
+/* A long title wraps instead of being cut, and keeps its distance from the edges of the head. */
+.resources__grid .ant-card-small .ant-card-head-wrapper {
+  padding-block: 6px;
+}
+
+.resources__grid .ant-card-head-title {
+  white-space: normal;
 }
 
 .resources__usage {
@@ -3338,24 +3348,28 @@ body {
   }
 
   /* The title may wrap and the buttons of the card head go below it. */
-  .report-page .ant-card-head-wrapper {
+  .report-page .ant-card-head-wrapper,
+  .resources__grid .ant-card-head-wrapper {
     flex-wrap: wrap;
     padding-block: 12px;
     row-gap: 8px;
   }
 
-  .report-page .ant-card-small .ant-card-head-wrapper {
+  .report-page .ant-card-small .ant-card-head-wrapper,
+  .resources__grid .ant-card-small .ant-card-head-wrapper {
     padding-block: 6px;
     row-gap: 4px;
   }
 
-  .report-page .ant-card-head-title {
+  .report-page .ant-card-head-title,
+  .resources__grid .ant-card-head-title {
     flex: 1 1 100%;
     padding-block: 0;
     white-space: normal;
   }
 
-  .report-page .ant-card-extra {
+  .report-page .ant-card-extra,
+  .resources__grid .ant-card-extra {
     margin-inline-start: 0;
     padding-block: 0;
   }

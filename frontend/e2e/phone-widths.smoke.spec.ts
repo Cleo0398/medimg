@@ -643,8 +643,153 @@ test('log out saves the text typed a moment ago before it signs out', async ({ p
   await page.getByRole('button', { name: 'Log out', exact: true }).click();
 
   await expect(page).toHaveURL(/\/login/);
-  expect(seen).toEqual(['save: Typed just now.', 'logout']);
+  // The page changes at once; the log-out request may be seen a moment later.
+  await expect.poll(() => seen).toEqual(['save: Typed just now.', 'logout']);
 });
+
+const GB = 1024 ** 3;
+
+function resourcesWorker(overrides: Json): Json {
+  return {
+    workerId: 'a1b2c3d4e5f6a7b8',
+    role: 'ai',
+    kind: 'cpu',
+    stream: 'ai.jobs.cpu',
+    state: 'idle',
+    job: null,
+    cpu: { usedCores: 1.2, limitCores: 3 },
+    memory: { usedBytes: 2 * GB, limitBytes: 6 * GB, peakBytes: 3 * GB },
+    threads: 3,
+    startedAt: '2026-12-01T09:00:00Z',
+    reportedAt: '2026-12-01T10:04:58Z',
+    heldJobs: [],
+    minFreeMemoryBytes: null,
+    machineMemory: { availableBytes: 8 * GB, totalBytes: 16 * GB },
+    ...overrides,
+  };
+}
+
+const PAUSER = 'Dr. Demo Nguyen Van An Long Family Name';
+
+/** The longest contents: a worker waiting for memory, one gone silent, a paused queue, a long name. */
+function resourcesApi(withSettings: boolean): Json {
+  const queue = (waiting: number) => ({
+    waiting,
+    running: 3,
+    oldestWaitingSince: '2026-12-01T09:00:00Z',
+  });
+  const settings = (name: 'AI' | 'INGEST', paused: boolean) => ({
+    queue: name,
+    paused,
+    pausedAt: paused ? '2026-12-01T09:30:00Z' : null,
+    pausedBy: paused ? { id: 'u9', fullName: PAUSER } : null,
+    resumedAt: null,
+    threads: null,
+    minFreeMemoryBytes: 6 * GB,
+    version: 1,
+    updatedAt: '2026-12-01T09:30:00Z',
+  });
+  return {
+    ...authApi(admin),
+    'GET /api/v1/admin/resources': {
+      generatedAt: '2026-12-01T10:05:00Z',
+      workers: [
+        resourcesWorker({
+          state: 'waitingForMemory',
+          heldJobs: [{ id: 'j1', modelCode: 'ct-totalseg', heldSince: '2026-12-01T10:00:00Z' }],
+          minFreeMemoryBytes: 6 * GB,
+          machineMemory: { availableBytes: 2 * GB, totalBytes: 16 * GB },
+        }),
+        resourcesWorker({
+          workerId: 'ffeeddccbbaa9988',
+          kind: 'gpu',
+          state: 'busy',
+          reportedAt: '2026-12-01T10:03:00Z',
+        }),
+        resourcesWorker({ workerId: 'ingest01', role: 'ingest', kind: null, state: 'paused' }),
+      ],
+      aiJobs: queue(12345),
+      ingestJobs: queue(678),
+    },
+    ...(withSettings
+      ? {
+          'GET /api/v1/admin/workers/settings': {
+            ai: settings('AI', true),
+            ingest: settings('INGEST', false),
+          },
+        }
+      : {}),
+  };
+}
+
+/** Titles of the cards on the page that the layout cut with an ellipsis. */
+async function cutCardTitles(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('.ant-card-head-title')]
+      .filter((el) => el.scrollWidth > el.clientWidth + 1)
+      .map((el) => (el.textContent ?? '').trim().slice(0, 30)),
+  );
+}
+
+/** Titles, with the state beside them, that touch the top or bottom edge of their card head. */
+async function crampedCardTitles(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('.resources__grid .ant-card-head')].flatMap((head) => {
+      const title = head.querySelector('.ant-card-head-title');
+      if (!title) return [];
+      const edge = head.getBoundingClientRect();
+      const box = title.getBoundingClientRect();
+      const free = Math.min(box.top - edge.top, edge.bottom - box.bottom);
+      return free < 4 ? [(title.textContent ?? '').trim()] : [];
+    }),
+  );
+}
+
+for (const lang of LANGS) {
+  for (const withSettings of [true, false]) {
+    test(`resources: the page fits a phone ${withSettings ? '' : 'with a settings error '}(${lang})`, async ({
+      page,
+    }) => {
+      await serve(page, lang, admin, resourcesApi(withSettings));
+      await page.goto('/admin/resources');
+      await expect(page.locator('.resources__grid .ant-card').first()).toBeVisible();
+      // The settings come with a request of their own: measure once they, or their error, are there.
+      const loaded = withSettings ? PAUSER : MESSAGES[lang].admin.resources.pause.loadError;
+      await expect(page.getByText(loaded).first()).toBeVisible();
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await expect.poll(() => offenders(page), { message: `at ${width} px` }).toEqual([]);
+        await expect.poll(() => cutCardTitles(page), { message: `at ${width} px` }).toEqual([]);
+      }
+    });
+  }
+
+  test(`resources: the cards keep their width and show whole titles from a tablet up (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, admin, resourcesApi(true));
+    await page.goto('/admin/resources');
+    await expect(page.locator('.resources__grid .ant-card').first()).toBeVisible();
+    // The state beside a queue title comes with the settings and takes room from the title.
+    await expect(page.getByText(PAUSER).first()).toBeVisible();
+    for (const width of [768, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect
+        .poll(
+          () =>
+            page
+              .locator('.resources__grid .ant-card')
+              .evaluateAll((cards) =>
+                Math.min(...cards.map((card) => card.getBoundingClientRect().width)),
+              ),
+          { message: `at ${width} px` },
+        )
+        .toBeGreaterThanOrEqual(319);
+      await expect.poll(() => cutCardTitles(page), { message: `at ${width} px` }).toEqual([]);
+      await expect.poll(() => crampedCardTitles(page), { message: `at ${width} px` }).toEqual([]);
+    }
+  });
+}
 
 const adminDoctor = {
   id: 'u1',

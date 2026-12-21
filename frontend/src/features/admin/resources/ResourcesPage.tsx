@@ -83,7 +83,7 @@ function WorkerCard({ worker, now }: { worker: WorkerDto; now: number }) {
       role="region"
       aria-label={`${title} ${worker.workerId}`}
       title={
-        <Space>
+        <Space wrap>
           {title}
           <Tag
             color={STATE_COLORS[state]}

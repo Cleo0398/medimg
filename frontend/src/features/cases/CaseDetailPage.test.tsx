@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { http as mock, HttpResponse } from 'msw';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PredictionDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import i18n from '@/i18n';
@@ -58,12 +58,48 @@ describe('AI note on the case page', () => {
   });
 });
 
+/**
+ * jsdom does no layout: the width of the table and of its box are stubbed, and the observer the
+ * page uses to follow a resize is replaced by one the test can fire.
+ */
+const boxes = { content: 500, box: 300 };
+const observers: Array<() => void> = [];
+
 describe('AI history on the case page', () => {
+  beforeEach(() => {
+    boxes.content = 500;
+    boxes.box = 300;
+    observers.length = 0;
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => boxes.content);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => boxes.box);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          observers.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const resize = (content: number) =>
+    act(() => {
+      boxes.content = content;
+      for (const callback of observers) callback();
+    });
+
   it('scrolls sideways inside a focusable region instead of widening the page', async () => {
     renderCase([donePrediction], false);
 
     const region = await screen.findByRole('region', { name: 'AI analysis history' });
-    expect(region).toHaveAttribute('tabindex', '0');
+    await waitFor(() => expect(region).toHaveAttribute('tabindex', '0'));
     expect(region).toHaveClass('study-jobs');
     expect(within(region).getByRole('table')).toBeInTheDocument();
   });
@@ -76,28 +112,27 @@ describe('AI history on the case page', () => {
     expect(within(region).queryByText(/ms$/)).not.toBeInTheDocument();
   });
 
-  it('is not a tab stop on a wide screen', async () => {
-    const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
-    Object.defineProperty(window, 'matchMedia', {
-      writable: true,
-      configurable: true,
-      value: (query: string) => ({
-        matches: true,
-        media: query,
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
-        addListener: () => undefined,
-        removeListener: () => undefined,
-      }),
-    });
-    try {
-      renderCase([donePrediction], false);
+  it('is not a tab stop where the table fits its box', async () => {
+    boxes.content = 300;
+    renderCase([donePrediction], false);
 
-      const region = await screen.findByRole('region', { name: 'AI analysis history' });
-      expect(region).not.toHaveAttribute('tabindex');
-    } finally {
-      if (original) Object.defineProperty(window, 'matchMedia', original);
-    }
+    const region = await screen.findByRole('region', { name: 'AI analysis history' });
+    await within(region).findByRole('table');
+    expect(region).not.toHaveAttribute('tabindex');
+  });
+
+  it('becomes a tab stop when the table grows past its box, and stops being one when it fits', async () => {
+    boxes.content = 300;
+    renderCase([donePrediction], false);
+    const region = await screen.findByRole('region', { name: 'AI analysis history' });
+    await within(region).findByRole('table');
+    expect(region).not.toHaveAttribute('tabindex');
+
+    resize(480);
+    await waitFor(() => expect(region).toHaveAttribute('tabindex', '0'));
+
+    resize(300);
+    await waitFor(() => expect(region).not.toHaveAttribute('tabindex'));
   });
 });
 
