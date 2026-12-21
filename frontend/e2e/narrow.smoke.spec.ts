@@ -1,11 +1,12 @@
 /**
  * Real-browser layout check at 320 x 720 (production build, mocked API and storage): no sideways
  * scroll, a header that fits, findings that stack and cut a very long label, tool switches that
- * keep their names, and a case page whose study card stacks. Both languages, because the
- * Vietnamese copy is the longest.
+ * keep their names, and a case page whose study card stacks. All four languages: Vietnamese has
+ * the longest words, Japanese and Korean the tallest glyphs and their own line breaking.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { syntheticChestXray } from './fixtures/png';
+import { LANGS, MESSAGES, wordsStayWhole, type Lang } from './fixtures/languages';
 import { DIMS, generateSyntheticStudy, LABELS, SPACING } from './fixtures/synthetic';
 
 test.use({ viewport: { width: 320, height: 720 } });
@@ -29,7 +30,6 @@ const user = {
 };
 
 type Json = Record<string, unknown>;
-type Lang = 'en' | 'vi';
 
 const finding = (id: string, label: string, confidence: number): Json => ({
   id,
@@ -58,9 +58,18 @@ const patient = {
   lastAiRun: null,
 };
 
+const copyOf = (lang: 'ja' | 'ko') => ({
+  account: MESSAGES[lang].header.account,
+  logout: MESSAGES[lang].header.logout,
+  help: MESSAGES[lang].ai.scoreHelpLabel,
+  cross: new RegExp(`${MESSAGES[lang].viewer.mpr.crosshairs}$`),
+});
+
 const COPY = {
   en: { account: 'Account menu', logout: 'Log out', help: 'About the score', cross: /Crosshairs$/ },
   vi: { account: 'Menu tài khoản', logout: 'Đăng xuất', help: 'Về điểm số', cross: /Tâm ngắm$/ },
+  ja: copyOf('ja'),
+  ko: copyOf('ko'),
 } as const;
 
 /** Serves `api` for /api/ paths and `files` for signed /medimg/ paths; the rest is not mocked. */
@@ -301,7 +310,7 @@ async function expectNoSidewaysScroll(page: Page) {
   expect(fits).toBe(true);
 }
 
-for (const lang of ['en', 'vi'] as const) {
+for (const lang of LANGS) {
   const copy = COPY[lang];
 
   test(`the findings stack, cut a long label and keep the score help (${lang})`, async ({
@@ -423,7 +432,10 @@ for (const lang of ['en', 'vi'] as const) {
     await text.hover();
     await expect(page.getByRole('tooltip')).toContainText(LONG_STRUCTURE);
   });
+}
 
+/** The study card, in Vietnamese and English. */
+for (const lang of ['en', 'vi'] as const) {
   test(`the case page stacks the study card (${lang})`, async ({ page }) => {
     await mockXray(page, lang);
     await page.goto(`/cases/${PATIENT_ID}`);
@@ -529,9 +541,25 @@ async function mockCases(page: Page, lang: Lang) {
 const LABEL = {
   en: { birthYear: 'Birth year', lastAi: 'Last AI run' },
   vi: { birthYear: 'Năm sinh', lastAi: 'Lần chạy AI gần nhất' },
+  ja: MESSAGES.ja.cases.columns,
+  ko: MESSAGES.ko.cases.columns,
 } as const;
 
-for (const lang of ['en', 'vi'] as const) {
+/** The text on the tile of a case with no study, and the title of the note column. */
+const NO_STUDIES = {
+  en: 'No studies yet',
+  vi: 'Chưa có ca chụp',
+  ja: MESSAGES.ja.cases.noStudies,
+  ko: MESSAGES.ko.cases.noStudies,
+} as const;
+const NOTE_HEADER = {
+  en: 'Note',
+  vi: 'Ghi chú',
+  ja: MESSAGES.ja.cases.columns.note,
+  ko: MESSAGES.ko.cases.columns.note,
+} as const;
+
+for (const lang of LANGS) {
   for (const width of [768, 320]) {
     test(`the cases list stacks one block per case at ${width} px (${lang})`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
@@ -574,9 +602,7 @@ for (const lang of ['en', 'vi'] as const) {
       expect(clampStyle.cut).toBe(true);
       // The tile of a CT and the text of a case with no study are in their own rows.
       await expect(page.getByRole('img', { name: 'CT ABDOMEN' })).toBeVisible();
-      await expect(
-        page.getByRole('img', { name: lang === 'en' ? 'No studies yet' : 'Chưa có ca chụp' }),
-      ).toBeVisible();
+      await expect(page.getByRole('img', { name: NO_STUDIES[lang] })).toBeVisible();
     });
   }
 
@@ -591,9 +617,7 @@ for (const lang of ['en', 'vi'] as const) {
     await expectNoSidewaysScroll(page);
     const row = page.locator('.cases-table tbody tr').first();
     expect(await row.evaluate((el) => getComputedStyle(el).display)).toBe('table-row');
-    await expect(
-      page.getByRole('columnheader', { name: lang === 'en' ? 'Note' : 'Ghi chú' }),
-    ).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: NOTE_HEADER[lang] })).toBeVisible();
     const note = row.locator('.cases-table__clamp');
     expect(await note.evaluate((el) => getComputedStyle(el).textOverflow)).toBe('ellipsis');
     expect(await note.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
@@ -624,7 +648,7 @@ for (const lang of ['en', 'vi'] as const) {
   });
 }
 
-for (const lang of ['en', 'vi'] as const) {
+for (const lang of LANGS) {
   for (const width of [1100, 900]) {
     test(`the cases list fits beside the rail at ${width} px with the note under the code (${lang})`, async ({
       page,
@@ -654,6 +678,103 @@ for (const lang of ['en', 'vi'] as const) {
       );
     });
   }
+}
+
+/**
+ * Japanese and Korean at 1280 px, with no allowance for the machine's fonts: a CJK glyph is one em
+ * wide in every font, so a title or a tile that does not fit here is a copy that is too long.
+ */
+for (const lang of ['ja', 'ko'] as const) {
+  test.describe(`the cases list is not cut at 1280 px (${lang})`, () => {
+    const columns = MESSAGES[lang].cases.columns;
+
+    test.beforeEach(async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await mockCases(page, lang);
+      await page.goto('/cases');
+      await expect(page.getByRole('link', { name: 'CASE-E2E' })).toBeVisible();
+    });
+
+    test('every column title is shown whole', async ({ page }) => {
+      const headers = page.locator('.cases-table thead th');
+      await expect(headers.first()).toBeVisible();
+      const cut: string[] = [];
+      for (const header of await headers.all()) {
+        const whole = await header.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+        );
+        if (!whole) cut.push(await header.innerText());
+      }
+      expect(cut).toEqual([]);
+    });
+
+    test('the titles of the birth year and of the last AI run are whole', async ({ page }) => {
+      for (const title of [columns.birthYear, columns.lastAi]) {
+        const header = page.getByRole('columnheader', { name: title });
+        await expect(header).toBeVisible();
+        const box = await header.evaluate((el) => ({
+          across: el.scrollWidth - el.clientWidth,
+          down: el.scrollHeight - el.clientHeight,
+        }));
+        expect(box, title).toEqual({ across: 0, down: 0 });
+      }
+    });
+
+    test('breaks lines by the rules of its language', async ({ page }) => {
+      const style = await page.evaluate(() => {
+        const header = document.querySelector('.cases-table thead th');
+        const cell = document.querySelector('.cases-table tbody td');
+        const banner = document.querySelector('.demo-banner');
+        if (!header || !cell || !banner) throw new Error('the page is not drawn');
+        return {
+          lineBreak: getComputedStyle(document.documentElement).lineBreak,
+          headerWordBreak: getComputedStyle(header).wordBreak,
+          cellWordBreak: getComputedStyle(cell).wordBreak,
+          tracking: getComputedStyle(banner).letterSpacing,
+          bannerLine: getComputedStyle(banner).lineHeight,
+        };
+      });
+      if (lang === 'ja') expect(style.lineBreak).toBe('strict');
+      if (lang === 'ko') {
+        expect(style.headerWordBreak).toBe('keep-all');
+        expect(style.cellWordBreak).toBe('keep-all');
+      }
+      expect(['0px', 'normal']).toContain(style.tracking);
+      expect(Number.parseFloat(style.bannerLine) / 13).toBeGreaterThanOrEqual(1.34);
+    });
+
+    if (lang === 'ko') {
+      test('no title is split inside a word', async ({ page }) => {
+        const headers = page.locator('.cases-table thead th');
+        await expect(headers.first()).toBeVisible();
+        const split: string[] = [];
+        for (const header of await headers.all()) {
+          if (!(await header.evaluate(wordsStayWhole))) split.push(await header.innerText());
+        }
+        expect(split).toEqual([]);
+        await expect(page.getByRole('columnheader', { name: columns.birthYear })).toBeVisible();
+      });
+    }
+
+    test('the tile of a case with no study shows its text on lines of 18 px', async ({ page }) => {
+      const tile = page.locator('.case-thumb--no-study');
+      await expect(tile).toBeVisible();
+      const shown = await tile.evaluate((el) => {
+        const text = el.querySelector('span');
+        if (!text) throw new Error('the tile has no text');
+        return {
+          lineHeight: getComputedStyle(el).lineHeight,
+          textHeight: text.getBoundingClientRect().height,
+          cutAcross: el.scrollWidth - el.clientWidth,
+          cutDown: el.scrollHeight - el.clientHeight,
+        };
+      });
+      expect(shown.lineHeight).toBe('18px');
+      expect(shown.textHeight).toBeLessThanOrEqual(2 * 18 + 1);
+      expect(shown.cutAcross).toBeLessThanOrEqual(0);
+      expect(shown.cutDown).toBeLessThanOrEqual(0);
+    });
+  });
 }
 
 /** A dashboard with a little of everything, so the cards, charts and tables are all drawn. */
@@ -707,7 +828,7 @@ function dashboardBody() {
   };
 }
 
-for (const lang of ['en', 'vi'] as const) {
+for (const lang of LANGS) {
   test(`the dashboard has no sideways scroll and its cards reflow from columns to one (${lang})`, async ({
     page,
   }) => {
