@@ -552,3 +552,103 @@ for (const lang of LANGS) {
   }
 }
 
+const adminDoctor = {
+  id: 'u1',
+  username: 'doctor',
+  fullName: 'doctor',
+  roles: ['DOCTOR', 'ADMIN'],
+};
+
+const userRow = (id: string, username: string, email: string | null, roles: string[]) => ({
+  id,
+  username,
+  fullName: username,
+  email,
+  roles,
+  status: 'ACTIVE',
+  passwordChangeRequired: false,
+  lastLoginAt: '2026-12-10T08:00:00Z',
+  createdAt: '2026-11-01T08:00:00Z',
+  version: 0,
+});
+
+for (const lang of LANGS) {
+  test(`users: a user name and an e-mail address are on one line at 1280 px (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, adminDoctor, {
+      ...authApi(adminDoctor),
+      'GET /api/v1/admin/users': {
+        content: [
+          userRow('u1', 'doctor', 'doctor@example.test', ['DOCTOR', 'ADMIN']),
+          userRow('u2', 'reader', 'long.reader.name@example.test', ['DOCTOR']),
+          userRow('u3', 'a'.repeat(50), null, ['TECHNICIAN']),
+        ],
+        page: 0,
+        size: 20,
+        totalElements: 3,
+        totalPages: 1,
+      },
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/admin/users');
+    await expect(page.locator('.ant-table-tbody tr.ant-table-row')).toHaveCount(3);
+
+    for (const text of [
+      'doctor',
+      'reader',
+      'doctor@example.test',
+      'long.reader.name@example.test',
+    ]) {
+      const lines = await page
+        .locator('.ant-table-tbody')
+        .getByText(text, { exact: true })
+        .first()
+        .evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+        });
+      expect(lines, text).toBe(1);
+    }
+  });
+}
+
+const FIFTY = 'a'.repeat(50);
+
+for (const lang of LANGS) {
+  test(`users: a long name and e-mail address do not make the table scroll sideways at 1440 px (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, adminDoctor, {
+      ...authApi(adminDoctor),
+      'GET /api/v1/admin/users': {
+        content: [
+          userRow('u1', 'doctor', 'doctor@example.test', ['DOCTOR', 'ADMIN']),
+          {
+            ...userRow('u3', FIFTY, `${'c'.repeat(50)}@example.test`, ['TECHNICIAN']),
+            fullName: 'b'.repeat(50),
+          },
+        ],
+        page: 0,
+        size: 20,
+        totalElements: 2,
+        totalPages: 1,
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/admin/users');
+    await expect(page.locator('.ant-table-tbody tr.ant-table-row')).toHaveCount(2);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const content = document.querySelector('.ant-table-content');
+          return {
+            table: content ? content.scrollWidth - content.clientWidth : -1,
+            page: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        }),
+      )
+      .toEqual({ table: 0, page: 0 });
+  });
+}

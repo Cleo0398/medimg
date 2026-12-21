@@ -3359,3 +3359,18 @@ body {
     white-space: normal;
   }
 }
+
+/* Names and e-mail addresses stay whole and wrap only past a width: Ant Design's `break-word` lets
+   the table squeeze their column to a letter. */
+.ant-typography.user-name,
+.ant-typography.user-email,
+.user-full-name {
+  display: inline-block;
+  max-width: 240px;
+  word-break: var(--cjk-word-break, normal);
+  overflow-wrap: break-word;
+}
+
+.ant-typography.user-name {
+  max-width: 180px;
+}
