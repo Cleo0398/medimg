@@ -518,6 +518,7 @@ describe('the report language of a new report', () => {
       expect(note.id).not.toBe('');
     },
   );
+
   it.each([
     ['vi', 'vi'],
     ['en', 'en'],

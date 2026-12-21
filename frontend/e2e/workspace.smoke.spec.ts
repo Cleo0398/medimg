@@ -720,7 +720,7 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
             const header = page.locator('.app-header');
             expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
           }
-          // At the two widths of the plan the buttons share one centre line and the hint is one line.
+          // At 1440 and 1280 px the buttons share one centre line and the hint is one line.
           if (width === 1440 || width === 1280) {
             const centres: number[] = [];
             for (const child of await toolbar.locator(':scope > *').all()) {
