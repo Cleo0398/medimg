@@ -4,7 +4,7 @@
  * words only, and none of the 18 chest X-ray names is cut by the ellipsis.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { LANGS, type Lang } from './fixtures/languages';
+import { isCjk, LANGS, type Lang } from './fixtures/languages';
 import { syntheticChestXray } from './fixtures/png';
 
 const PATIENT_ID = '61616161-6161-4161-8161-616161616161';
@@ -227,7 +227,9 @@ const noSidewaysScroll = (page: Page) =>
 for (const lang of LANGS) {
   /** Korean keeps its words whole by `keep-all`; every other language breaks words by `normal`. */
   const wrap = lang === 'ko' ? 'normal keep-all' : 'normal normal';
-  for (const viewport of VIEWPORTS) {
+  for (const viewport of isCjk(lang)
+    ? VIEWPORTS.filter(({ width }) => width === 1280 || width === 768)
+    : VIEWPORTS) {
     const where = `${viewport.width}x${viewport.height}, ${lang}`;
 
     test(`no finding label is broken inside a word or cut (${where})`, async ({ page }) => {

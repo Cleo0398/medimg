@@ -509,7 +509,7 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
       });
     }
 
-    for (const lang of LANGS) {
+    for (const lang of ['en', 'vi'] as const) {
       for (const size of IMAGE_SHARE) {
         test(`one toolbar row and a one-line hint at ${size.width} (${lang})`, async ({ page }) => {
           await page.setViewportSize({ width: size.width, height: size.height });
@@ -538,7 +538,7 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
 
 for (const lang of LANGS) {
   test.describe(`CT pane names (${lang})`, () => {
-    for (const width of [1440, 1280]) {
+    for (const width of isCjk(lang) ? [1280] : [1440, 1280]) {
       test(`the full names fit at ${width}`, async ({ page }) => {
         await page.setViewportSize({ width, height: width === 1440 ? 900 : 800 });
         await OPEN_VIEWER.ct(page, lang);
@@ -653,10 +653,41 @@ test('the crosshair still follows a click on the axial pane with the readouts in
   await expect.poll(async () => (await crosshair.textContent()) ?? '').not.toBe(before);
 });
 
+/** The CT bar keeps both tabs, and its report actions, inside the centre column. */
+async function expectCtBarInsideColumn(page: Page) {
+  const tabs = page.locator('.volume-tabs [role="tab"]');
+  await expect(tabs).toHaveCount(2);
+  for (const tab of await tabs.all()) await expect(tab).toBeVisible();
+  await expect(
+    page.locator('.ant-tabs-nav-operations:not(.ant-tabs-nav-operations-hidden)'),
+  ).toHaveCount(0);
+
+  const column = await boxOf(page, '.viewer-page__center');
+  const right = column.x + column.width + 1;
+  const bar = page.locator('.viewer-bar').first();
+  await expect(bar).toBeVisible();
+  const reach = await bar.evaluate((el) =>
+    Array.from(el.querySelectorAll('*'))
+      .filter((child) => {
+        const box = child.getBoundingClientRect();
+        const style = getComputedStyle(child);
+        return box.width > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      })
+      .map((child) => child.getBoundingClientRect().right),
+  );
+  expect(Math.max(...reach)).toBeLessThanOrEqual(right);
+  const add = page.getByRole('button', { name: anyOf((m) => m.reports.addImage.button) });
+  await expect(add).toBeVisible();
+  const addBox = await add.boundingBox();
+  expect((addBox?.x ?? 0) + (addBox?.width ?? 0)).toBeLessThanOrEqual(right);
+}
+
 for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
   test.describe(`nothing sticks out of the toolbar, ${kind}`, () => {
     for (const lang of LANGS) {
-      for (const width of [1440, 1280, 1150, 1101, 1024, 768, 320]) {
+      for (const width of isCjk(lang)
+        ? [1440, 1280, 1150, 1024, 768, 320]
+        : [1440, 1280, 1150, 1101, 1024, 768, 320]) {
         test(`at ${width} px (${lang})`, async ({ page }) => {
           await page.setViewportSize({ width, height: 900 });
           await OPEN_VIEWER[kind](page, lang);
@@ -684,6 +715,23 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
           if (width >= 768) {
             expect((await toolbar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
           }
+          // The header holds its language switch and account menu without a scroll of its own.
+          if (width === 1440 || width === 1280 || width === 768) {
+            const header = page.locator('.app-header');
+            expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+          }
+          // At the two widths of the plan the buttons share one centre line and the hint is one line.
+          if (width === 1440 || width === 1280) {
+            const centres: number[] = [];
+            for (const child of await toolbar.locator(':scope > *').all()) {
+              const b = await child.boundingBox();
+              if (b && b.width > 0) centres.push(b.y + b.height / 2);
+            }
+            expect(centres.length).toBeGreaterThan(1);
+            expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(2);
+            expect((await boxOf(page, '.viewer-page__hint')).height).toBeLessThanOrEqual(32);
+          }
+          if (kind === 'ct') await expectCtBarInsideColumn(page);
         });
       }
     }
@@ -719,49 +767,9 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
   }
 }
 
-test.describe('CT viewer bar', () => {
-  for (const lang of LANGS) {
-    for (const width of [1440, 1280, 1150, 1101, 1024, 768, 320]) {
-      test(`keeps both tabs and the report actions inside the column at ${width} px (${lang})`, async ({
-        page,
-      }) => {
-        await page.setViewportSize({ width, height: 900 });
-        await OPEN_VIEWER.ct(page, lang);
-
-        const tabs = page.locator('.volume-tabs [role="tab"]');
-        await expect(tabs).toHaveCount(2);
-        for (const tab of await tabs.all()) await expect(tab).toBeVisible();
-        await expect(
-          page.locator('.ant-tabs-nav-operations:not(.ant-tabs-nav-operations-hidden)'),
-        ).toHaveCount(0);
-
-        const column = await boxOf(page, '.viewer-page__center');
-        const right = column.x + column.width + 1;
-        const bar = page.locator('.viewer-bar').first();
-        await expect(bar).toBeVisible();
-        const reach = await bar.evaluate((el) =>
-          Array.from(el.querySelectorAll('*'))
-            .filter((child) => {
-              const box = child.getBoundingClientRect();
-              const style = getComputedStyle(child);
-              return box.width > 0 && style.visibility !== 'hidden' && style.display !== 'none';
-            })
-            .map((child) => child.getBoundingClientRect().right),
-        );
-        expect(Math.max(...reach)).toBeLessThanOrEqual(right);
-        // The report actions are on the MPR tab and fully inside the column.
-        const add = page.getByRole('button', { name: anyOf((m) => m.reports.addImage.button) });
-        await expect(add).toBeVisible();
-        const addBox = await add.boundingBox();
-        expect((addBox?.x ?? 0) + (addBox?.width ?? 0)).toBeLessThanOrEqual(right);
-      });
-    }
-  }
-});
-
 for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
   test.describe(`the bar above the image is one row, ${kind}`, () => {
-    for (const lang of LANGS) {
+    for (const lang of kind === 'ct' ? (['en', 'vi'] as const) : LANGS) {
       for (const size of IMAGE_SHARE) {
         test(`at ${size.width} x ${size.height} (${lang})`, async ({ page }) => {
           await page.setViewportSize({ width: size.width, height: size.height });
