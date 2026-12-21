@@ -201,6 +201,20 @@ describe('AppLayout', () => {
     expect(screen.getByRole('button', { name: 'Log out' })).toBeInTheDocument();
   });
 
+  it('shows the full name as the first, unselectable line of the account menu', async () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    const user = userEvent.setup();
+    renderWithProviders(<AppLayout />, { route: '/cases' });
+
+    await user.click(screen.getByRole('button', { name: 'Account menu' }));
+    await screen.findByText('Change password');
+    const menu = within(document.querySelector('.ant-dropdown') as HTMLElement);
+    const items = menu.getAllByRole('menuitem');
+    expect(items[0]).toHaveTextContent('Dr. Demo');
+    expect(items[0]).toHaveAttribute('aria-disabled', 'true');
+    expect(items.slice(1).map((i) => i.getAttribute('aria-disabled'))).not.toContain('true');
+  });
+
   it('opens the password page from the account menu', async () => {
     const user = userEvent.setup();
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
@@ -220,7 +234,7 @@ describe('AppLayout', () => {
     await screen.findByText('Log out', { selector: '.ant-dropdown *' });
     const menu = within(document.querySelector('.ant-dropdown') as HTMLElement);
     const items = menu.getAllByRole('menuitem').map((i) => i.textContent);
-    expect(items).toEqual(['Change password', 'About', 'Log out']);
+    expect(items).toEqual(['Dr. Demo', 'Change password', 'About', 'Log out']);
 
     await user.click(menu.getByText('About'));
     expect(await screen.findByTestId('location')).toHaveTextContent('/about');

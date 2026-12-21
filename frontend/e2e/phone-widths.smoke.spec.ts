@@ -618,6 +618,82 @@ for (const lang of LANGS) {
   });
 }
 
+const LONG_NAME = 'Dr. Demo Nguyen Van An Long Family Name';
+const HEADER_WIDTHS = [576, 768, 992, 1024] as const;
+/** Headless Chromium has overlay scrollbars; this is the room a classic one takes. */
+const SCROLLBAR = 15;
+
+/** The boxes of the header's controls: inside the header, below the banner, none over another. */
+async function headerProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const header = document.querySelector('.app-header');
+    if (!header) return ['no header'];
+    const box = header.getBoundingClientRect();
+    const banner = document.querySelector('.demo-banner')?.getBoundingClientRect();
+    const parts = [
+      ['language', '.lang-select'],
+      ['account', '.app-header__account'],
+      ['log out', '.app-header__actions > .ant-space-item:last-child button'],
+    ] as const;
+    const problems: string[] = [];
+    if (Math.round(box.height) !== 64) problems.push(`header is ${box.height} px high`);
+    if (document.documentElement.scrollWidth > window.innerWidth)
+      problems.push('the page scrolls sideways');
+    const rects: Array<[string, DOMRect]> = [];
+    for (const [name, selector] of parts) {
+      const el = header.querySelector(selector);
+      if (!el) {
+        problems.push(`no ${name}`);
+        continue;
+      }
+      const r = el.getBoundingClientRect();
+      rects.push([name, r]);
+      if (r.left < box.left - 0.5 || r.right > box.right + 0.5)
+        problems.push(`${name} is outside sideways`);
+      if (r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5)
+        problems.push(`${name} is outside vertically`);
+      if (banner && r.top < banner.bottom - 0.5) problems.push(`${name} is under the banner`);
+    }
+    for (let i = 0; i < rects.length; i += 1) {
+      for (let j = i + 1; j < rects.length; j += 1) {
+        const [a, ra] = rects[i] as [string, DOMRect];
+        const [b, rb] = rects[j] as [string, DOMRect];
+        if (ra.left < rb.right - 0.5 && rb.left < ra.right - 0.5)
+          problems.push(`${a} overlaps ${b}`);
+      }
+    }
+    return problems;
+  });
+}
+
+for (const lang of LANGS) {
+  for (const [name, path] of [
+    ['a light page', `/studies/${STUDY_ID}/report`],
+    ['the viewer', `/studies/${STUDY_ID}`],
+  ] as const) {
+    test(`header: a long name keeps the controls inside on ${name} (${lang})`, async ({ page }) => {
+      const who = { ...doctor, fullName: LONG_NAME };
+      await serve(page, lang, who, reportApi(who, 'DRAFT', 'CASE-1'));
+      await page.goto(path);
+      await expect(page.locator('.app-header__account')).toBeVisible();
+      for (const width of HEADER_WIDTHS) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await expect.poll(() => headerProblems(page), { message: `at ${width} px` }).toEqual([]);
+      }
+      await page.addStyleTag({ content: `html { padding-right: ${SCROLLBAR}px; }` });
+      for (const width of HEADER_WIDTHS) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await expect
+          .poll(() => headerProblems(page), { message: `at ${width} px with a scrollbar` })
+          .toEqual([]);
+      }
+      await page.setViewportSize({ width: 576, height: HEIGHT });
+      await page.locator('.app-header .lang-select').click();
+      await expect(page.getByRole('listbox').first()).toBeVisible();
+    });
+  }
+}
+
 test('log out saves the text typed a moment ago before it signs out', async ({ page }) => {
   const seen: string[] = [];
   await serve(page, 'en', doctor, reportApi(doctor, 'DRAFT', 'CASE-1'));

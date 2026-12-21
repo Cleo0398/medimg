@@ -115,6 +115,12 @@ export default function AppLayout() {
   ];
 
   const accountItems: MenuProps['items'] = [
+    {
+      key: 'who',
+      label: user?.fullName ?? user?.username,
+      disabled: true,
+      className: 'app-header__who',
+    },
     { key: 'password', icon: <KeyOutlined />, label: t('header.changePassword') },
     { key: 'about', icon: <InfoCircleOutlined />, label: t('header.about') },
     { type: 'divider' },
