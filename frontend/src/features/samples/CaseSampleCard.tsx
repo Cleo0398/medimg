@@ -15,11 +15,11 @@ import {
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { patientsApi } from '@/api/endpoints';
-import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { MarkSampleRequest, PatientDto, SampleInfo } from '@/api/types';
 import { useCan } from '@/features/auth/permissions';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
+import { serverFieldErrors } from '@/shared/lib/formErrors';
 import { useProblemToast } from '@/shared/lib/useProblemToast';
 
 /** Limits enforced by core-service (`PUT /patients/{id}/sample`, columns of V6). */
@@ -33,7 +33,7 @@ interface SampleFormValues {
   source: string;
 }
 
-const FIELDS = new Set<keyof SampleFormValues>(['title', 'description', 'source']);
+const FIELDS = ['title', 'description', 'source'] as const;
 
 const trim = (value: unknown) => (typeof value === 'string' ? value.trim() : value);
 
@@ -157,9 +157,7 @@ function SampleFormModal({ patientId, sample, onClose }: SampleFormModalProps) {
       onClose();
     },
     onError: (error) => {
-      const fields = toAppError(error)
-        .fieldErrors.filter((f) => f.field && FIELDS.has(f.field as keyof SampleFormValues))
-        .map((f) => ({ name: f.field as keyof SampleFormValues, errors: [f.message] }));
+      const fields = serverFieldErrors(error, FIELDS, t('errors.field'));
       if (fields.length > 0) form.setFields(fields);
     },
   });

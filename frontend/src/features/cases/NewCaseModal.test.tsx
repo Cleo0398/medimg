@@ -4,6 +4,7 @@ import { http as mock, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import type { CreatePatientRequest } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
+import i18n from '@/i18n';
 import { patient, tokens } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
@@ -41,6 +42,44 @@ describe('NewCaseModal', () => {
 
     expect(await screen.findByText('Use letters, digits, - and _ only')).toBeInTheDocument();
     expect(posts).toBe(0);
+  });
+
+  it('puts a taken code on the code field when one was typed', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    server.use(
+      mock.post(`${API}/patients`, () =>
+        HttpResponse.json(
+          { status: 409, title: 'Conflict', detail: 'Case code CASE-42 already exists' },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    renderModal();
+    await user.type(screen.getByLabelText('Case code'), 'CASE-42');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    expect(await screen.findByText(i18n.t('cases.form.codeTaken'))).toBeInTheDocument();
+  });
+
+  it('shows a conflict above the form when no code was typed', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    server.use(
+      mock.post(`${API}/patients`, () =>
+        HttpResponse.json(
+          { status: 409, title: 'Conflict', detail: 'Case code CASE-000009 already exists' },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    renderModal();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    expect(await screen.findByText(i18n.t('errors.conflict'))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t('cases.form.codeTaken'))).not.toBeInTheDocument();
   });
 
   it('sends only the filled-in, trimmed fields', async () => {

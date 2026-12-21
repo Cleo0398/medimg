@@ -56,7 +56,7 @@ export default function ChangePasswordPage() {
    * anything else, which is shown above the form.
    */
   const fieldErrorsOf = (error: unknown): FieldErrors => {
-    const fields = serverFieldErrors(error, FIELDS);
+    const fields = serverFieldErrors(error, FIELDS, t('errors.field'));
     if (fields.length > 0) return fields;
     if (hasProblemType(error, WRONG_CURRENT_PASSWORD)) {
       return [{ name: 'currentPassword', errors: [t('account.wrongCurrent')] }];
@@ -117,8 +117,13 @@ export default function ChangePasswordPage() {
     },
   });
 
-  // Field errors are shown on their field; anything else (5xx, network, other 422) above the form.
-  const generalError = change.isError && fieldErrorsOf(change.error).length === 0;
+  // A field shows its own text; the server's sentences, and anything else (5xx, network, other
+  // 422), are above the form.
+  const ownTexts =
+    change.isError &&
+    serverFieldErrors(change.error, FIELDS, '').length === 0 &&
+    fieldErrorsOf(change.error).length > 0;
+  const generalError = change.isError && !ownTexts;
 
   return (
     <div className="page page--narrow">

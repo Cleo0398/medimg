@@ -309,7 +309,8 @@ describe('UsersPage create', () => {
     await user.click(within(dialog).getByRole('checkbox', { name: 'Doctor' }));
     await user.click(within(dialog).getByRole('button', { name: 'Create user' }));
 
-    expect(await within(dialog).findByText('is not deliverable')).toBeInTheDocument();
+    expect(await within(dialog).findByText(i18n.t('errors.field'))).toBeInTheDocument();
+    expect(within(dialog).getByText('is not deliverable')).toHaveAttribute('lang', 'en');
   });
 });
 
@@ -357,8 +358,10 @@ describe('UsersPage edit', () => {
     await user.click(within(dialog).getByRole('checkbox', { name: 'Technician' }));
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(
-      await within(dialog).findByText('The user was changed by another request'),
+      await within(dialog).findByText(i18n.t('admin.users.form.notSaved')),
     ).toBeInTheDocument();
+    expect(within(dialog).getByText(i18n.t('admin.users.form.conflict'))).toBeInTheDocument();
+    expect(within(dialog).queryByText('The user was changed by another request')).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
 
     await user.click(within(dialog).getByRole('button', { name: 'Reload' }));
