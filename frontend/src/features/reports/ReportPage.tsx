@@ -43,6 +43,7 @@ import {
   type StudyDto,
 } from '@/api/types';
 import { useCan, useCurrentUserId } from '@/features/auth/permissions';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { useStudyFindings } from '@/features/review/hooks';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
@@ -292,32 +293,60 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
   const reviewedLater = reviewedSince(findings.data ?? [], report.updatedAt) > 0;
 
   const preview = async () => {
+    const { signal, release } = sameUserSignal();
     setPreviewing(true);
     try {
-      if (!(await draft.flush())) return;
-      const shown = await openPreviewPdf(report);
+      if (!(await draft.flush()) || signal.aborted) return;
+      const shown = await openPreviewPdf(report, signal);
       if (shown === 'download') void message.info(t('reports.preview.downloaded'));
     } catch (e) {
-      void message.error(errorMessage(e));
+      if (!signal.aborted) void message.error(errorMessage(e));
     } finally {
+      release();
       setPreviewing(false);
     }
   };
 
+  /**
+   * Opens a confirm dialog for the user who clicked (`flush` has already answered false if the tab
+   * holds someone else by now). It closes when the tab holds someone else later,
+   * and its button sends nothing then (the mutations check the signal); `release` runs once it is
+   * closed.
+   */
+  const confirmAsSameUser = (
+    signal: AbortSignal,
+    release: () => void,
+    options: { title: string; content: string; okText: string; onOk: () => Promise<void> },
+  ) => {
+    const dialog = modal.confirm({
+      title: options.title,
+      content: options.content,
+      okText: options.okText,
+      cancelText: t('common.cancel'),
+      onOk: options.onOk,
+      afterClose: release,
+    });
+    signal.addEventListener('abort', () => dialog.destroy(), { once: true });
+  };
+
   const sign = async () => {
+    const { signal, release } = sameUserSignal();
     if (!(await draft.flush())) {
-      void message.error(t('reports.sign.notSaved'));
+      if (!signal.aborted) void message.error(t('reports.sign.notSaved'));
+      release();
       return;
     }
-    modal.confirm({
+    confirmAsSameUser(signal, release, {
       title: t('reports.sign.confirmTitle'),
       content: t('reports.sign.confirmBody', { version: report.version }),
       okText: t('reports.sign.confirm'),
-      cancelText: t('common.cancel'),
       onOk: () =>
-        finalize.mutateAsync(report).then(
-          () => void message.success(t('reports.sign.done')),
+        finalize.mutateAsync({ report, signal }).then(
+          () => {
+            if (!signal.aborted) void message.success(t('reports.sign.done'));
+          },
           (e: unknown) => {
+            if (signal.aborted) return;
             if (toAppError(e).status === 409) void draft.reload();
             void message.error(errorMessage(e));
           },
@@ -327,22 +356,25 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
 
   /** Saves what was typed, then asks before the server rewrites Technique and Findings. */
   const refillSections = async () => {
+    const { signal, release } = sameUserSignal();
     if (!(await draft.flush())) {
-      void message.error(t('reports.refill.notSaved'));
+      if (!signal.aborted) void message.error(t('reports.refill.notSaved'));
+      release();
       return;
     }
-    modal.confirm({
+    confirmAsSameUser(signal, release, {
       title: t('reports.refill.confirmTitle'),
       content: t('reports.refill.confirmBody'),
       okText: t('reports.refill.confirm'),
-      cancelText: t('common.cancel'),
       onOk: () =>
-        refill.mutateAsync(report).then(
+        refill.mutateAsync({ report, signal }).then(
           (fresh) => {
+            if (signal.aborted) return;
             draft.replace(fresh);
             void message.success(t('reports.refill.done'));
           },
           (e: unknown) => {
+            if (signal.aborted) return;
             if (toAppError(e).status === 409) {
               void draft.reload();
               void message.error(t('reports.refill.conflict'));
@@ -531,13 +563,15 @@ function ReportReadView({
   };
 
   const preview = async () => {
+    const { signal, release } = sameUserSignal();
     setBusy('preview');
     try {
-      const shown = await openPreviewPdf(report);
+      const shown = await openPreviewPdf(report, signal);
       if (shown === 'download') void message.info(t('reports.preview.downloaded'));
     } catch (e) {
-      void message.error(errorMessage(e));
+      if (!signal.aborted) void message.error(errorMessage(e));
     } finally {
+      release();
       setBusy(null);
     }
   };

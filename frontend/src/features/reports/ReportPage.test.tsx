@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -44,6 +44,8 @@ interface Calls {
   amended: string[];
   details: number;
   previews: Array<string | null>;
+  /** Previews the server has answered. */
+  previewAnswered: number;
 }
 
 /** What the server writes into Technique and Findings on a refill. */
@@ -60,6 +62,8 @@ interface ServeOptions {
   holdFirstSave?: Promise<void>;
   /** The held save is answered with a server error instead of the saved report. */
   failHeldSave?: boolean;
+  /** The preview PDF is answered once this promise settles. */
+  holdPreview?: Promise<void>;
 }
 
 function serve(
@@ -69,6 +73,7 @@ function serve(
     conflictOnRefill = false,
     holdFirstSave,
     failHeldSave,
+    holdPreview,
   }: ServeOptions = {},
 ) {
   let reports = initial;
@@ -82,6 +87,7 @@ function serve(
     amended: [],
     details: 0,
     previews: [],
+    previewAnswered: 0,
   };
   const put = (r: ReportDto) => {
     reports = reports.some((x) => x.id === r.id)
@@ -189,8 +195,10 @@ function serve(
         { status: 201 },
       );
     }),
-    mock.get(`${API}/reports/:id/preview.pdf`, ({ request }) => {
+    mock.get(`${API}/reports/:id/preview.pdf`, async ({ request }) => {
       calls.previews.push(request.headers.get('Authorization'));
+      await holdPreview;
+      calls.previewAnswered += 1;
       return new HttpResponse(new Blob(['%PDF-1.7'], { type: 'application/pdf' }), {
         headers: { 'Content-Type': 'application/pdf' },
       });
@@ -653,6 +661,153 @@ describe('ReportPage', () => {
 
       expect(calls.updated).toHaveLength(1);
       expect(calls.updateAuth).toEqual(['Bearer acc']);
+    });
+
+    describe.each([
+      {
+        action: 'sign',
+        button: /Sign and finalize/,
+        title: 'Sign and finalize this report?',
+        ok: 'Sign',
+        notSaved: 'The draft could not be saved, so it was not signed.',
+      },
+      {
+        action: 'refill',
+        button: /Refill from reviewed findings/,
+        title: 'Replace Technique and Findings?',
+        ok: 'Refill',
+        notSaved: 'The draft could not be saved, so it was not refilled.',
+      },
+    ])('the $action dialog', ({ action, button, title, ok, notSaved }) => {
+      const sent = (calls: Calls) => (action === 'sign' ? calls.finalized : calls.refilled);
+      /** Whether the confirm dialog is on screen: a dialog on its way out does not count. */
+      const shown = () =>
+        screen
+          .queryAllByText(title, { selector: '.ant-modal-confirm-title' })
+          .some((heading) => !heading.closest('.ant-modal')?.classList.contains('ant-zoom-leave'));
+
+      /** The draft has text and the dialog is open. */
+      async function openDialog() {
+        const user = userEvent.setup();
+        const calls = serve([report({ impression: 'Cardiomegaly.' })]);
+        openGuarded();
+        await user.click(await screen.findByRole('button', { name: button }));
+        const dialog = await findModal(title);
+        return { user, calls, dialog };
+      }
+
+      it.each([
+        ['signs out', () => useAuthStore.getState().clear()],
+        [
+          'is replaced by another sign-in',
+          () => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)),
+        ],
+      ])('closes when the user %s, and nothing is sent', async (_how, change) => {
+        const { calls, dialog } = await openDialog();
+
+        act(change);
+
+        await waitFor(() => expect(shown()).toBe(false));
+        // The dialog is still in the page while it fades out: its button does nothing.
+        fireEvent.click(within(dialog).getByRole('button', { name: ok }));
+        await settle();
+        expect(sent(calls)).toEqual([]);
+      });
+
+      it('stays, and works, when the same user gets new tokens', async () => {
+        const { user, calls, dialog } = await openDialog();
+
+        act(() => useAuthStore.getState().setSession(tokens('acc-2', 'ref-2', doctor)));
+        await settle();
+        expect(shown()).toBe(true);
+        expect(dialog).toBeInTheDocument();
+        await user.click(within(dialog).getByRole('button', { name: ok }));
+
+        await waitFor(() => expect(sent(calls)).toHaveLength(1));
+      });
+
+      it('does not open for the new user when the user changes while the draft is saved', async () => {
+        const user = userEvent.setup();
+        const hold = gate();
+        const calls = serve([report({ impression: 'Cardiomegaly.' })], {
+          holdFirstSave: hold.opened,
+        });
+        openGuarded();
+        const impression = await screen.findByLabelText('Impression');
+        await user.type(impression, ' First.');
+        await waitFor(() => expect(calls.updated).toHaveLength(1), SAVE_WAIT);
+        await waitFor(() => expect(screen.getByTestId('save-state')).toHaveTextContent('Saving'));
+        await user.type(impression, ' Second.');
+        await user.click(screen.getByRole('button', { name: button }));
+        expect(calls.updated).toHaveLength(1);
+
+        await changeUser();
+        hold.open();
+        await waitFor(() => expect(calls.updateAnswered).toBe(1));
+        await settle();
+
+        expect(calls.updated).toHaveLength(1);
+        expect(shown()).toBe(false);
+        expect(screen.queryByText(notSaved)).not.toBeInTheDocument();
+        expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+        expect(sent(calls)).toEqual([]);
+      });
+    });
+
+    describe.each([
+      { view: 'draft editor', as: doctor },
+      { view: 'read view', as: technician },
+    ])('the preview from the $view', ({ as }) => {
+      /** The preview is requested and its answer is held. */
+      async function requestPreview() {
+        const user = userEvent.setup();
+        const hold = gate();
+        const calls = serve([report()], { holdPreview: hold.opened });
+        const openTab = vi.spyOn(window, 'open').mockReturnValue({} as Window);
+        const download = vi
+          .spyOn(HTMLAnchorElement.prototype, 'click')
+          .mockImplementation(() => {});
+        openGuarded(as);
+        const button = await screen.findByRole('button', { name: /Preview PDF/ });
+        await user.click(button);
+        await waitFor(() => expect(calls.previews).toHaveLength(1));
+        await waitFor(() => expect(button).toHaveClass('ant-btn-loading'));
+        return { calls, hold, openTab, download };
+      }
+
+      it('opens nothing and shows no message once the user signed out', async () => {
+        const { calls, hold, openTab, download } = await requestPreview();
+
+        act(() => useAuthStore.getState().clear());
+        await screen.findByText(/^\/login$/);
+        hold.open();
+        await waitFor(() => expect(calls.previewAnswered).toBe(1));
+        await settle();
+
+        expect(openTab).not.toHaveBeenCalled();
+        expect(download).not.toHaveBeenCalled();
+        expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+      });
+
+      it('opens nothing once another user is taken up', async () => {
+        const { calls, hold, openTab } = await requestPreview();
+
+        act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
+        hold.open();
+        await waitFor(() => expect(calls.previewAnswered).toBe(1));
+        await settle();
+
+        expect(openTab).not.toHaveBeenCalled();
+      });
+
+      it('still opens when the same user gets new tokens', async () => {
+        const { hold, openTab } = await requestPreview();
+
+        act(() => useAuthStore.getState().setSession(tokens('acc-2', 'ref-2', as)));
+        hold.open();
+
+        await waitFor(() => expect(openTab).toHaveBeenCalledTimes(1));
+      });
     });
 
     it('saves nothing as the new user when another user is taken up in the open editor', async () => {

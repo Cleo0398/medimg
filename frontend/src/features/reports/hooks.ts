@@ -73,13 +73,22 @@ export function useCreateReport(studyId: Uuid) {
   });
 }
 
-/** Sign: the server renders the PDF and the report becomes FINAL (immutable). */
+/**
+ * Sign: the server renders the PDF and the report becomes FINAL (immutable). Nothing is sent, and
+ * no answer is stored, once `signal` aborts (the tab no longer holds the user who confirmed).
+ */
 export function useFinalizeReport() {
   const queryClient = useQueryClient();
   return useMutation({
     scope: REPORT_SCOPE,
-    mutationFn: (report: ReportDto) =>
-      reportsApi.finalize(report.id, { rowVersion: cachedRowVersion(queryClient, report) }),
+    mutationFn: async ({ report, signal }: { report: ReportDto; signal: AbortSignal }) => {
+      signal.throwIfAborted();
+      const signed = await reportsApi.finalize(report.id, {
+        rowVersion: cachedRowVersion(queryClient, report),
+      });
+      signal.throwIfAborted();
+      return signed;
+    },
     onSuccess: (report) => {
       storeReport(queryClient, report);
       void queryClient.invalidateQueries({ queryKey: queryKeys.studies.findings(report.studyId) });
@@ -87,13 +96,22 @@ export function useFinalizeReport() {
   });
 }
 
-/** Technique and Findings of the draft written again by the server from the reviewed findings. */
+/**
+ * Technique and Findings of the draft written again by the server from the reviewed findings.
+ * Like signing, it sends nothing and stores no answer once `signal` aborts.
+ */
 export function useRefillReport() {
   const queryClient = useQueryClient();
   return useMutation({
     scope: REPORT_SCOPE,
-    mutationFn: (report: ReportDto) =>
-      reportsApi.refill(report.id, { rowVersion: cachedRowVersion(queryClient, report) }),
+    mutationFn: async ({ report, signal }: { report: ReportDto; signal: AbortSignal }) => {
+      signal.throwIfAborted();
+      const fresh = await reportsApi.refill(report.id, {
+        rowVersion: cachedRowVersion(queryClient, report),
+      });
+      signal.throwIfAborted();
+      return fresh;
+    },
     onSuccess: (report) => storeReport(queryClient, report),
   });
 }
