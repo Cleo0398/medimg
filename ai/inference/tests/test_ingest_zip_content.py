@@ -6,11 +6,12 @@ import random
 
 import nibabel as nib
 import numpy as np
-import pytest
+from PIL import Image
 
 from tests.radiographs import image_bytes, slice_image
+from tests.reasons import rejected
 from tests.volumes import SeriesSpec, write_series, zip_files
-from worker.errors import BadInputError
+from worker.errors import UploadReason
 from worker.ingest import image_stack
 from worker.ingest.image_stack import natural_key
 from worker.ingest.workload import ingest_zip
@@ -116,7 +117,7 @@ def test_sixteen_bit_values_keep_their_range(tmp_path):
 def test_size_mismatch_is_refused(tmp_path):
     entries = stack_entries(20)
     entries[7] = (entries[7][0], image_bytes(np.zeros((H, W + 1), dtype=np.uint8)))
-    with pytest.raises(BadInputError) as exc:
+    with rejected(UploadReason.SLICES_DIFFER) as exc:
         ingest(tmp_path, entries)
     assert str(exc.value) == (
         "all images must have the same size: 'scan/img1.png' is 40x30, 'scan/img8.png' is 41x30"
@@ -126,8 +127,8 @@ def test_size_mismatch_is_refused(tmp_path):
 def test_mixed_bit_depth_is_refused(tmp_path):
     entries = stack_entries(20)
     entries[3] = (entries[3][0], image_bytes(np.zeros((H, W), dtype=np.uint16)))
-    with pytest.raises(
-        BadInputError, match=r"same bit depth: 'scan/img1.png' is 8-bit, 'scan/img4"
+    with rejected(
+        UploadReason.SLICES_DIFFER, match=r"same bit depth: 'scan/img1.png' is 8-bit, 'scan/img4"
     ):
         ingest(tmp_path, entries)
 
@@ -145,7 +146,7 @@ def test_macos_clutter_and_hidden_files_are_ignored(tmp_path):
 
 
 def test_too_few_images_is_refused(tmp_path):
-    with pytest.raises(BadInputError) as exc:
+    with rejected(UploadReason.TOO_FEW_SLICES, slices=19, minSlices=20) as exc:
         ingest(tmp_path, stack_entries(19))
     assert str(exc.value) == "the ZIP has 19 PNG/JPEG images; a 3D volume needs at least 20"
 
@@ -153,13 +154,13 @@ def test_too_few_images_is_refused(tmp_path):
 def test_corrupt_image_is_refused(tmp_path):
     entries = stack_entries(20)
     entries[0] = (entries[0][0], entries[0][1][:45])
-    with pytest.raises(BadInputError, match=r"scan/img1.png"):
+    with rejected(UploadReason.UNREADABLE_FILE, match=r"scan/img1.png"):
         ingest(tmp_path, entries)
 
 
 def test_voxel_budget_is_checked_before_decoding(tmp_path, monkeypatch):
     monkeypatch.setattr(image_stack, "MAX_VOXELS", W * H * 20 - 1)
-    with pytest.raises(BadInputError, match="million voxels"):
+    with rejected(UploadReason.SCAN_TOO_LARGE, match="million voxels"):
         ingest(tmp_path, stack_entries(20))
 
 
@@ -178,7 +179,7 @@ def test_mixed_zip_more_images_is_an_image_stack(tmp_path, caplog):
 
 
 def test_mixed_zip_without_enough_of_either_is_refused(tmp_path):
-    with pytest.raises(BadInputError) as exc:
+    with rejected(UploadReason.TOO_FEW_SLICES, slices=15, minSlices=20) as exc:
         ingest(tmp_path, [*dicom_entries(tmp_path, 3), *stack_entries(15)])
     assert str(exc.value) == (
         "the ZIP has 3 DICOM slices and 15 PNG/JPEG images; "
@@ -187,13 +188,37 @@ def test_mixed_zip_without_enough_of_either_is_refused(tmp_path):
 
 
 def test_tie_goes_to_dicom(tmp_path):
-    with pytest.raises(BadInputError, match="the series has 10 slices"):
+    with rejected(
+        UploadReason.TOO_FEW_SLICES, match="the series has 10 slices", slices=10, minSlices=20
+    ):
         ingest(tmp_path, [*dicom_entries(tmp_path, 10), *stack_entries(10)])
 
 
 def test_zip_with_nothing_usable_is_refused(tmp_path):
-    with pytest.raises(BadInputError) as exc:
+    with rejected(UploadReason.NO_IMAGES) as exc:
         ingest(tmp_path, [("a.txt", b"x"), ("b.pdf", b"%PDF-1.7")])
     assert str(exc.value) == (
         "the ZIP contains no DICOM image slices and no PNG/JPEG images (2 other files ignored)"
     )
+
+
+def test_an_empty_zip_has_no_images(tmp_path):
+    with rejected(UploadReason.NO_IMAGES, match="no DICOM image slices and no PNG/JPEG images"):
+        ingest(tmp_path, [])
+
+
+def test_images_over_the_pixel_limit_are_refused_with_their_size(tmp_path, monkeypatch):
+    monkeypatch.setattr(image_stack, "MAX_SLICE_PIXELS", W * H - 1)
+    with rejected(
+        UploadReason.IMAGE_TOO_LARGE,
+        width=W,
+        height=H,
+        maxMegapixels=image_stack.MAX_SLICE_PIXELS // 1_000_000,
+    ):
+        ingest(tmp_path, stack_entries(20))
+
+
+def test_an_image_over_twice_pillows_limit_counts_as_too_much_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)  # a 40 x 30 image is 12 times that
+    with rejected(UploadReason.SCAN_TOO_LARGE):
+        ingest(tmp_path, stack_entries(20))

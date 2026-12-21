@@ -21,7 +21,7 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from worker.errors import BadInputError
+from worker.errors import RejectedUpload, UploadReason
 
 ZIP_MAGIC = b"PK\x03\x04"
 CHUNK = 1024 * 1024
@@ -64,29 +64,44 @@ def extract_members(archive: Path, dest: Path, limits: ZipLimits | None = None) 
     try:
         zf = zipfile.ZipFile(archive)
     except (zipfile.BadZipFile, OSError) as exc:
-        raise BadInputError(f"not a valid ZIP archive: {exc}") from exc
+        raise RejectedUpload(
+            UploadReason.UNREADABLE_FILE, f"not a valid ZIP archive: {exc}"
+        ) from exc
 
     with zf:
         infos = zf.infolist()
         if len(infos) > limits.max_entries:
-            raise BadInputError(
-                f"ZIP has {len(infos)} entries; at most {limits.max_entries} are accepted"
+            raise RejectedUpload(
+                UploadReason.SCAN_TOO_LARGE,
+                f"ZIP has {len(infos)} entries; at most {limits.max_entries} are accepted",
             )
         declared = sum(i.file_size for i in infos)
         if declared > limits.max_total_bytes:
-            raise BadInputError(
+            raise RejectedUpload(
+                UploadReason.SCAN_TOO_LARGE,
                 f"ZIP expands to {declared / 1024**3:.1f} GiB; at most "
-                f"{limits.max_total_bytes / 1024**3:.0f} GiB are accepted"
+                f"{limits.max_total_bytes / 1024**3:.0f} GiB are accepted",
             )
         for info in infos:
             if _unsafe_name(info.filename):
-                raise BadInputError(f"ZIP entry has an unsafe path: {info.filename!r}")
+                raise RejectedUpload(
+                    UploadReason.ZIP_NOT_ACCEPTED,
+                    f"ZIP entry has an unsafe path: {info.filename!r}",
+                )
             if _is_symlink(info):
-                raise BadInputError(f"ZIP entry is a symbolic link: {info.filename!r}")
+                raise RejectedUpload(
+                    UploadReason.ZIP_NOT_ACCEPTED,
+                    f"ZIP entry is a symbolic link: {info.filename!r}",
+                )
             if info.flag_bits & 0x1:
-                raise BadInputError("encrypted ZIP archives are not supported")
+                raise RejectedUpload(
+                    UploadReason.ZIP_NOT_ACCEPTED, "encrypted ZIP archives are not supported"
+                )
             if not info.is_dir() and info.filename.lower().endswith(".zip"):
-                raise BadInputError(f"nested ZIP archives are not supported: {info.filename!r}")
+                raise RejectedUpload(
+                    UploadReason.ZIP_NOT_ACCEPTED,
+                    f"nested ZIP archives are not supported: {info.filename!r}",
+                )
 
         dest.mkdir(parents=True, exist_ok=True)
         written: list[ZipMember] = []
@@ -98,8 +113,9 @@ def extract_members(archive: Path, dest: Path, limits: ZipLimits | None = None) 
                 with zf.open(info) as src, path.open("wb") as out:
                     head = src.read(len(ZIP_MAGIC))
                     if head == ZIP_MAGIC:
-                        raise BadInputError(
-                            f"nested ZIP archives are not supported: {info.filename!r}"
+                        raise RejectedUpload(
+                            UploadReason.ZIP_NOT_ACCEPTED,
+                            f"nested ZIP archives are not supported: {info.filename!r}",
                         )
                     out.write(head)
                     shutil.copyfileobj(src, out, CHUNK)
@@ -110,8 +126,12 @@ def extract_members(archive: Path, dest: Path, limits: ZipLimits | None = None) 
                 NotImplementedError,
                 EOFError,
             ) as exc:
-                raise BadInputError(f"corrupt ZIP entry {info.filename!r}: {exc}") from exc
+                raise RejectedUpload(
+                    UploadReason.UNREADABLE_FILE, f"corrupt ZIP entry {info.filename!r}: {exc}"
+                ) from exc
             except RuntimeError as exc:  # e.g. password required
-                raise BadInputError(f"cannot read ZIP entry {info.filename!r}: {exc}") from exc
+                raise RejectedUpload(
+                    UploadReason.UNREADABLE_FILE, f"cannot read ZIP entry {info.filename!r}: {exc}"
+                ) from exc
             written.append(ZipMember(path, info.filename.replace("\\", "/")))
         return written

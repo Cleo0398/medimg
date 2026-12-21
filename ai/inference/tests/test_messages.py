@@ -151,3 +151,55 @@ def test_ingest_job_requires_fields(missing):
 def test_control_keys():
     assert messages.control_key("ai") == "control:ai"
     assert messages.control_key("ingest") == "control:ingest"
+
+
+def test_failed_with_a_reason_adds_the_code_and_compact_numbers():
+    msg = messages.IMAGING_RESULTS.failed(
+        "u1",
+        1,
+        "w",
+        "the series has 5 slices; a 3D volume needs at least 20",
+        retryable=False,
+        pct=10,
+        reason="TOO_FEW_SLICES",
+        reason_numbers={"slices": 5, "minSlices": 20},
+    )
+    assert msg["reason"] == "TOO_FEW_SLICES"
+    assert msg["reasonNumbers"] == '{"slices":5,"minSlices":20}'
+    assert msg["error"] == "the series has 5 slices; a 3D volume needs at least 20"
+    assert all(isinstance(v, str) for v in msg.values())
+
+
+def test_failed_with_a_reason_without_numbers_leaves_the_numbers_out():
+    msg = messages.IMAGING_RESULTS.failed(
+        "u1", 1, "w", "x", retryable=False, reason="NO_IMAGES", reason_numbers={}
+    )
+    assert msg["reason"] == "NO_IMAGES"
+    assert "reasonNumbers" not in msg
+
+
+def test_failed_without_a_reason_is_what_it_was():
+    msg = messages.failed("j", 1, "w", "bad image", retryable=False, pct=10)
+    assert msg == {
+        "jobId": "j",
+        "attempt": "1",
+        "workerId": "w",
+        "type": "FAILED",
+        "progress": "10",
+        "error": "bad image",
+        "retryable": "false",
+    }
+    assert messages.IMAGING_RESULTS.failed("u", 1, "w", "x", retryable=True).keys() == {
+        "uploadId",
+        "attempt",
+        "workerId",
+        "type",
+        "progress",
+        "error",
+        "retryable",
+    }
+
+
+def test_numbers_without_a_reason_are_not_sent():
+    msg = messages.failed("j", 1, "w", "x", retryable=False, reason_numbers={"slices": 5})
+    assert "reason" not in msg and "reasonNumbers" not in msg
