@@ -32,6 +32,7 @@ import { errorMessage } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import { isVolumeInput, type InputType, type PatientDto, type Uuid } from '@/api/types';
 import { useModels, useRunPrediction } from '@/features/ai/hooks';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { DEFAULT_THRESHOLD, isSegmentationModel } from '@/features/ai/findings';
 import { PausedNote } from '@/features/workers/PausedNote';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
@@ -480,9 +481,13 @@ function RunAiButton({ studyId, inputType }: { studyId: Uuid; inputType: InputTy
 
   const onRun = async () => {
     if (!effectiveModel) return;
+    // The run is made for the user who clicked: once the tab holds someone else, it stops
+    // quietly.
+    const { signal, release } = sameUserSignal();
     setBusy(true);
     try {
       const study = await studiesApi.get(studyId);
+      signal.throwIfAborted();
       const seriesId = study.series[0]?.id;
       if (!seriesId) throw new Error(t('viewer.noSeries'));
       const res = await run.mutateAsync({
@@ -491,10 +496,13 @@ function RunAiButton({ studyId, inputType }: { studyId: Uuid; inputType: InputTy
         modelCode: effectiveModel,
         params: isSegmentationModel(selected) ? {} : { threshold: DEFAULT_THRESHOLD },
       });
+      signal.throwIfAborted();
       await navigate(`/studies/${studyId}?job=${res.jobId}`);
     } catch (e) {
-      void message.error(errorMessage(e));
+      if (!signal.aborted) void message.error(errorMessage(e));
       setBusy(false);
+    } finally {
+      release();
     }
   };
 
