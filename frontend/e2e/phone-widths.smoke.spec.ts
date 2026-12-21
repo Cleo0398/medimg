@@ -572,6 +572,80 @@ for (const lang of LANGS) {
   }
 }
 
+/** The draft's own save is refused: the sign-out cannot save it. */
+async function refuseDraftSave(page: Page) {
+  await page.route('**/api/v1/reports/rep-1', (route) =>
+    route.request().method() === 'PUT'
+      ? route.fulfill({ status: 500, json: { status: 500 } })
+      : route.fallback(),
+  );
+}
+
+for (const lang of LANGS) {
+  test(`log out: the question about an unsaved draft fits a phone (${lang})`, async ({ page }) => {
+    const words = MESSAGES[lang];
+    await serve(page, lang, doctor, reportApi(doctor, 'DRAFT', 'CASE-1'));
+    await refuseDraftSave(page);
+    await page.goto(`/studies/${STUDY_ID}/report`);
+    await page.getByLabel(words.reports.sections.impression).fill(`${LONG_WORD} and more`);
+    await page.getByRole('button', { name: words.header.logout, exact: true }).click();
+
+    const dialog = page.locator('.signout-dialog');
+    await expect(dialog.getByText(words.header.logoutUnsaved.title)).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: words.header.logoutUnsaved.stay }),
+    ).toBeFocused();
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: HEIGHT });
+      await expect
+        .poll(
+          () =>
+            dialog.locator('.ant-modal-container').evaluate((el) => {
+              const r = el.getBoundingClientRect();
+              return r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight;
+            }),
+          { message: `at ${width} px` },
+        )
+        .toBe(true);
+    }
+    await expectFitsPhones(page, lang, '.signout-dialog');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(page.getByLabel(words.reports.sections.impression)).toHaveValue(
+      `${LONG_WORD} and more`,
+    );
+  });
+}
+
+test('log out saves the text typed a moment ago before it signs out', async ({ page }) => {
+  const seen: string[] = [];
+  await serve(page, 'en', doctor, reportApi(doctor, 'DRAFT', 'CASE-1'));
+  await page.route('**/api/v1/reports/rep-1', (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    const body = route.request().postDataJSON() as { impression: string };
+    seen.push(`save: ${body.impression}`);
+    return route.fulfill({
+      status: 200,
+      json: {
+        ...(reportApi(doctor, 'DRAFT', 'CASE-1')['GET /api/v1/reports/rep-1'] as Json),
+        impression: body.impression,
+        rowVersion: 2,
+      },
+    });
+  });
+  await page.route('**/api/v1/auth/logout', (route) => {
+    seen.push('logout');
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(`/studies/${STUDY_ID}/report`);
+  await page.getByLabel('Impression').fill('Typed just now.');
+  await page.getByRole('button', { name: 'Log out', exact: true }).click();
+
+  await expect(page).toHaveURL(/\/login/);
+  expect(seen).toEqual(['save: Typed just now.', 'logout']);
+});
+
 const adminDoctor = {
   id: 'u1',
   username: 'doctor',
