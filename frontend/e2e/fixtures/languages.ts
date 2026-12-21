@@ -32,16 +32,17 @@ export function endingWithAny(pick: Pick): RegExp {
 
 /**
  * Runs in the page. The words under `el` that a line break cut in two: a cut word has client rects
- * at two heights. Meant for Korean, whose words are set off by spaces. A hyphen is a place where a
- * line may break, so the parts either side of one count as words of their own, and only words with
- * a letter outside ASCII count: a long Latin code may be cut when it is wider than its box.
+ * at two heights. Meant for Korean, whose words are set off by spaces. A line may also break after
+ * a hyphen or a middle dot, so the parts either side of one count as words of their own, and only
+ * words with a letter outside ASCII count: a long Latin code may be cut when it is wider than its
+ * box.
  */
 export function splitWords(el: Element): string[] {
   const split: string[] = [];
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node.textContent ?? '';
-    for (const match of text.matchAll(/[^\s\-\u2010\u2011]+/g)) {
+    for (const match of text.matchAll(/[^\s\-\u2010\u2011\u00b7]+/g)) {
       // eslint-disable-next-line no-control-regex
       if (!/[^\u0000-\u007f]/.test(match[0])) continue;
       const range = document.createRange();
