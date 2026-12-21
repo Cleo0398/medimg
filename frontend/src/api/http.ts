@@ -49,6 +49,8 @@ interface Flight {
   promise: Promise<string>;
   /** A second attempt: it must not hand the work on to a third. */
   last: boolean;
+  /** The user whose session it was started for. */
+  userId: string | null;
 }
 
 let refreshInFlight: Flight | null = null;
@@ -70,6 +72,11 @@ function doRefresh(flight: Flight): Promise<string | typeof TAKEN_UP> {
     const stored = readStoredSession();
     const outcome = stored ? applyStoredSession(stored) : 'unchanged';
     if (outcome === 'signed-out' || outcome === 'user-changed') throw new SessionExpiredError(held);
+    // Another user took over this tab while the refresh waited for the lock: whatever was asked
+    // for as the old user must not be sent, or answered, as the new one.
+    if (flight.userId !== null && sessionInMemory().userId !== flight.userId) {
+      throw new SessionExpiredError({ refreshToken: held.refreshToken, userId: flight.userId });
+    }
     const { refreshToken, user, accessToken } = useAuthStore.getState();
     if (!refreshToken) throw new SessionExpiredError(held);
     const sent: RefusedSession = { refreshToken, userId: user?.id ?? null };
@@ -171,7 +178,7 @@ async function runFlight(flight: Flight): Promise<string> {
 }
 
 function startFlight(refreshToken: string, last: boolean): Flight {
-  const flight = { refreshToken, last } as Flight;
+  const flight = { refreshToken, last, userId: sessionInMemory().userId } as Flight;
   refreshInFlight = flight;
   flight.promise = runFlight(flight).finally(() => {
     if (refreshInFlight === flight) refreshInFlight = null;
@@ -203,7 +210,8 @@ export async function getValidAccessToken(): Promise<string | null> {
   return null;
 }
 
-type RetriableConfig = InternalAxiosRequestConfig & { _authRetried?: boolean };
+/** `_userId` is the user the request was made as; a replay keeps it. */
+type RetriableConfig = InternalAxiosRequestConfig & { _authRetried?: boolean; _userId?: string };
 
 function setBearer(config: InternalAxiosRequestConfig, token: string): void {
   const headers = AxiosHeaders.from(config.headers);
@@ -211,9 +219,18 @@ function setBearer(config: InternalAxiosRequestConfig, token: string): void {
   config.headers = headers;
 }
 
+/** Whether the request was made as a user this tab no longer holds. */
+function isForFormerUser(config: RetriableConfig | undefined): boolean {
+  return config?._userId !== undefined && sessionInMemory().userId !== config._userId;
+}
+
 http.interceptors.request.use(async (config) => {
   // A replay already carries the token it was given.
-  if ((config as RetriableConfig)._authRetried) return config;
+  const request = config as RetriableConfig;
+  if (request._authRetried) return config;
+  // Taken before the first await: the answer must not be used for someone who signs in later.
+  const userId = sessionInMemory().userId;
+  if (userId !== null) request._userId = userId;
   // After a reload only the refresh token is known: renew before sending, instead of
   // spending a guaranteed 401 round-trip.
   const token = await getValidAccessToken().catch((error: unknown) => {
@@ -221,6 +238,9 @@ http.interceptors.request.use(async (config) => {
     if (error instanceof SessionExpiredError) throw error;
     return null;
   });
+  if (userId !== null && sessionInMemory().userId !== userId) {
+    throw new SessionExpiredError({ refreshToken: null, userId });
+  }
   if (token) setBearer(config, token);
   return config;
 });
@@ -230,7 +250,10 @@ http.interceptors.response.use(undefined, async (error: unknown) => {
     // Blob requests (CSV, PDF) get their ProblemDetail as a Blob: parse it, so callers and the
     // check below see the same JSON as for any other request.
     error.response.data = await parseBlobBody(error.response.data);
-    if (isPasswordChangeRequired(error.response.status, error.response.data)) {
+    if (
+      isPasswordChangeRequired(error.response.status, error.response.data) &&
+      !isForFormerUser(error.config)
+    ) {
       // Whatever the page, the route guard now sends the user to the password page.
       useAuthStore.getState().requirePasswordChange();
     }
@@ -239,6 +262,11 @@ http.interceptors.response.use(undefined, async (error: unknown) => {
     throw error;
   }
   const config = error.config as RetriableConfig;
+  // Made as one user and answered after another signed in: nothing is done for the new user, not
+  // a refresh, not a replay, and not a sign-out.
+  if (config._userId !== undefined && isForFormerUser(config)) {
+    throw new SessionExpiredError({ refreshToken: null, userId: config._userId }, error);
+  }
   const sent = AxiosHeaders.from(config.headers).get('Authorization');
   const current = useAuthStore.getState().accessToken;
   // The server ended the session (account locked): a refresh would be refused as well, so sign

@@ -236,6 +236,144 @@ describe('a third session during the second refresh', () => {
   });
 });
 
+describe('a request made as one user', () => {
+  /** Another user takes over this tab: the first one logs out and an admin signs in. */
+  function adminTakesOver() {
+    useAuthStore.getState().clear();
+    useAuthStore.getState().setSession(tokens('acc-admin', 'A1', admin));
+  }
+
+  /** `GET /patients/:id`, answered once `release()` has run with `answer`. */
+  function slowPatient(answer: () => Response, seen: string[]) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      mock.get(`${API}/patients/:id`, async ({ request }) => {
+        seen.push(request.headers.get('Authorization') ?? '');
+        if (seen.length > 1) return HttpResponse.json(patient);
+        await gate;
+        return answer();
+      }),
+    );
+    return release;
+  }
+
+  it.each([
+    ['an expired token', () => HttpResponse.json({ status: 401 }, { status: 401 })],
+    ['a locked account', () => sessionRevoked()],
+  ])('is not replayed as the new user after %s', async (_case, answer) => {
+    useAuthStore.getState().setSession(tokens('acc-doc', 'D1'));
+    const seen: string[] = [];
+    const release = slowPatient(answer, seen);
+    let refreshes = 0;
+    server.use(
+      mock.post(`${API}/auth/refresh`, () => {
+        refreshes += 1;
+        return HttpResponse.json(tokens('x', 'y'));
+      }),
+    );
+
+    const request = patientsApi.get(patient.id);
+    await expect.poll(() => seen.length).toBe(1);
+    adminTakesOver();
+    release();
+
+    await expect(request).rejects.toBeInstanceOf(SessionExpiredError);
+
+    expect(seen).toEqual(['Bearer acc-doc']);
+    expect(refreshes).toBe(0);
+    const s = useAuthStore.getState();
+    expect(s.refreshToken).toBe('A1');
+    expect(s.accessToken).toBe('acc-admin');
+    expect(s.sessionRevoked).toBe(false);
+  });
+
+  it('does not send the new user to the password page', async () => {
+    useAuthStore.getState().setSession(tokens('acc-doc', 'D1'));
+    const seen: string[] = [];
+    const release = slowPatient(
+      () =>
+        HttpResponse.json(
+          { type: 'https://medimg.dev/problems/password-change-required', status: 403 },
+          { status: 403 },
+        ),
+      seen,
+    );
+
+    const request = patientsApi.get(patient.id);
+    await expect.poll(() => seen.length).toBe(1);
+    adminTakesOver();
+    const stored = localStorage.getItem(AUTH_STORAGE_KEY);
+    release();
+
+    await expect(request).rejects.toMatchObject({ response: { status: 403 } });
+
+    expect(useAuthStore.getState().user).toEqual(admin);
+    expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(stored);
+  });
+
+  it('is still replayed when the same user signed in again meanwhile', async () => {
+    useAuthStore.getState().setSession(tokens('acc-doc', 'D1'));
+    const seen: string[] = [];
+    const release = slowPatient(() => HttpResponse.json({ status: 401 }, { status: 401 }), seen);
+
+    const request = patientsApi.get(patient.id);
+    await expect.poll(() => seen.length).toBe(1);
+    useAuthStore.getState().clear();
+    useAuthStore.getState().setSession(tokens('acc-doc-2', 'D2'));
+    release();
+
+    await expect(request).resolves.toEqual(patient);
+
+    expect(seen).toEqual(['Bearer acc-doc', 'Bearer acc-doc-2']);
+  });
+
+  it('is not sent as the new user while its refresh waits for the lock', async () => {
+    let open!: () => void;
+    let waiting = 0;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    Object.defineProperty(navigator, 'locks', {
+      value: {
+        request: (_n: string, _o: unknown, task: () => Promise<unknown>) => {
+          waiting += 1;
+          return gate.then(task);
+        },
+      },
+      configurable: true,
+    });
+    try {
+      useAuthStore.getState().setSession(tokens('acc-doc', 'D1'));
+      useAuthStore.setState({ accessToken: null });
+      let sent = 0;
+      let refreshes = 0;
+      server.use(
+        mock.get(`${API}/patients/:id`, () => {
+          sent += 1;
+          return HttpResponse.json(patient);
+        }),
+        mock.post(`${API}/auth/refresh`, () => {
+          refreshes += 1;
+          return HttpResponse.json(tokens('x', 'y'));
+        }),
+      );
+
+      const request = patientsApi.get(patient.id);
+      await expect.poll(() => waiting).toBe(1);
+      adminTakesOver();
+      open();
+
+      await expect(request).rejects.toBeInstanceOf(SessionExpiredError);
+
+      expect(sent).toBe(0);
+      expect(refreshes).toBe(0);
+      expect(useAuthStore.getState().refreshToken).toBe('A1');
+      expect(useAuthStore.getState().accessToken).toBe('acc-admin');
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+  });
+});
+
 describe('http client auth', () => {
   it('attaches the access token as a Bearer header', async () => {
     useAuthStore.getState().setSession(tokens('good', 'r1'));
