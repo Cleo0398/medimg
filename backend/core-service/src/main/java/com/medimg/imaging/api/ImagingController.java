@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,12 +24,15 @@ import com.medimg.imaging.application.StudyService;
 import com.medimg.imaging.application.UploadService;
 import com.medimg.shared.security.AccessPolicy;
 import com.medimg.shared.storage.ObjectStoragePort.UploadedPart;
+import com.medimg.shared.web.ListSizeFirst;
+import com.medimg.shared.web.ListSizeFirst.ListSize;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -46,19 +50,19 @@ class ImagingController {
      * One file per upload: a 2D image (PNG, JPEG, DICOM), a ZIP (DICOM series or PNG/JPEG slices) or a NIfTI volume.
      * {@code sliceSpacingMm} ({@code [x, y, z]}) is the voxel spacing of a ZIP of slices; 1 mm is assumed without it.
      */
-    record InitRequest(@NotNull UUID patientId, @NotNull @Size(min = 1, max = 1) List<@Valid FileRequest> files,
+    record InitRequest(@NotNull UUID patientId, @NotNull @Size(min = 1, max = 1, groups = ListSize.class) List<@Valid FileRequest> files,
                        @Size(max = 10) String modalityHint, @Size(max = 30) String bodyPartHint,
-                       @Size(min = 3, max = 3) List<@NotNull @DecimalMin("0.01") @DecimalMax("20") Double> sliceSpacingMm) {
+                       @Size(min = 3, max = 3, groups = ListSize.class) List<@NotNull @DecimalMin("0.01") @DecimalMax("20") Double> sliceSpacingMm) {
     }
 
     record PartRequest(@Positive int partNumber, @NotBlank @Size(max = 100) String etag) {
     }
 
-    record CompletedFileRequest(@NotNull UUID fileId, @NotNull @Size(min = 1, max = 10_000) List<@Valid PartRequest> parts) {
+    record CompletedFileRequest(@NotNull UUID fileId, @NotEmpty @Size(max = 10_000, groups = ListSize.class) List<@Valid PartRequest> parts) {
     }
 
     /** The parts of each file uploaded in parts, with the ETag returned for each; omitted when there is none. */
-    record CompleteRequest(@NotNull @Size(max = 1) List<@Valid CompletedFileRequest> files) {
+    record CompleteRequest(@NotNull @Size(max = 1, groups = ListSize.class) List<@Valid CompletedFileRequest> files) {
     }
 
     private final UploadService uploads;
@@ -72,7 +76,7 @@ class ImagingController {
     @PostMapping("/uploads/init")
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize(AccessPolicy.WRITE)
-    InitUploadResponse init(@Valid @RequestBody InitRequest req) {
+    InitUploadResponse init(@Validated(ListSizeFirst.class) @RequestBody InitRequest req) {
         return uploads.init(new InitUpload(req.patientId(),
                 req.files().stream().map(f -> new FileSpec(f.name(), f.size(), f.contentType())).toList(),
                 req.modalityHint(), req.bodyPartHint(), req.sliceSpacingMm()));
@@ -81,7 +85,7 @@ class ImagingController {
     @PostMapping("/uploads/{id}/complete")
     @ResponseStatus(HttpStatus.ACCEPTED)
     @PreAuthorize(AccessPolicy.WRITE)
-    UploadDto complete(@PathVariable UUID id, @Valid @RequestBody(required = false) CompleteRequest req) {
+    UploadDto complete(@PathVariable UUID id, @Validated(ListSizeFirst.class) @RequestBody(required = false) CompleteRequest req) {
         List<CompletedFile> files = req == null ? List.of() : req.files().stream()
                 .map(f -> new CompletedFile(f.fileId(), f.parts().stream()
                         .map(p -> new UploadedPart(p.partNumber(), p.etag())).toList()))

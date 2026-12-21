@@ -9,6 +9,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PostAuthorize;
 import org.springframework.security.access.prepost.PostFilter;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -31,6 +32,8 @@ import com.medimg.report.application.ReportDtos.ReportSummaryDto;
 import com.medimg.report.application.ReportDtos.UpdateReport;
 import com.medimg.report.application.ReportService;
 import com.medimg.shared.security.AccessPolicy;
+import com.medimg.shared.web.ListSizeFirst;
+import com.medimg.shared.web.ListSizeFirst.ListSize;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -56,7 +59,7 @@ class ReportController {
     /** {@code keyImages}, when given, lists every key image once, in the new order; {@code rowVersion} as last read. */
     record UpdateRequest(@Size(max = 2000) String clinicalInfo, @Size(max = 4000) String technique,
                          @Size(max = 10_000) String findingsText, @Size(max = 4000) String impression,
-                         @Size(max = 6) List<@Valid KeyImageRequest> keyImages, @NotNull Long rowVersion) {
+                         @Size(max = 6, groups = ListSize.class) List<@Valid KeyImageRequest> keyImages, @NotNull Long rowVersion) {
     }
 
     record InitKeyImageRequest(@NotBlank String contentType, @Positive long size, @Size(max = 200) String caption) {
@@ -100,7 +103,7 @@ class ReportController {
 
     @PutMapping("/reports/{id}")
     @PreAuthorize(AccessPolicy.REPORT)
-    ReportDto update(@PathVariable UUID id, @Valid @RequestBody UpdateRequest req) {
+    ReportDto update(@PathVariable UUID id, @Validated(ListSizeFirst.class) @RequestBody UpdateRequest req) {
         List<KeyImageOrder> order = req.keyImages() == null ? null
                 : req.keyImages().stream().map(k -> new KeyImageOrder(k.id(), k.caption())).toList();
         return reports.update(id, new UpdateReport(req.clinicalInfo(), req.technique(), req.findingsText(),
