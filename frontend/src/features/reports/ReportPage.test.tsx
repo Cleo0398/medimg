@@ -370,6 +370,25 @@ describe('ReportPage', () => {
       expect(screen.queryByText('This draft was changed elsewhere')).not.toBeInTheDocument();
     });
 
+    it('asks before the tab is closed while a conflict holds unsaved text, until it is reloaded', async () => {
+      const user = userEvent.setup();
+      serve([report()], { conflictOnSave: true });
+      open();
+      const closing = () => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+
+      await user.type(await screen.findByLabelText('Impression'), 'Mine');
+      await screen.findByText('This draft was changed elsewhere', undefined, SAVE_WAIT);
+      expect(closing()).toBe(true);
+
+      await user.click(screen.getByRole('button', { name: /Reload the draft/ }));
+      await waitFor(() => expect(screen.getByTestId('save-state')).toHaveTextContent('saved'));
+      expect(closing()).toBe(false);
+    });
+
     it('signs after saving and confirming, then shows the signed report read-only', async () => {
       const user = userEvent.setup();
       const calls = serve([report()]);

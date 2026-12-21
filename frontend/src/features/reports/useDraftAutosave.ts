@@ -253,7 +253,8 @@ export function useDraftAutosave(report: ReportDto) {
     };
   }, [queryClient]);
 
-  const unsaved = state === 'pending' || state === 'saving' || state === 'error';
+  const unsaved =
+    state === 'pending' || state === 'saving' || state === 'error' || state === 'conflict';
   useEffect(() => {
     if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
