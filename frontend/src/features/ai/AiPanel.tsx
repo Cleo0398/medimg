@@ -30,7 +30,7 @@ import { PausedNote } from '@/features/workers/PausedNote';
 import { MemoryNote } from './MemoryNote';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
-import { failureText } from './failureReason';
+import { failureParts } from './failureReason';
 import { FindingsTable } from './FindingsTable';
 import { InputCheckNotice } from './InputCheckNotice';
 import { isInputWarning } from './inputCheck';
@@ -47,6 +47,7 @@ import { useModels, usePredictionAction, useRunPrediction, useStudyPredictions }
 import { PredictionStatusTag } from './PredictionStatusTag';
 import { StructuresTable } from './StructuresTable';
 import { usePredictionLive } from './usePredictionLive';
+import { ProblemBody } from '@/shared/components/ProblemBody';
 import type { StatusTexts } from '@/shared/lib/problemText';
 import { useProblemToast } from '@/shared/lib/useProblemToast';
 
@@ -260,6 +261,15 @@ interface RunDetailsProps {
   renderSegmentation: ((prediction: PredictionDto) => ReactNode) | undefined;
 }
 
+function FailureDescription({ text, detail }: { text: string | null; detail: string | null }) {
+  return (
+    <>
+      {text && <div>{text}</div>}
+      <ProblemBody detail={detail} fields={[]} />
+    </>
+  );
+}
+
 function RunDetails({
   studyId,
   jobId,
@@ -279,6 +289,7 @@ function RunDetails({
   if (live.isError) return <ProblemAlert error={live.error} onRetry={() => void live.refetch()} />;
   if (!p) return <Skeleton active paragraph={{ rows: 4 }} />;
 
+  const failure = failureParts(t, p);
   const active = p.status === 'QUEUED' || p.status === 'RUNNING';
   const onError = (texts: StatusTexts) => (e: unknown) => showProblem(e, { byStatus: texts });
   const cancelFailed = onError({ 409: t('ai.cancelConflict') });
@@ -339,8 +350,13 @@ function RunDetails({
         <Alert
           type="error"
           showIcon
+          className="problem-alert"
           title={t('ai.status.FAILED')}
-          description={failureText(t, p)}
+          description={
+            failure.text || failure.detail ? (
+              <FailureDescription text={failure.text} detail={failure.detail} />
+            ) : undefined
+          }
           action={
             canManage && (
               <Button

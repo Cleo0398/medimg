@@ -601,7 +601,9 @@ describe('AiPanel', () => {
     renderWithProviders(<Harness initialJobId={JOB_ID} />);
 
     const details = await screen.findByTestId('run-details');
-    expect(await within(details).findByText('Worker crashed')).toBeInTheDocument();
+    const sentence = await within(details).findByText('Worker crashed');
+    expect(sentence).toHaveAttribute('lang', 'en');
+    expect(within(details).getByText(i18n.t('errors.detail'))).toBeInTheDocument();
     expect(within(details).getByRole('button', { name: /Retry job/ })).toBeInTheDocument();
     expect(streamMock).not.toHaveBeenCalled();
   });
