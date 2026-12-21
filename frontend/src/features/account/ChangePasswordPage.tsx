@@ -87,7 +87,7 @@ export default function ChangePasswordPage() {
       } catch (error) {
         if (error instanceof SessionExpiredError) {
           // The server ended this session too: the login page says why.
-          useAuthStore.getState().signOutAfterPasswordChange();
+          useAuthStore.getState().signOutAfterPasswordChange(error.session);
           return;
         }
         // Offline for a moment: the session stays, the next request refreshes as usual.

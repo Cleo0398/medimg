@@ -1,7 +1,7 @@
 import { delay, http as mock, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
-import { AUTH_STORAGE_KEY, useAuthStore } from '@/features/auth/authStore';
-import { patient, tokens } from '@/test/fixtures';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AUTH_STORAGE_KEY, setUserChangedHandler, useAuthStore } from '@/features/auth/authStore';
+import { admin, doctor, patient, tokens } from '@/test/fixtures';
 import { API, server } from '@/test/server';
 import { authApi, patientsApi } from './endpoints';
 import { SessionExpiredError } from './http';
@@ -72,6 +72,69 @@ describe('a password-change answer in a tab that is behind', () => {
     expect(state.refreshToken).toBe('T1');
     expect(state.pendingRefresh).toEqual(pending);
     expect(state.user.passwordChangeRequired).toBe(true);
+  });
+});
+
+function storedRecord(refreshToken: string, user: typeof doctor) {
+  const raw = JSON.stringify({ state: { refreshToken, user, pendingRefresh: null }, version: 1 });
+  localStorage.setItem(AUTH_STORAGE_KEY, raw);
+  return raw;
+}
+
+describe('a server sign-out while another user is stored', () => {
+  afterEach(() => setUserChangedHandler(null));
+
+  it('leaves that session as it is when the account was locked', async () => {
+    const userChanged = vi.fn();
+    setUserChangedHandler(userChanged);
+    useAuthStore.getState().setSession(tokens('good', 'T0'));
+    const raw = storedRecord('T9', admin);
+    server.use(mock.get(`${API}/patients/:id`, () => sessionRevoked()));
+
+    await expect(patientsApi.get(patient.id)).rejects.toBeInstanceOf(SessionExpiredError);
+
+    expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(raw);
+    expect(userChanged).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().sessionRevoked).toBe(false);
+  });
+
+  it('ends the session at once for the same user, whatever token is stored', async () => {
+    useAuthStore.getState().setSession(tokens('good', 'T0'));
+    storedRecord('T9', doctor);
+    let refreshes = 0;
+    server.use(
+      mock.get(`${API}/patients/:id`, () => sessionRevoked()),
+      mock.post(`${API}/auth/refresh`, () => {
+        refreshes += 1;
+        return HttpResponse.json(tokens('x', 'y'));
+      }),
+    );
+
+    await expect(patientsApi.get(patient.id)).rejects.toBeInstanceOf(SessionExpiredError);
+
+    expect(refreshes).toBe(0);
+    expect(useAuthStore.getState().sessionRevoked).toBe(true);
+    expect(useAuthStore.getState().refreshToken).toBeNull();
+  });
+
+  it("does not send a request after a reload when the stored session is another user's", async () => {
+    const userChanged = vi.fn();
+    setUserChangedHandler(userChanged);
+    useAuthStore.getState().setSession(tokens('good', 'T0'));
+    useAuthStore.setState({ accessToken: null });
+    storedRecord('T9', admin);
+    let sent = 0;
+    server.use(
+      mock.get(`${API}/patients/:id`, () => {
+        sent += 1;
+        return HttpResponse.json(patient);
+      }),
+    );
+
+    await expect(patientsApi.get(patient.id)).rejects.toBeInstanceOf(SessionExpiredError);
+
+    expect(sent).toBe(0);
+    expect(userChanged).toHaveBeenCalledTimes(1);
   });
 });
 

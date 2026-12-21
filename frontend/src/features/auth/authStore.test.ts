@@ -6,7 +6,14 @@ import {
   selectIsAuthenticated,
   setUserChangedHandler,
   useAuthStore,
+  type RefusedSession,
 } from './authStore';
+
+/** The session a refresh was sent for: the token that was sent and the user it belonged to. */
+const sessionOf = (refreshToken: string, userId: string = doctor.id): RefusedSession => ({
+  refreshToken,
+  userId,
+});
 
 describe('authStore', () => {
   it('starts logged out', () => {
@@ -50,7 +57,7 @@ describe('authStore', () => {
 
   it('expire() logs out and flags the session as expired until the next sign-in', () => {
     useAuthStore.getState().setSession(tokens('a', 'r'));
-    useAuthStore.getState().expire();
+    useAuthStore.getState().expire(sessionOf('r'));
     let s = useAuthStore.getState();
     expect(s.user).toBeNull();
     expect(s.refreshToken).toBeNull();
@@ -86,8 +93,8 @@ describe('authStore', () => {
 
   it('signOutAfterPasswordChange ends the session and tells the login page why', () => {
     useAuthStore.getState().setSession(tokens('a', 'r'));
-    useAuthStore.getState().expire();
-    useAuthStore.getState().signOutAfterPasswordChange();
+    useAuthStore.getState().expire(sessionOf('r'));
+    useAuthStore.getState().signOutAfterPasswordChange(sessionOf('r'));
     let s = useAuthStore.getState();
     expect(s.user).toBeNull();
     expect(s.refreshToken).toBeNull();
@@ -117,7 +124,7 @@ describe('authStore', () => {
     expect(s.sessionRevoked).toBe(false);
 
     useAuthStore.getState().revoke();
-    useAuthStore.getState().expire();
+    useAuthStore.getState().expire(sessionOf('r2'));
     expect(useAuthStore.getState().sessionRevoked).toBe(false);
   });
 
@@ -139,10 +146,13 @@ describe('authStore', () => {
     it.each([
       ['setSession', () => useAuthStore.getState().setSession(tokens('acc-2', 'ref-2'))],
       ['clear', () => useAuthStore.getState().clear()],
-      ['expire', () => useAuthStore.getState().expire()],
+      ['expire', () => useAuthStore.getState().expire(sessionOf('ref-1'))],
       ['revoke', () => useAuthStore.getState().revoke()],
       ['signOutElsewhere', () => useAuthStore.getState().signOutElsewhere()],
-      ['signOutAfterPasswordChange', () => useAuthStore.getState().signOutAfterPasswordChange()],
+      [
+        'signOutAfterPasswordChange',
+        () => useAuthStore.getState().signOutAfterPasswordChange(sessionOf('ref-1')),
+      ],
     ])('is dropped by %s', (_name, act) => {
       withPending();
       act();
@@ -210,6 +220,29 @@ describe('a write outside the refresh lock', () => {
     expect(useAuthStore.getState().accessToken).toBe('acc');
   });
 
+  it.each(ACTIONS)('$name applies its change when storage cannot be read', (action) => {
+    startInMemory(action.start);
+    const unreadable = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage unavailable');
+    });
+    try {
+      expect(() => action.act()).not.toThrow();
+    } finally {
+      unreadable.mockRestore();
+    }
+
+    expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(action.flag);
+  });
+
+  it.each(ACTIONS)('$name applies its change when storage cannot be parsed', (action) => {
+    startInMemory(action.start);
+    localStorage.setItem(AUTH_STORAGE_KEY, '{not json');
+
+    expect(() => action.act()).not.toThrow();
+
+    expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(action.flag);
+  });
+
   it.each(ACTIONS)('$name leaves a sign-out from another tab alone', (action) => {
     startInMemory(action.start);
     localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -232,5 +265,156 @@ describe('a write outside the refresh lock', () => {
     expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(raw);
     expect(userChanged).toHaveBeenCalledTimes(1);
     expect(useAuthStore.getState().user).toEqual(action.start);
+  });
+});
+
+describe('a sign-out the server drove', () => {
+  const sessionActions = [
+    [
+      'expire',
+      'sessionExpired',
+      (session: RefusedSession) => useAuthStore.getState().expire(session),
+    ],
+    [
+      'signOutAfterPasswordChange',
+      'passwordChangedSignIn',
+      (session: RefusedSession) => useAuthStore.getState().signOutAfterPasswordChange(session),
+    ],
+  ] as const;
+
+  function writeRaw(state: object) {
+    const raw = JSON.stringify({ state, version: 1 });
+    localStorage.setItem(AUTH_STORAGE_KEY, raw);
+    return raw;
+  }
+
+  function startAs(refreshToken: string, user = doctor) {
+    useAuthStore.getState().setSession(tokens('acc', refreshToken, user));
+  }
+
+  afterEach(() => setUserChangedHandler(null));
+
+  describe.each(sessionActions)('%s', (_name, flag, act) => {
+    it("leaves another user's stored session as it is and loads the dashboard", () => {
+      const userChanged = vi.fn();
+      setUserChangedHandler(userChanged);
+      startAs('T0');
+      const raw = writeRaw({ refreshToken: 'T9', user: admin, pendingRefresh: null });
+
+      expect(act(sessionOf('T0'))).toBe('user-changed');
+
+      expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(raw);
+      expect(userChanged).toHaveBeenCalledTimes(1);
+      expect(useAuthStore.getState().refreshToken).toBe('T0');
+      expect(useAuthStore.getState()[flag]).toBe(false);
+    });
+
+    it('does the same when this tab holds no session any more', () => {
+      const userChanged = vi.fn();
+      setUserChangedHandler(userChanged);
+      startAs('T0');
+      useAuthStore.getState().clear();
+      const raw = writeRaw({ refreshToken: 'T9', user: admin, pendingRefresh: null });
+
+      expect(act(sessionOf('T0'))).toBe('user-changed');
+
+      expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(raw);
+      expect(userChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('does nothing when this tab itself signed in as the stored user', () => {
+      const userChanged = vi.fn();
+      setUserChangedHandler(userChanged);
+      startAs('T9', admin);
+      const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+
+      expect(act(sessionOf('T0'))).toBe('superseded');
+
+      expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(raw);
+      expect(userChanged).not.toHaveBeenCalled();
+      expect(useAuthStore.getState().user).toEqual(admin);
+      expect(useAuthStore.getState()[flag]).toBe(false);
+    });
+
+    it.each([
+      ['holds the refused token', () => undefined],
+      ['holds no session', () => localStorage.removeItem(AUTH_STORAGE_KEY)],
+      ['cannot be parsed', () => localStorage.setItem(AUTH_STORAGE_KEY, '{not json')],
+    ])('ends the session when storage %s', (_case, arrange) => {
+      startAs('T0');
+      arrange();
+
+      expect(act(sessionOf('T0'))).toBe('ended');
+
+      const s = useAuthStore.getState();
+      expect(s.refreshToken).toBeNull();
+      expect(s.user).toBeNull();
+      expect(s[flag]).toBe(true);
+    });
+
+    it('ends the session when storage cannot be read', () => {
+      startAs('T0');
+      const unreadable = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('storage unavailable');
+      });
+      try {
+        expect(act(sessionOf('T0'))).toBe('ended');
+      } finally {
+        unreadable.mockRestore();
+      }
+      expect(useAuthStore.getState()[flag]).toBe(true);
+    });
+  });
+
+  describe('which session this tab holds', () => {
+    it('does not trust a stored user that differs from the one this tab holds', () => {
+      const userChanged = vi.fn();
+      setUserChangedHandler(userChanged);
+      startAs('A1', admin);
+      const raw = writeRaw({ refreshToken: 'T9', user: doctor, pendingRefresh: null });
+
+      expect(useAuthStore.getState().expire(sessionOf('T0'))).toBe('user-changed');
+
+      expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(raw);
+      expect(userChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not reload a tab whose own token another tab has just rotated', () => {
+      const userChanged = vi.fn();
+      setUserChangedHandler(userChanged);
+      startAs('A1', admin);
+      writeRaw({ refreshToken: 'A2', user: admin, pendingRefresh: null });
+
+      expect(useAuthStore.getState().expire(sessionOf('T0'))).toBe('superseded');
+
+      expect(userChanged).not.toHaveBeenCalled();
+      expect(useAuthStore.getState().refreshToken).toBe('A1');
+    });
+  });
+
+  describe('revoke', () => {
+    it("leaves another user's stored session as it is", () => {
+      const userChanged = vi.fn();
+      setUserChangedHandler(userChanged);
+      startAs('T0');
+      const raw = writeRaw({ refreshToken: 'T9', user: admin, pendingRefresh: null });
+
+      expect(useAuthStore.getState().revoke()).toBe('user-changed');
+
+      expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(raw);
+      expect(userChanged).toHaveBeenCalledTimes(1);
+      expect(useAuthStore.getState().sessionRevoked).toBe(false);
+    });
+
+    it('ends the session for the same user whatever token is stored', () => {
+      startAs('T0');
+      writeRaw({ refreshToken: 'T9', user: doctor, pendingRefresh: null });
+
+      expect(useAuthStore.getState().revoke()).toBe('ended');
+
+      expect(localStorage.getItem(AUTH_STORAGE_KEY)).toContain('"refreshToken":null');
+      expect(useAuthStore.getState().sessionRevoked).toBe(true);
+      expect(useAuthStore.getState().refreshToken).toBeNull();
+    });
   });
 });

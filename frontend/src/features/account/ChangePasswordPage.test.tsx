@@ -2,11 +2,11 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { Outlet, createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/AppProviders';
-import { useAuthStore } from '@/features/auth/authStore';
+import { AUTH_STORAGE_KEY, setUserChangedHandler, useAuthStore } from '@/features/auth/authStore';
 import { RequireAuth } from '@/features/auth/RequireAuth';
-import { doctor, tokens } from '@/test/fixtures';
+import { admin, doctor, tokens } from '@/test/fixtures';
 import { createTestQueryClient, LocationProbe } from '@/test/render';
 import { API, server } from '@/test/server';
 import ChangePasswordPage from './ChangePasswordPage';
@@ -103,6 +103,8 @@ function signIn(passwordChangeRequired: boolean) {
 }
 
 describe('ChangePasswordPage', () => {
+  afterEach(() => setUserChangedHandler(null));
+
   it('changes the password, renews the session and stays on the page', async () => {
     signIn(false);
     const bodies = passwordEndpoint();
@@ -393,6 +395,33 @@ describe('ChangePasswordPage', () => {
       expect(await screen.findByText('The current password is not correct')).toBeInTheDocument();
       expect(router.state.location.pathname).toBe('/account/password');
       expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
+    });
+
+    it("leaves another user's stored session alone when the renewal after the change is refused", async () => {
+      const userChanged = vi.fn();
+      setUserChangedHandler(userChanged);
+      signIn(true);
+      passwordEndpoint();
+      const stored = JSON.stringify({
+        state: { refreshToken: 'T9', user: admin, pendingRefresh: null },
+        version: 1,
+      });
+      server.use(
+        mock.post(`${API}/auth/refresh`, () => {
+          localStorage.setItem(AUTH_STORAGE_KEY, stored);
+          return HttpResponse.json(
+            { status: 401, detail: 'Refresh token revoked' },
+            { status: 401 },
+          );
+        }),
+      );
+      renderAt('/account/password');
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+
+      await waitFor(() => expect(userChanged).toHaveBeenCalled());
+      expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(stored);
+      expect(useAuthStore.getState().passwordChangedSignIn).toBe(false);
     });
 
     it('asks to sign in again when the server ended the session with the change', async () => {

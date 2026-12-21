@@ -1,5 +1,11 @@
 import axios, { AxiosHeaders, isAxiosError, type InternalAxiosRequestConfig } from 'axios';
-import { applyStoredSession, readStoredSession, useAuthStore } from '@/features/auth/authStore';
+import {
+  applyStoredSession,
+  readStoredSession,
+  storedVersus,
+  useAuthStore,
+  type RefusedSession,
+} from '@/features/auth/authStore';
 import { isPasswordChangeRequired, isSessionRevoked, parseBlobBody } from './problem';
 import { newRecoverySecret } from './recoverySecret';
 import { withRefreshLock } from './refreshLock';
@@ -16,12 +22,24 @@ export const http = axios.create({ baseURL: API_BASE, timeout: 30_000 });
  */
 export const authHttp = axios.create({ baseURL: API_BASE, timeout: 15_000 });
 
-/** Thrown when the session cannot be renewed; the store has been cleared (→ /login). */
+/**
+ * Thrown when the session cannot be renewed. `session` is the one the request was about: what was
+ * sent, or what this tab held when nothing was sent. Memory cannot say that afterwards, because
+ * the sign-out has already emptied it or another session has been taken up.
+ */
 export class SessionExpiredError extends Error {
-  constructor(cause?: unknown) {
+  readonly session: RefusedSession;
+
+  constructor(session: RefusedSession, cause?: unknown) {
     super('Session expired', { cause });
     this.name = 'SessionExpiredError';
+    this.session = session;
   }
+}
+
+function sessionInMemory(): RefusedSession {
+  const { refreshToken, user } = useAuthStore.getState();
+  return { refreshToken, userId: user?.id ?? null };
 }
 
 let refreshInFlight: { refreshToken: string; promise: Promise<string> } | null = null;
@@ -36,11 +54,13 @@ function doRefresh(): Promise<string> {
     // Made before storage is read: from the read to the request nothing may be awaited, or this
     // tab could write its state over what another tab stored in between.
     const recovery = await newRecoverySecret();
+    const held = sessionInMemory();
     const stored = readStoredSession();
     const outcome = stored ? applyStoredSession(stored) : 'unchanged';
-    if (outcome === 'signed-out' || outcome === 'user-changed') throw new SessionExpiredError();
-    const refreshToken = useAuthStore.getState().refreshToken;
-    if (!refreshToken) throw new SessionExpiredError();
+    if (outcome === 'signed-out' || outcome === 'user-changed') throw new SessionExpiredError(held);
+    const { refreshToken, user } = useAuthStore.getState();
+    if (!refreshToken) throw new SessionExpiredError(held);
+    const sent: RefusedSession = { refreshToken, userId: user?.id ?? null };
     const isCurrentSession = () => useAuthStore.getState().refreshToken === refreshToken;
     const body: RefreshRequest = { refreshToken };
     if (recovery) {
@@ -55,16 +75,18 @@ function doRefresh(): Promise<string> {
     try {
       const { data } = await authHttp.post<TokenResponse>('/auth/refresh', body);
       // Another tab signed out, or in as someone else, while the refresh was in flight: its
-      // state stays as it wrote it, and this reply is not stored over it.
-      const now = readStoredSession();
-      if (now && (now.refreshToken === null || now.user?.id !== useAuthStore.getState().user?.id)) {
-        applyStoredSession(now);
+      // state stays as it wrote it, and this reply is not stored over it. The same when this tab
+      // itself signed in as someone else.
+      const versus = storedVersus(sent);
+      if (versus === 'none' || versus === 'other-user' || versus === 'held') {
+        const now = readStoredSession();
+        if (now && versus !== 'held') applyStoredSession(now);
         // The server issued a token nobody will store: give it back, without waiting for it.
         authHttp.post('/auth/logout', { refreshToken: data.refreshToken }).catch(() => undefined);
-        throw new SessionExpiredError();
+        throw new SessionExpiredError(sent);
       }
-      // Signed out (or in as someone else) in this tab while the refresh was in flight.
-      if (!isCurrentSession()) throw new SessionExpiredError();
+      // Signed out, or in again, in this tab while the refresh was in flight.
+      if (!isCurrentSession()) throw new SessionExpiredError(sent);
       useAuthStore.getState().setSession(data);
       return data.accessToken;
     } catch (error) {
@@ -79,8 +101,10 @@ function doRefresh(): Promise<string> {
         status < 500 &&
         status !== 429
       ) {
-        if (isCurrentSession()) useAuthStore.getState().expire();
-        throw new SessionExpiredError(error);
+        // A tab that already ended its session (logged out, or followed another tab's sign-out)
+        // shows its own notice, not this one.
+        if (useAuthStore.getState().refreshToken !== null) useAuthStore.getState().expire(sent);
+        throw new SessionExpiredError(sent, error);
       }
       throw error;
     }
@@ -95,7 +119,7 @@ function doRefresh(): Promise<string> {
  */
 export function refreshAccessToken(): Promise<string> {
   const { refreshToken } = useAuthStore.getState();
-  if (!refreshToken) return Promise.reject(new SessionExpiredError());
+  if (!refreshToken) return Promise.reject(new SessionExpiredError(sessionInMemory()));
   if (refreshInFlight?.refreshToken !== refreshToken) {
     const promise = doRefresh().finally(() => {
       if (refreshInFlight?.promise === promise) refreshInFlight = null;
@@ -124,7 +148,11 @@ function setBearer(config: InternalAxiosRequestConfig, token: string): void {
 http.interceptors.request.use(async (config) => {
   // After a reload only the refresh token is known: renew before sending, instead of
   // spending a guaranteed 401 round-trip.
-  const token = await getValidAccessToken().catch(() => null);
+  const token = await getValidAccessToken().catch((error: unknown) => {
+    // The session is over: sending the request without a token would only start another refresh.
+    if (error instanceof SessionExpiredError) throw error;
+    return null;
+  });
   if (token) setBearer(config, token);
   return config;
 });
@@ -153,8 +181,9 @@ http.interceptors.response.use(undefined, async (error: unknown) => {
     current !== null &&
     sent === `Bearer ${current}`
   ) {
+    const session = sessionInMemory();
     useAuthStore.getState().revoke();
-    throw new SessionExpiredError(error);
+    throw new SessionExpiredError(session, error);
   }
   if (config._authRetried) throw error;
   config._authRetried = true;

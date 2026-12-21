@@ -544,3 +544,86 @@ describe('the storage listener and the recovery secret', () => {
     });
   });
 });
+
+describe('a refusal while another session is stored', () => {
+  function refuseWith(status: number, during?: () => void) {
+    server.use(
+      mock.post(`${API}/auth/refresh`, () => {
+        during?.();
+        return HttpResponse.json({ title: 'Refused', status }, { status });
+      }),
+    );
+  }
+
+  it.each([401, 400])("leaves another user's session as it is after a %i", async (status) => {
+    const userChanged = vi.fn();
+    setUserChangedHandler(userChanged);
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    refuseWith(status, () => storeFromOtherTab('T9', admin));
+    const raw = () => localStorage.getItem(AUTH_STORAGE_KEY);
+
+    const error: unknown = await refreshAccessToken().catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(SessionExpiredError);
+    expect((error as SessionExpiredError).session).toEqual({
+      refreshToken: 'T0',
+      userId: doctor.id,
+    });
+    expect(JSON.parse(raw() ?? '{}')).toMatchObject({
+      state: { refreshToken: 'T9', user: { id: admin.id } },
+    });
+    expect(userChanged).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().sessionExpired).toBe(false);
+  });
+
+  it('does nothing when this tab itself signed in as that user during the refresh', async () => {
+    const userChanged = vi.fn();
+    setUserChangedHandler(userChanged);
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    refuseWith(401, () => {
+      useAuthStore.getState().clear();
+      useAuthStore.getState().setSession(tokens('acc-a', 'A1', admin));
+    });
+
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+    expect(userChanged).not.toHaveBeenCalled();
+    const s = useAuthStore.getState();
+    expect(s.user).toEqual(admin);
+    expect(s.refreshToken).toBe('A1');
+    expect(s.sessionExpired).toBe(false);
+    expect(JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}')).toMatchObject({
+      state: { refreshToken: 'A1', user: { id: admin.id } },
+    });
+  });
+
+  it('shows no "session expired" when this tab logged out during the refresh', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    refuseWith(401, () => useAuthStore.getState().clear());
+
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+    expect(useAuthStore.getState().sessionExpired).toBe(false);
+  });
+
+  it('gives back an accepted reply when this tab signed in as another user meanwhile', async () => {
+    const userChanged = vi.fn();
+    setUserChangedHandler(userChanged);
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const givenBack = serveLogout();
+    server.use(
+      mock.post(`${API}/auth/refresh`, () => {
+        useAuthStore.getState().clear();
+        useAuthStore.getState().setSession(tokens('acc-a', 'A1', admin));
+        return HttpResponse.json(tokens('acc-new', 'ref-new'));
+      }),
+    );
+
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+    await expect.poll(() => givenBack).toEqual([{ refreshToken: 'ref-new' }]);
+    expect(userChanged).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().refreshToken).toBe('A1');
+    expect(useAuthStore.getState().sessionExpired).toBe(false);
+  });
+});

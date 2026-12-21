@@ -22,6 +22,9 @@ import type { Role, TokenResponse, UserDto } from '@/api/types';
  *   persisted part therefore hands over a new session (`setSession`), signs out, or goes through
  *   `updateSession`, which takes up what storage holds first. The refresh writes its pending record
  *   itself, after the same re-read.
+ * - A sign-out the server drove (`expire`, `revoke`, `signOutAfterPasswordChange`) ends only the
+ *   session it was about, named by the argument: it re-reads storage and leaves another user's
+ *   session alone (see `endServerSession`).
  */
 export interface PendingRefresh {
   /** The refresh token the request was sent with. */
@@ -29,6 +32,18 @@ export interface PendingRefresh {
   /** The recovery secret whose hash that request carried. */
   secret: string;
 }
+
+/** The session a request was about: the token that was sent and the user it belonged to. */
+export interface RefusedSession {
+  refreshToken: string | null;
+  userId: string | null;
+}
+
+/** What storage holds compared with a session the server has just ended or refused. */
+export type StoredVersus = 'none' | 'held' | 'other-user' | 'newer' | 'same';
+
+/** What a server-driven sign-out did. */
+export type ServerSignOut = 'ended' | 'user-changed' | 'superseded';
 
 export interface AuthState {
   accessToken: string | null;
@@ -42,18 +57,18 @@ export interface AuthState {
   setSession: (tokens: TokenResponse) => void;
   /** Explicit logout. */
   clear: () => void;
-  /** The server rejected the refresh token. */
-  expire: () => void;
+  /** The server rejected the refresh token of `session`. */
+  expire: (session: RefusedSession) => ServerSignOut;
   /** The server ended the session (401 `session-revoked`: the account was locked). */
-  revoke: () => void;
+  revoke: () => ServerSignOut;
   /** Another tab signed out: this tab follows, and says so. Nothing is written to storage. */
   signOutElsewhere: () => void;
   /** An API answered 403 `password-change-required`: every route leads to the password page. */
   requirePasswordChange: () => void;
   /** `POST /me/password` succeeded. */
   passwordChanged: () => void;
-  /** The password was changed but the session could not be renewed: sign in again. */
-  signOutAfterPasswordChange: () => void;
+  /** The password was changed but the session of `session` could not be renewed: sign in again. */
+  signOutAfterPasswordChange: (session: RefusedSession) => ServerSignOut;
 }
 
 export const AUTH_STORAGE_KEY = 'medimg.auth';
@@ -96,7 +111,7 @@ const authStorage: StateStorage = {
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => {
+    (set, get): AuthState => {
       /**
        * Applies `change` on top of what storage holds, in one synchronous step, so the write that
        * follows carries the stored token and pending record. Nothing is applied when storage says
@@ -128,8 +143,14 @@ export const useAuthStore = create<AuthState>()(
             ...NO_SIGN_OUT_REASON,
           }),
         clear: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON }),
-        expire: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, sessionExpired: true }),
-        revoke: () => set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, sessionRevoked: true }),
+        expire: (session) => endServerSession({ sessionExpired: true }, session),
+        revoke: () => {
+          const { refreshToken, user } = get();
+          return endServerSession(
+            { sessionRevoked: true },
+            { refreshToken, userId: user?.id ?? null },
+          );
+        },
         signOutElsewhere: () =>
           withoutPersisting(() =>
             set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, signedOutElsewhere: true }),
@@ -146,8 +167,8 @@ export const useAuthStore = create<AuthState>()(
               ? { user: { ...s.user, passwordChangeRequired: false } }
               : {},
           ),
-        signOutAfterPasswordChange: () =>
-          set({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, passwordChangedSignIn: true }),
+        signOutAfterPasswordChange: (session) =>
+          endServerSession({ passwordChangedSignIn: true }, session),
       };
     },
     {
@@ -207,6 +228,55 @@ export function readStoredSession(): StoredSession | undefined {
 
 const goToDashboard = () => window.location.assign('/');
 let userChanged: () => void = goToDashboard;
+
+/**
+ * Storage compared with `session`, the one a server answer was about. When storage cannot be
+ * read, memory stands in for it. The first row that fits wins:
+ * - `none`: storage holds no session;
+ * - `held`: another user than `session`'s is stored, and this tab holds that user too (it signed
+ *   in itself, or another tab rotated its token);
+ * - `other-user`: another user is stored, and this tab holds someone else or no one;
+ * - `newer`: the same user with another token;
+ * - `same`: the token of `session`.
+ */
+export function storedVersus(session: RefusedSession): StoredVersus {
+  const memory = useAuthStore.getState();
+  const stored: StoredSession = readStoredSession() ?? {
+    refreshToken: memory.refreshToken,
+    user: memory.user,
+    pendingRefresh: memory.pendingRefresh,
+  };
+  if (stored.refreshToken === null || stored.user === null) return 'none';
+  // This tab holds someone else than the stored user: the stored session is not the one it has.
+  if (memory.user !== null && memory.user.id !== stored.user.id) return 'other-user';
+  if (stored.user.id !== session.userId) return memory.user !== null ? 'held' : 'other-user';
+  return stored.refreshToken === session.refreshToken ? 'same' : 'newer';
+}
+
+/**
+ * Ends the session `session` after the server refused or ended it, with the notice in `reason`.
+ * Storage is read first, so that the session of someone else is never cleared:
+ * - another user stored: nothing is written and the dashboard is loaded under that user;
+ * - this tab already holds that session: nothing happens;
+ * - otherwise the session ends.
+ */
+function endServerSession(
+  reason: Partial<Pick<AuthState, 'sessionExpired' | 'sessionRevoked' | 'passwordChangedSignIn'>>,
+  session: RefusedSession,
+): ServerSignOut {
+  const versus = storedVersus(session);
+  if (versus === 'other-user') {
+    userChanged();
+    return 'user-changed';
+  }
+  if (versus === 'held') return 'superseded';
+  // A newer session of the same user still ends here, as before it was told apart.
+  if (versus === 'newer' && useAuthStore.getState().refreshToken !== session.refreshToken) {
+    return 'superseded';
+  }
+  useAuthStore.setState({ ...SIGNED_OUT, ...NO_SIGN_OUT_REASON, ...reason });
+  return 'ended';
+}
 
 /** Replaces what happens when another tab signs in as someone else; `null` restores the default. */
 export function setUserChangedHandler(handler: (() => void) | null): void {
