@@ -58,6 +58,45 @@ describe('glossary', () => {
     expect(unsupported).toEqual([]);
   });
 
+  describe('the web check of the finding labels and the plane names', () => {
+    const entry = (key: string) => GLOSSARY.find((candidate) => candidate.key === key);
+
+    it.each([
+      'findingLabels.Enlarged Cardiomediastinum',
+      'viewer.mpr.views.axial',
+      'viewer.mpr.viewsShort.axial',
+    ])('leaves %s marked as not checked', (key) => {
+      expect(entry(key)?.source).toMatch(/not checked/);
+      expect(entry(key)?.koSource).toMatch(/not checked/);
+    });
+
+    it.each([
+      ['findingLabels.Lung Lesion', 'source', 'only inside 陳旧性肺病変'],
+      ['findingLabels.Lung Lesion', 'koSource', 'without the space'],
+      ['findingLabels.Fibrosis', 'koSource', 'only inside 특발폐섬유증'],
+      ['viewer.mpr.views.sagittal', 'koSource', 'Korean Wikipedia'],
+    ] as const)('says exactly what the page has for %s (%s)', (key, field, wording) => {
+      expect(entry(key)?.[field]).toContain(wording);
+      expect(entry(key)?.[field]).toMatch(/https:\/\/\S+, opened 2026-12-21/);
+    });
+
+    it('cites a page that was opened for every other label and for the coronal and sagittal planes', () => {
+      const keys = GLOSSARY.map((candidate) => candidate.key).filter(
+        (key) =>
+          (key.startsWith('findingLabels.') &&
+            key !== 'findingLabels.Enlarged Cardiomediastinum') ||
+          /viewer\.mpr\.views(Short)?\.(coronal|sagittal)/.test(key),
+      );
+      expect(keys).toHaveLength(21);
+      const opened = /https:\/\/\S+, opened 2026-12-21/;
+      const unsupported = keys.filter((key) => {
+        const found = entry(key);
+        return !opened.test(found?.source ?? '') || !opened.test(found?.koSource ?? '');
+      });
+      expect(unsupported).toEqual([]);
+    });
+  });
+
   for (const [language, messages] of Object.entries(BUNDLES)) {
     if (language !== 'ja' && language !== 'ko') continue;
     it(`is kept to by the ${language} messages`, () => {
