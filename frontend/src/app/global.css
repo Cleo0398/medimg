@@ -210,6 +210,7 @@ body {
 .back-link {
   font-size: 13px;
   color: var(--ant-color-text-tertiary);
+  overflow-wrap: anywhere;
 }
 
 .back-link--dark {
@@ -691,7 +692,7 @@ body {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -744,6 +745,11 @@ body {
 
 .sample-card__source {
   font-size: 12px;
+}
+
+.sample-card__case {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .sample-card__actions {

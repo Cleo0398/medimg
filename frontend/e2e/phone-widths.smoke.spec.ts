@@ -442,3 +442,48 @@ for (const lang of LANGS) {
     );
   });
 }
+
+const sampleStudy = {
+  studyId: STUDY_ID,
+  inputType: 'IMAGE_2D',
+  modality: 'DX',
+  thumbnailUrl: `/medimg/thumb.png?${SIGNED}`,
+  latestPrediction: { jobId: UPLOAD_ID, modelCode: 'cxr', status: 'DONE' },
+};
+
+const LONG_TITLE = `Chestradiographpostero${'a'.repeat(22)}`;
+
+for (const lang of LANGS) {
+  test(`not found, no access and the samples fit a phone (${lang})`, async ({ page }) => {
+    await serve(page, lang, doctor, {
+      ...authApi(doctor),
+      'GET /api/v1/samples': [
+        {
+          patientId: PATIENT_ID,
+          code: LONG_CODE,
+          title: LONG_TITLE,
+          description: `A sample with a long description ${LONG_WORD}`,
+          source: LONG_WORD,
+          studies: [sampleStudy, { ...sampleStudy, studyId: PATIENT_ID, modality: 'CT' }],
+        },
+      ],
+    });
+    await page.route('**/medimg/thumb.png*', (route) =>
+      route.fulfill({ body: syntheticChestXray(64), contentType: 'image/png' }),
+    );
+
+    await page.goto('/no-such-page');
+    await expect(page.locator('.ant-result')).toBeVisible();
+    await expectFitsPhones(page, lang, '.ant-result');
+
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await page.goto('/admin/users');
+    await expect(page.locator('.ant-result-403')).toBeVisible();
+    await expectFitsPhones(page, lang, '.ant-result');
+
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT });
+    await page.goto('/samples');
+    await expect(page.locator('.sample-card')).toBeVisible();
+    await expectFitsPhones(page, lang);
+  });
+}
