@@ -8,14 +8,36 @@ import {
   usesExplicitDateFields,
 } from './locale';
 
+const NO_BREAK_SPACE = '\u00a0';
+const WORD_JOINER = '\u2060';
+const DATE_FIELDS: ReadonlySet<string> = new Set(['year', 'month', 'day']);
+
+/**
+ * The text of a formatted date with the spaces inside the date made no-break: a space between two
+ * date fields (Korean writes "2026. 12. 21.") must not be a place to break the line. The space
+ * between the date and the time stays ordinary, so that is the one place a line may break.
+ */
+function joinParts(parts: Intl.DateTimeFormatPart[]): string {
+  return parts
+    .map((part, i) => {
+      if (part.type !== 'literal') return part.value;
+      const between =
+        DATE_FIELDS.has(parts[i - 1]?.type ?? '') && DATE_FIELDS.has(parts[i + 1]?.type ?? '');
+      return between ? part.value.replaceAll(' ', NO_BREAK_SPACE) : part.value;
+    })
+    .join('');
+}
+
 export function formatDateTime(iso: string | null | undefined, locale: string): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat(localeTag(locale), {
-    ...(usesExplicitDateFields(locale) ? EXPLICIT_DATE_TIME : SHORT_DATE_TIME),
-    hourCycle: 'h23',
-  }).format(date);
+  return joinParts(
+    new Intl.DateTimeFormat(localeTag(locale), {
+      ...(usesExplicitDateFields(locale) ? EXPLICIT_DATE_TIME : SHORT_DATE_TIME),
+      hourCycle: 'h23',
+    }).formatToParts(date),
+  );
 }
 
 /** Japanese and Korean read the short date style with a two-digit year, so they spell the fields. */
@@ -179,11 +201,13 @@ export function formatDay(
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
   if (!match) return day;
   const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return new Intl.DateTimeFormat(localeTag(language), {
-    day: '2-digit',
-    month: '2-digit',
-    ...(style === 'medium' ? { year: 'numeric' } : {}),
-  }).format(date);
+  return joinParts(
+    new Intl.DateTimeFormat(localeTag(language), {
+      day: '2-digit',
+      month: '2-digit',
+      ...(style === 'medium' ? { year: 'numeric' } : {}),
+    }).formatToParts(date),
+  );
 }
 
 /**
@@ -216,8 +240,21 @@ export function formatSinceInZone(
           day: '2-digit',
           month: '2-digit',
         }).format(date)
-      : new Intl.DateTimeFormat(locale, { timeZone: zone, day: 'numeric', month: 'short' }).format(
-          date,
-        );
+      : shortDay(date, zone, language);
   return `${day}, ${time}`;
+}
+
+/**
+ * "1 Dec", "12월 1일" or "12月1日", whole: the spaces are no-break, and Japanese, which has none to
+ * hold, gets a word joiner between its characters.
+ */
+function shortDay(date: Date, zone: string, language: string): string {
+  const text = joinParts(
+    new Intl.DateTimeFormat(localeTag(language), {
+      timeZone: zone,
+      day: 'numeric',
+      month: 'short',
+    }).formatToParts(date),
+  );
+  return language === 'ja' ? Array.from(text).join(WORD_JOINER) : text;
 }

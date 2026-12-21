@@ -96,6 +96,11 @@ describe('locale formatting', () => {
     }
   });
 
+  it('keeps a Korean day whole', () => {
+    expect(formatDay('2026-11-01', 'ko', 'medium')).toBe('2026.\u00a011.\u00a001.');
+    expect(formatDay('2026-11-01', 'ko')).toBe('11.\u00a001.');
+  });
+
   it('shows a calendar day without shifting it by the time zone', () => {
     expect(formatDay('2026-11-01', 'en')).toBe('01/11');
     expect(formatDay('2026-11-01', 'en', 'medium')).toBe('01/11/2026');
@@ -130,7 +135,12 @@ describe('formatSinceInZone', () => {
     const now = new Date('2026-12-02T10:00:00Z');
     // 16:30 UTC on 1 Dec is 23:30 on 1 Dec there: the previous day in the zone, same UTC day as now-ish.
     expect(formatSinceInZone('2026-12-01T16:30:00Z', zone, 'vi', now)).toBe('01/12, 23:30');
-    expect(formatSinceInZone('2026-12-01T16:30:00Z', zone, 'en', now)).toBe('1 Dec, 23:30');
+    expect(formatSinceInZone('2026-12-01T16:30:00Z', zone, 'en', now)).toBe('1\u00a0Dec, 23:30');
+    expect(formatSinceInZone('2026-12-01T16:30:00Z', zone, 'ko', now)).toBe('12월\u00a01일, 23:30');
+    // Japanese has no spaces to hold: a word joiner stands between the characters.
+    expect(formatSinceInZone('2026-12-01T16:30:00Z', zone, 'ja', now)).toBe(
+      '1\u20602\u2060月\u20601\u2060日, 23:30',
+    );
   });
 
   it('counts the day in the zone, not in UTC', () => {

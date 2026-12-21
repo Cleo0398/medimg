@@ -6,7 +6,17 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { syntheticChestXray } from './fixtures/png';
-import { isCjk, LANGS, MESSAGES, splitWords, type Lang } from './fixtures/languages';
+import {
+  DATE_PATTERN,
+  isCjk,
+  LANGS,
+  MESSAGES,
+  RUN_TIME_PATTERN,
+  splitMatches,
+  splitWords,
+  TIME_PATTERN,
+  type Lang,
+} from './fixtures/languages';
 import { dashboardBody } from './fixtures/dashboard';
 import { DIMS, generateSyntheticStudy, LABELS, SPACING } from './fixtures/synthetic';
 
@@ -164,7 +174,7 @@ async function mockXray(page: Page, lang: Lang) {
     progress: 100,
     attempt: 1,
     model: { code: 'cxr-multilabel', version: '0.1.0-xrv' },
-    inferenceMs: 812,
+    inferenceMs: 3_599_000,
     error: null,
     queuedAt: '2026-11-25T08:10:00Z',
     finishedAt: '2026-11-25T08:10:01Z',
@@ -304,6 +314,17 @@ async function mockCt(page: Page, lang: Lang) {
     },
     files,
   );
+}
+
+/** Every date and every time under `scope` stands on one line; a break may fall between them. */
+async function expectDatesWhole(page: Page, scope = 'body') {
+  for (const pattern of [DATE_PATTERN, TIME_PATTERN]) {
+    await expect
+      .poll(() => page.locator(scope).first().evaluate(splitMatches, pattern), {
+        message: `${pattern[0]} in ${scope}`,
+      })
+      .toEqual([]);
+  }
 }
 
 async function expectNoSidewaysScroll(page: Page) {
@@ -446,8 +467,8 @@ for (const lang of LANGS) {
   }
 }
 
-/** The study card, in Vietnamese and English. */
-for (const lang of ['en', 'vi'] as const) {
+/** The study card, with its dates and the longest usual run time. */
+for (const lang of LANGS) {
   test(`the case page stacks the study card (${lang})`, async ({ page }) => {
     await mockXray(page, lang);
     await page.goto(`/cases/${PATIENT_ID}`);
@@ -463,6 +484,24 @@ for (const lang of ['en', 'vi'] as const) {
     await expect(region).toBeVisible();
     await expect(region).toHaveAttribute('tabindex', '0');
     expect(await region.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expectDatesWhole(page);
+    await expect.poll(() => region.evaluate(splitMatches, RUN_TIME_PATTERN)).toEqual([]);
+
+    // Whatever the font, a tablet keeps the page itself from scrolling sideways, the history
+    // scrolls at most inside its own box, and no run time is cut.
+    await page.setViewportSize({ width: 768, height: 800 });
+    await expectNoSidewaysScroll(page);
+    await expect.poll(() => region.evaluate(splitMatches, RUN_TIME_PATTERN)).toEqual([]);
+
+    // On a wide screen the history does not start to scroll: only a phone gets a keyboard stop
+    // for it.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect
+      .poll(() => region.evaluate((el) => el.scrollWidth > el.clientWidth), {
+        message: 'at 1280 px',
+      })
+      .toBe(false);
+    await expectNoSidewaysScroll(page);
   });
 }
 
@@ -618,6 +657,7 @@ for (const lang of LANGS) {
       // The tile of a CT and the text of a case with no study are in their own rows.
       await expect(page.getByRole('img', { name: 'CT ABDOMEN' })).toBeVisible();
       await expect(page.getByRole('img', { name: NO_STUDIES[lang] })).toBeVisible();
+      await expectDatesWhole(page, '.cases-table');
       if (lang === 'ko' && width === 320) await expectNoSplitWords(page);
     });
   }
@@ -680,6 +720,7 @@ for (const lang of LANGS) {
 
       await expect(page.getByRole('link', { name: 'CASE-E2E' })).toBeVisible();
       await expectNoSidewaysScroll(page);
+      await expectDatesWhole(page, '.cases-table');
       const row = page.locator('.cases-table tbody tr').first();
       expect(await row.evaluate((el) => getComputedStyle(el).display)).toBe('table-row');
       // The note stays on one line under the code.
@@ -806,6 +847,11 @@ for (const lang of LANGS) {
         .evaluateAll((cards) => Math.max(...cards.map((c) => c.getBoundingClientRect().right)));
       expect(right).toBeLessThanOrEqual(width);
       if (lang === 'ko' && width === 320) await expectNoSplitWords(page);
+      if (width === 320) {
+        // The times of the processing table keep each number with its unit.
+        const processing = page.locator('.ant-card .ant-table-content').first();
+        await expect.poll(() => processing.evaluate(splitMatches, RUN_TIME_PATTERN)).toEqual([]);
+      }
       if (width === 576) {
         // Wide enough to wrap the cells, so the tables do not need their own scroll.
         const tables = page.locator('.ant-card .ant-table-content');
