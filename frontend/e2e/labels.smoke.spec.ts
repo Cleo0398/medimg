@@ -265,7 +265,9 @@ for (const lang of LANGS) {
       await page.goto(`/cases/${PATIENT_ID}`);
 
       await expect(page.locator('.jobs__top-col').nth(1)).toBeVisible();
-      expect(await brokenWords(page, '.jobs__top-col')).toEqual([]);
+      // The Japanese heading is written without spaces and may wrap between any two characters.
+      const cells = lang === 'ja' ? 'td.jobs__top-col' : '.jobs__top-col';
+      expect(await brokenWords(page, cells)).toEqual([]);
       expect(await wrapValues(page, 'td.jobs__top-col')).toEqual([wrap]);
       expect(await noSidewaysScroll(page)).toBe(true);
     });
