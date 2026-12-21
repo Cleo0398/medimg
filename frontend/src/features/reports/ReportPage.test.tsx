@@ -598,6 +598,80 @@ describe('ReportPage', () => {
     expect(screen.queryByRole('button', { name: /Create report/ })).not.toBeInTheDocument();
   });
 
+  describe('opening the PDF in a new tab', () => {
+    /** A browser's `window.open`: `null` when blocked or when `noopener` is asked, else a tab. */
+    function browserOpen(blocked = false) {
+      const tab = { opener: {} as unknown } as Window;
+      const spy = vi.spyOn(window, 'open').mockImplementation((_url, _target, features) => {
+        if (blocked || features?.includes('noopener')) return null;
+        return tab;
+      });
+      return { spy, tab };
+    }
+
+    it('opens one tab, saves no file and cuts the tab off from the page', async () => {
+      const user = userEvent.setup();
+      serve([finalReport()]);
+      const { spy, tab } = browserOpen();
+      const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      openGuarded();
+
+      await user.click(await screen.findByRole('button', { name: /Open PDF/ }));
+      await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+      await settle();
+
+      expect(spy.mock.calls[0]?.[0]).toBe('/medimg/reports/rep-1/report.pdf?sig=1');
+      expect(download).not.toHaveBeenCalled();
+      expect(tab.opener).toBeNull();
+    });
+
+    it('saves the report once, under its file name, when the browser blocks the tab', async () => {
+      const user = userEvent.setup();
+      serve([finalReport()]);
+      const { spy } = browserOpen(true);
+      const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      openGuarded();
+
+      await user.click(await screen.findByRole('button', { name: /Open PDF/ }));
+      await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      const anchor = download.mock.contexts[0] as HTMLAnchorElement;
+      expect(anchor.download).toBe(`report-${study.id.slice(0, 8)}-v1.pdf`);
+    });
+
+    it('saves the draft preview once, and says so, when the browser blocks the tab', async () => {
+      const user = userEvent.setup();
+      serve([report()]);
+      const { spy } = browserOpen(true);
+      const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      openGuarded();
+
+      await user.click(await screen.findByRole('button', { name: /Preview PDF/ }));
+
+      expect(
+        await screen.findByText('The browser blocked the new tab, so the preview was downloaded.'),
+      ).toBeInTheDocument();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(download).toHaveBeenCalledTimes(1);
+      const anchor = download.mock.contexts[0] as HTMLAnchorElement;
+      expect(anchor.download).toBe(`report-${study.id.slice(0, 8)}-v1-draft.pdf`);
+    });
+  });
+
+  it('cuts the draft preview tab off from the page', async () => {
+    const user = userEvent.setup();
+    serve([report()]);
+    const tab = { opener: {} as unknown } as Window;
+    const spy = vi.spyOn(window, 'open').mockReturnValue(tab);
+    open();
+
+    await user.click(await screen.findByRole('button', { name: /Preview PDF/ }));
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+
+    expect(tab.opener).toBeNull();
+  });
+
   describe('when the user of the tab changes', () => {
     /** Types a first text and waits until its save is held by the server. */
     async function typeAndHoldSave(hold: ReturnType<typeof gate>, options: ServeOptions = {}) {

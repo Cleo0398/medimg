@@ -57,7 +57,7 @@ import {
   useStudyReports,
 } from './hooks';
 import { KeyImagesEditor, KeyImagesView } from './KeyImages';
-import { downloadUrl, finalPdfUrl, openPreviewPdf, reportFileName } from './pdf';
+import { downloadUrl, finalPdfUrl, openInNewTab, openPreviewPdf, reportFileName } from './pdf';
 import {
   canAmend,
   canFinalize,
@@ -558,8 +558,7 @@ function ReportReadView({
       const url = await finalPdfUrl(report);
       signal.throwIfAborted();
       if (action === 'download') downloadUrl(url, reportFileName(report, false));
-      else if (!window.open(url, '_blank', 'noopener'))
-        downloadUrl(url, reportFileName(report, false));
+      else if (!openInNewTab(url)) downloadUrl(url, reportFileName(report, false));
     } catch (e) {
       if (!signal.aborted) void message.error(errorMessage(e));
     } finally {

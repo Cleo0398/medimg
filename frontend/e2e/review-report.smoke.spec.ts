@@ -17,6 +17,15 @@ const STUDY_ID = '32323232-3232-4323-8323-323232323232';
 const SERIES_ID = '33333333-3333-4333-8333-333333333334';
 const JOB_ID = '34343434-3434-4343-8343-343434343434';
 const SIGNED = 'X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=e2e';
+const PDF_PATH = '/medimg/reports/rep-1/report.pdf';
+/**
+ * What the signed PDF's address answers. It is HTML, not a PDF: a headless browser may save a PDF
+ * instead of showing it, which would look like the fault under test. The page records its opener
+ * as soon as it runs.
+ */
+const PDF_STAND_IN = `<!doctype html><title>report</title><script>
+document.documentElement.dataset.openerAtStart = String(window.opener);
+</script><p>report</p>`;
 const SIZE = 512;
 const SPACING = 0.3;
 
@@ -47,6 +56,7 @@ async function mockBackend(page: Page): Promise<Recorded> {
   const files = new Map<string, Buffer>([
     [imagePath, syntheticChestXray(SIZE)],
     [`/medimg/studies/${STUDY_ID}/series/${SERIES_ID}/thumb.png`, syntheticChestXray(64)],
+    [PDF_PATH, Buffer.from(PDF_STAND_IN)],
   ]);
   const rec: Recorded = {
     annotations: [],
@@ -232,6 +242,11 @@ async function mockBackend(page: Page): Promise<Recorded> {
     ],
     ['GET', /^\/api\/v1\/reports\/([^/]+)$/, (m) => reports.find((r) => r.id === m[1])],
     [
+      'GET',
+      /^\/api\/v1\/reports\/([^/]+)\/pdf$/,
+      () => ({ url: `${PDF_PATH}?${SIGNED}`, expiresAt: '2030-01-01T00:00:00Z' }),
+    ],
+    [
       'PUT',
       /^\/api\/v1\/reports\/([^/]+)$/,
       (m, body) => {
@@ -343,7 +358,8 @@ async function mockBackend(page: Page): Promise<Recorded> {
       }
       const file = files.get(url.pathname);
       if (!file) return route.fulfill({ status: 404 });
-      return route.fulfill({ body: file, contentType: 'image/png' });
+      const contentType = url.pathname.endsWith('.pdf') ? 'text/html' : 'image/png';
+      return route.fulfill({ body: file, contentType });
     }
     if (request.resourceType() === 'document' && !process.env.E2E_BASE_URL) {
       const response = await route.fetch();
@@ -354,6 +370,13 @@ async function mockBackend(page: Page): Promise<Recorded> {
     }
     return route.fallback();
   });
+
+  // A new tab's first request does not go through the page's routes.
+  await page
+    .context()
+    .route(`**${PDF_PATH}*`, (route) =>
+      route.fulfill({ body: PDF_STAND_IN, contentType: 'text/html' }),
+    );
 
   await page.addInitScript((u) => {
     localStorage.setItem('medimg.lang', 'en');
@@ -512,6 +535,25 @@ test('annotate a DICOM X-ray, review a finding, report it with a key image and s
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('link', { name: 'Case CASE-E2E' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(SCREENSHOTS, 'report-signed.png') });
+
+  // "Open PDF" opens one tab and saves nothing; only "Download PDF" saves a file.
+  const downloads: string[] = [];
+  page.on('download', (download) => downloads.push(download.suggestedFilename()));
+  const [tab] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByRole('button', { name: /Open PDF/ }).click(),
+  ]);
+  await tab.waitForLoadState();
+  expect(new URL(tab.url()).pathname).toBe(PDF_PATH);
+  expect(await tab.evaluate(() => window.opener === null)).toBe(true);
+  await expect(tab.locator('html')).toHaveAttribute('data-opener-at-start', 'null');
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: /Download PDF/ }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe(`report-${STUDY_ID.slice(0, 8)}-v1.pdf`);
+  expect(downloads).toEqual([download.suggestedFilename()]);
+  expect(page.context().pages()).toHaveLength(2);
 
   expect(problems).toEqual([]);
 });
