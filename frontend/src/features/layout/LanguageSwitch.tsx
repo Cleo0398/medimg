@@ -1,6 +1,6 @@
 import { GlobalOutlined } from '@ant-design/icons';
 import { App, Select } from 'antd';
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { setLanguage, SUPPORTED_LANGUAGES, type Language } from '@/i18n';
 
@@ -24,15 +24,20 @@ export function LanguageSwitch() {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
   const [loading, setLoading] = useState(false);
+  const nameId = useId();
+  const latestChoice = useRef(0);
   const current: Language = isSupported(i18n.language) ? i18n.language : 'vi';
 
   const change = (language: Language) => {
+    const choice = ++latestChoice.current;
     setLoading(true);
     setLanguage(language)
       .catch(() => {
         void message.error(t('header.languageLoadFailed'));
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (choice === latestChoice.current) setLoading(false);
+      });
   };
 
   return (
@@ -42,6 +47,7 @@ export function LanguageSwitch() {
         size="small"
         className="lang-select__control"
         aria-label={t('header.language')}
+        aria-describedby={nameId}
         value={current}
         loading={loading}
         popupMatchSelectWidth={false}
@@ -57,7 +63,7 @@ export function LanguageSwitch() {
               <span aria-hidden className="lang-select__code">
                 {language.toUpperCase()}
               </span>
-              <span lang={language} className="lang-select__name">
+              <span id={nameId} lang={language} className="lang-select__name">
                 {NAMES[language]}
               </span>
             </>

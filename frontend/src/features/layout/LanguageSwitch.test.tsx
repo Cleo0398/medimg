@@ -29,6 +29,16 @@ describe('LanguageSwitch', () => {
     expect(combobox(language)).toBeInTheDocument();
   });
 
+  it.each(LANGUAGES)('is described by the name of the current language, %s', async (language) => {
+    const { container } = await renderIn(language);
+
+    const described = combobox(language).getAttribute('aria-describedby');
+    expect(described).toBeTruthy();
+    const name = container.querySelector(`[id="${described}"]`);
+    expect(name).toHaveClass('lang-select__name');
+    expect(name).toHaveTextContent(NAMES[LANGUAGES.indexOf(language)]!);
+  });
+
   it('offers the four languages by their own names, each marked with its language', async () => {
     const user = userEvent.setup();
     await renderIn('en');
@@ -116,6 +126,35 @@ describe('LanguageSwitch', () => {
       await Promise.resolve();
     });
     await waitFor(() => expect(i18n.language).toBe('ja'));
+    await waitFor(() => expect(container.querySelector('.anticon-loading')).toBeNull());
+  });
+
+  it('keeps the spinner until the latest choice has loaded, and ends on it', async () => {
+    const user = userEvent.setup();
+    const pending: Array<() => void> = [];
+    const original = i18nModule.setLanguage;
+    const { container } = await renderIn('vi');
+    vi.spyOn(i18nModule, 'setLanguage').mockImplementation(
+      (language) =>
+        new Promise<void>((resolve) => {
+          pending.push(() => void original(language).then(resolve));
+        }),
+    );
+
+    await user.click(combobox('vi'));
+    await user.click(await screen.findByRole('option', { name: '日本語' }));
+    await user.click(combobox('vi'));
+    await user.click(await screen.findByRole('option', { name: 'English' }));
+    await act(async () => {
+      pending[0]!();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('.anticon-loading')).not.toBeNull();
+    await act(async () => {
+      pending[1]!();
+      await Promise.resolve();
+    });
     await waitFor(() => expect(container.querySelector('.anticon-loading')).toBeNull());
   });
 
