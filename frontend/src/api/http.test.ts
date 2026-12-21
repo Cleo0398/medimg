@@ -2,9 +2,12 @@ import { delay, http as mock, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_STORAGE_KEY, setUserChangedHandler, useAuthStore } from '@/features/auth/authStore';
 import { admin, doctor, patient, tokens } from '@/test/fixtures';
+import { handBacksArrived } from '@/test/handBacks';
 import { API, server } from '@/test/server';
 import { authApi, patientsApi } from './endpoints';
 import { RefreshDeferredError, SessionExpiredError } from './http';
+
+afterEach(handBacksArrived);
 
 /** Protected endpoint that only accepts `Bearer <valid>`. */
 function protectedPatient(valid: string, seen: string[] = []) {
@@ -191,6 +194,7 @@ describe('an accepted refresh after the same user signed in again', () => {
       await expect(patientsApi.get(patient.id)).resolves.toEqual(patient);
 
       expect(sent).toEqual(['T0', 'T9']);
+      await handBacksArrived();
       await expect.poll(() => givenBack).toEqual([{ refreshToken: 'ref-new' }]);
       expect(useAuthStore.getState().refreshToken).toBe('ref-2');
     } finally {

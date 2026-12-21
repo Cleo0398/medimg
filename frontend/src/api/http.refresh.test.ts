@@ -7,6 +7,7 @@ import {
   useAuthStore,
 } from '@/features/auth/authStore';
 import { admin, doctor, tokens } from '@/test/fixtures';
+import { handBacksArrived } from '@/test/handBacks';
 import { API, server } from '@/test/server';
 import type { UserDto } from './types';
 import i18n from '@/i18n';
@@ -103,8 +104,9 @@ function serveLogout() {
   return bodies;
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
+  await handBacksArrived();
   Reflect.deleteProperty(navigator, 'locks');
   setUserChangedHandler(null);
 });
@@ -199,6 +201,7 @@ describe('refreshing while another tab rotated the token', () => {
 
     await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
 
+    await handBacksArrived();
     await expect.poll(() => revoked).toEqual([{ refreshToken: 'ref-new' }]);
     expect(goHome).toHaveBeenCalledTimes(1);
     expect(JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}')).toMatchObject({
@@ -218,6 +221,7 @@ describe('refreshing while another tab rotated the token', () => {
 
     await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
 
+    await handBacksArrived();
     await expect.poll(() => revoked).toEqual([{ refreshToken: 'ref-new' }]);
 
     const s = useAuthStore.getState();
@@ -914,6 +918,7 @@ describe('a refusal while another session is stored', () => {
 
     await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
 
+    await handBacksArrived();
     await expect.poll(() => givenBack).toEqual([{ refreshToken: 'ref-new' }]);
     expect(userChanged).not.toHaveBeenCalled();
     expect(useAuthStore.getState().refreshToken).toBe('A1');
@@ -1159,6 +1164,7 @@ describe('an accepted refresh while the same user signed in again', () => {
 
       expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
       expect(bodies[1]?.recoverySecrets).toEqual(P9.secrets);
+      await handBacksArrived();
       await expect.poll(() => givenBack).toEqual([{ refreshToken: 'ref-new' }]);
       expect(storedToken()).toBe('ref-2');
       expect(useAuthStore.getState().refreshToken).toBe('ref-2');
@@ -1177,6 +1183,7 @@ describe('an accepted refresh while the same user signed in again', () => {
     await expect(refreshAccessToken()).resolves.toBe('acc-2');
 
     expect(sentTokens(bodies)).toEqual(['T0', 'B1']);
+    await handBacksArrived();
     await expect.poll(() => givenBack).toEqual([{ refreshToken: 'ref-new' }]);
     expect(storedToken()).toBe('ref-2');
   });
@@ -1262,6 +1269,7 @@ describe('an accepted refresh while the same user signed in again', () => {
       await expect(refreshAccessToken()).resolves.toBe('acc-2');
 
       expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
+      await handBacksArrived();
       // Neither hand-back is waited for, so they may arrive in either order.
       await expect.poll(() => sentTokens(givenBack).sort()).toEqual(['ref-2', 'ref-new']);
       expect(storedToken()).toBe('T10');
