@@ -9,15 +9,24 @@ import {
 import { admin, doctor, tokens } from '@/test/fixtures';
 import { API, server } from '@/test/server';
 import type { UserDto } from './types';
-import { refreshAccessToken, SessionExpiredError } from './http';
+import i18n from '@/i18n';
+import { en as enMessages } from '@/i18n/locales/en';
+import { vi as viMessages } from '@/i18n/locales/vi';
+import { refreshAccessToken, RefreshDeferredError, SessionExpiredError } from './http';
 
 const LOCK_NAME = 'medimg.auth.refresh';
+
+interface StoredPending {
+  refreshToken: string;
+  secrets: string[];
+  lastSentAt: number;
+}
 
 /** Writes the session the way another tab does: straight into storage, not through this store. */
 function storeFromOtherTab(
   refreshToken: string | null,
   user: UserDto | null = doctor,
-  pendingRefresh: { refreshToken: string; secret: string } | null = null,
+  pendingRefresh: StoredPending | null = null,
 ) {
   localStorage.setItem(
     AUTH_STORAGE_KEY,
@@ -25,15 +34,12 @@ function storeFromOtherTab(
   );
 }
 
-function storedPending(): { refreshToken: string; secret: string } | null | undefined {
+function storedPending(): StoredPending | null | undefined {
   const raw = localStorage.getItem(AUTH_STORAGE_KEY);
   return raw === null
     ? undefined
-    : (
-        JSON.parse(raw) as {
-          state: { pendingRefresh?: { refreshToken: string; secret: string } | null };
-        }
-      ).state.pendingRefresh;
+    : (JSON.parse(raw) as { state: { pendingRefresh?: StoredPending | null } }).state
+        .pendingRefresh;
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -44,7 +50,7 @@ async function sha256Hex(text: string): Promise<string> {
 interface RefreshBody {
   refreshToken: string;
   recoveryHash?: string;
-  recoverySecret?: string;
+  recoverySecrets?: string[];
 }
 
 /** The refresh tokens the server was sent, one per `/auth/refresh` request. */
@@ -98,6 +104,7 @@ function serveLogout() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   Reflect.deleteProperty(navigator, 'locks');
   setUserChangedHandler(null);
 });
@@ -372,11 +379,12 @@ describe('the recovery secret', () => {
 
     const [body] = bodies;
     expect(body?.refreshToken).toBe('T0');
-    expect(body?.recoverySecret).toBeUndefined();
+    expect(body?.recoverySecrets).toBeUndefined();
     expect(body?.recoveryHash).toMatch(HASH);
     expect(keptWhenSent?.refreshToken).toBe('T0');
-    expect(keptWhenSent?.secret).toMatch(SECRET);
-    expect(await sha256Hex(keptWhenSent?.secret ?? '')).toBe(body?.recoveryHash);
+    expect(keptWhenSent?.secrets).toHaveLength(1);
+    expect(keptWhenSent?.secrets[0]).toMatch(SECRET);
+    expect(await sha256Hex(keptWhenSent?.secrets[0] ?? '')).toBe(body?.recoveryHash);
   });
 
   it('is gone once the reply has been stored', async () => {
@@ -407,7 +415,7 @@ describe('the recovery secret', () => {
 
     expect(bodies).toHaveLength(2);
     expect(bodies[1]?.refreshToken).toBe('T0');
-    expect(bodies[1]?.recoverySecret).toBe(lost?.secret);
+    expect(bodies[1]?.recoverySecrets).toEqual(lost?.secrets);
     expect(bodies[1]?.recoveryHash).toMatch(HASH);
     expect(bodies[1]?.recoveryHash).not.toBe(bodies[0]?.recoveryHash);
   });
@@ -430,26 +438,34 @@ describe('the recovery secret', () => {
 
   it('is ignored when it was kept for another token', async () => {
     useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
-    storeFromOtherTab('T0', doctor, { refreshToken: 'OLD', secret: 'x'.repeat(43) });
+    storeFromOtherTab('T0', doctor, {
+      refreshToken: 'OLD',
+      secrets: ['x'.repeat(43)],
+      lastSentAt: 0,
+    });
     const bodies: RefreshBody[] = [];
     serveRefresh(bodies);
 
     await refreshAccessToken();
 
-    expect(bodies[0]?.recoverySecret).toBeUndefined();
+    expect(bodies[0]?.recoverySecrets).toBeUndefined();
     expect(bodies[0]?.recoveryHash).toMatch(HASH);
   });
 
   it('is taken from storage, so a secret another tab kept for this token is used', async () => {
     installLocks();
     useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
-    storeFromOtherTab('T0', doctor, { refreshToken: 'T0', secret: 'k'.repeat(43) });
+    storeFromOtherTab('T0', doctor, {
+      refreshToken: 'T0',
+      secrets: ['k'.repeat(43)],
+      lastSentAt: 0,
+    });
     const bodies: RefreshBody[] = [];
     serveRefresh(bodies);
 
     await refreshAccessToken();
 
-    expect(bodies[0]?.recoverySecret).toBe('k'.repeat(43));
+    expect(bodies[0]?.recoverySecrets).toEqual(['k'.repeat(43)]);
   });
 
   it('is left out, with the hash, where the browser has no crypto.subtle', async () => {
@@ -466,6 +482,278 @@ describe('the recovery secret', () => {
 
     expect(bodies).toEqual([{ refreshToken: 'T0' }]);
     expect(storedPending()).toBeNull();
+  });
+});
+
+describe('the list of unconfirmed secrets', () => {
+  const START = Date.parse('2026-03-01T09:00:00Z');
+  const secretNumber = (i: number) => String(i).padStart(43, 's');
+
+  function clockAt(offsetMs: number) {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(START + offsetMs);
+  }
+
+  /** What storage holds for token `T0`, as if other sends of it had got no reply. */
+  function storeUnconfirmed(count: number, sentMsAgo: number) {
+    const secrets = Array.from({ length: count }, (_, i) => secretNumber(i));
+    storeFromOtherTab('T0', doctor, { refreshToken: 'T0', secrets, lastSentAt: START - sentMsAgo });
+    return secrets;
+  }
+
+  function serveNoReply(bodies: RefreshBody[]) {
+    server.use(
+      mock.post(`${API}/auth/refresh`, async ({ request }) => {
+        bodies.push((await request.json()) as RefreshBody);
+        return HttpResponse.error();
+      }),
+    );
+  }
+
+  it('grows by one secret per send, oldest first, each hash armed by its own send', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const bodies: RefreshBody[] = [];
+    serveNoReply(bodies);
+    const kept: (string | undefined)[] = [];
+
+    for (const offset of [0, 0, 2000, 6000]) {
+      clockAt(offset);
+      await refreshAccessToken().catch(() => undefined);
+      kept.push(storedPending()?.secrets.at(-1));
+    }
+
+    expect(bodies.map((body) => body.recoverySecrets?.length)).toEqual([undefined, 1, 2, 3]);
+    expect(storedPending()?.secrets).toEqual(kept);
+    expect(bodies[3]?.recoverySecrets).toEqual(kept.slice(0, 3));
+    for (const [i, body] of bodies.entries()) {
+      expect(await sha256Hex(kept[i] ?? '')).toBe(body.recoveryHash);
+    }
+  });
+
+  it('records when the last send left', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    serveNoReply([]);
+    clockAt(1234);
+
+    await refreshAccessToken().catch(() => undefined);
+
+    expect(storedPending()?.lastSentAt).toBe(START + 1234);
+  });
+
+  it('never holds more than 16: the 17th send drops the oldest', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const full = storeUnconfirmed(16, 60_000);
+    const bodies: RefreshBody[] = [];
+    serveNoReply(bodies);
+    clockAt(0);
+
+    await refreshAccessToken().catch(() => undefined);
+
+    expect(bodies[0]?.recoverySecrets).toEqual(full);
+    const kept = storedPending()?.secrets ?? [];
+    expect(kept).toHaveLength(16);
+    expect(kept.slice(0, 15)).toEqual(full.slice(1));
+    expect(await sha256Hex(kept[15] ?? '')).toBe(bodies[0]?.recoveryHash);
+  });
+
+  it('sends the list and no single secret', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const secrets = storeUnconfirmed(1, 0);
+    const bodies: unknown[] = [];
+    serveRefresh(bodies);
+    clockAt(0);
+
+    await refreshAccessToken();
+
+    expect(bodies[0]).toMatchObject({ refreshToken: 'T0', recoverySecrets: secrets });
+    expect(bodies[0]).not.toHaveProperty('recoverySecret');
+  });
+
+  it('reads a record stored before the list as a list of one', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({
+        state: {
+          refreshToken: 'T0',
+          user: doctor,
+          pendingRefresh: { refreshToken: 'T0', secret: 'k'.repeat(43) },
+        },
+        version: 1,
+      }),
+    );
+    const bodies: RefreshBody[] = [];
+    serveRefresh(bodies);
+
+    await refreshAccessToken();
+
+    expect(bodies[0]?.recoverySecrets).toEqual(['k'.repeat(43)]);
+  });
+
+  describe.each([
+    [2, 1999, false],
+    [2, 2000, true],
+    [3, 3999, false],
+    [3, 4000, true],
+    [4, 7999, false],
+    [4, 8000, true],
+    [5, 15_999, false],
+    [5, 16_000, true],
+    [6, 29_999, false],
+    [6, 30_000, true],
+    [16, 29_999, false],
+    [16, 30_000, true],
+  ])('with %i unconfirmed sends, the last %i ms ago', (count, ago, allowed) => {
+    it(allowed ? 'sends' : 'refuses to send, and keeps the session and the list', async () => {
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      storeUnconfirmed(count, ago);
+      const before = localStorage.getItem(AUTH_STORAGE_KEY);
+      const bodies: RefreshBody[] = [];
+      serveRefresh(bodies);
+      clockAt(0);
+
+      const result = refreshAccessToken();
+
+      if (allowed) {
+        await expect(result).resolves.toBe('acc-new');
+        expect(bodies).toHaveLength(1);
+        return;
+      }
+      await expect(result).rejects.toBeInstanceOf(RefreshDeferredError);
+      expect(bodies).toEqual([]);
+      expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(before);
+      const s = useAuthStore.getState();
+      expect(s.refreshToken).toBe('T0');
+      expect(s.sessionExpired).toBe(false);
+      expect(s.pendingRefresh?.secrets).toHaveLength(count);
+    });
+  });
+
+  it('never delays the first retry after a lost reply', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    storeUnconfirmed(1, 0);
+    serveRefresh();
+    clockAt(0);
+
+    await expect(refreshAccessToken()).resolves.toBe('acc-new');
+  });
+
+  it('does not delay a send whose last send lies in the future', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    storeUnconfirmed(8, -3_600_000);
+    serveRefresh();
+    clockAt(0);
+
+    await expect(refreshAccessToken()).resolves.toBe('acc-new');
+  });
+
+  it('carries on after the gap has passed', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const secrets = storeUnconfirmed(2, 0);
+    const bodies: RefreshBody[] = [];
+    serveRefresh(bodies);
+    clockAt(0);
+
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(RefreshDeferredError);
+    clockAt(2000);
+    await expect(refreshAccessToken()).resolves.toBe('acc-new');
+
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]?.recoverySecrets).toEqual(secrets);
+  });
+
+  it('starts a new list when the record is for another token', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    storeFromOtherTab('T0', doctor, {
+      refreshToken: 'OLD',
+      secrets: Array.from({ length: 6 }, (_, i) => secretNumber(i)),
+      lastSentAt: START,
+    });
+    const bodies: RefreshBody[] = [];
+    serveNoReply(bodies);
+    clockAt(0);
+
+    await refreshAccessToken().catch(() => undefined);
+
+    expect(bodies[0]?.recoverySecrets).toBeUndefined();
+    expect(storedPending()).toMatchObject({ refreshToken: 'T0' });
+    expect(storedPending()?.secrets).toHaveLength(1);
+  });
+
+  it('is continued by another tab: the list and the gap belong to the token', async () => {
+    installLocks();
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const bodies: RefreshBody[] = [];
+    serveNoReply(bodies);
+    clockAt(0);
+    await refreshAccessToken().catch(() => undefined);
+    const mine = storedPending()?.secrets ?? [];
+    const other = [...mine, secretNumber(7)];
+    storeFromOtherTab('T0', doctor, { refreshToken: 'T0', secrets: other, lastSentAt: START });
+
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(RefreshDeferredError);
+    clockAt(2000);
+    await refreshAccessToken().catch(() => undefined);
+
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]?.recoverySecrets).toEqual(other);
+  });
+
+  it('is cleared with the session when the server refuses the token with a 400', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    storeUnconfirmed(3, 60_000);
+    server.use(
+      mock.post(`${API}/auth/refresh`, () =>
+        HttpResponse.json({ title: 'Rejected', status: 400 }, { status: 400 }),
+      ),
+    );
+    clockAt(0);
+
+    await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+    expect(useAuthStore.getState().pendingRefresh).toBeNull();
+    expect(storedPending()).toBeNull();
+  });
+
+  it('is cleared when a reply is stored', async () => {
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    storeUnconfirmed(3, 60_000);
+    serveRefresh();
+    clockAt(0);
+
+    await refreshAccessToken();
+
+    expect(storedPending()).toBeNull();
+  });
+
+  describe('a send that is too early', () => {
+    it('ends the request with the line of the current language and signs nobody out', async () => {
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      storeUnconfirmed(2, 0);
+      clockAt(0);
+
+      const english = await refreshAccessToken().catch((error: unknown) => error);
+      await i18n.changeLanguage('vi');
+      const vietnamese = await refreshAccessToken().catch((error: unknown) => error);
+      await i18n.changeLanguage('en');
+
+      expect(english).toBeInstanceOf(RefreshDeferredError);
+      expect((english as Error).message).toBe(enMessages.auth.refreshDeferred);
+      expect((vietnamese as Error).message).toBe(viMessages.auth.refreshDeferred);
+      expect(useAuthStore.getState().refreshToken).toBe('T0');
+      expect(useAuthStore.getState().sessionExpired).toBe(false);
+    });
+
+    it('does not draw a secret that is stored: nothing in storage changes', async () => {
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      storeUnconfirmed(5, 1000);
+      const before = localStorage.getItem(AUTH_STORAGE_KEY);
+      clockAt(0);
+
+      await refreshAccessToken().catch(() => undefined);
+
+      expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(before);
+    });
   });
 });
 
@@ -534,13 +822,18 @@ describe('a refresh that the server did not answer with 401', () => {
 describe('the storage listener and the recovery secret', () => {
   it('takes up the secret another tab kept', () => {
     useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
-    storeFromOtherTab('T0', doctor, { refreshToken: 'T0', secret: 'k'.repeat(43) });
+    storeFromOtherTab('T0', doctor, {
+      refreshToken: 'T0',
+      secrets: ['k'.repeat(43)],
+      lastSentAt: 0,
+    });
 
     window.dispatchEvent(new StorageEvent('storage', { key: AUTH_STORAGE_KEY }));
 
     expect(useAuthStore.getState().pendingRefresh).toEqual({
       refreshToken: 'T0',
-      secret: 'k'.repeat(43),
+      secrets: ['k'.repeat(43)],
+      lastSentAt: 0,
     });
   });
 });
@@ -629,7 +922,7 @@ describe('a refusal while another session is stored', () => {
 });
 
 describe('a refusal after another tab stored a session of the same user', () => {
-  const P9 = { refreshToken: 'T9', secret: 'p'.repeat(43) };
+  const P9 = { refreshToken: 'T9', secrets: ['p'.repeat(43)], lastSentAt: 0 };
 
   function refuse(status = 401) {
     return HttpResponse.json({ title: 'Refused', status }, { status });
@@ -664,7 +957,7 @@ describe('a refusal after another tab stored a session of the same user', () => 
       await expect(refreshAccessToken()).resolves.toBe('acc-new');
 
       expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
-      expect(bodies[1]?.recoverySecret).toBe(P9.secret);
+      expect(bodies[1]?.recoverySecrets).toEqual(P9.secrets);
       const s = useAuthStore.getState();
       expect(s.refreshToken).toBe('ref-new');
       expect(s.accessToken).toBe('acc-new');
@@ -690,7 +983,11 @@ describe('a refusal after another tab stored a session of the same user', () => 
       if (withLocks) installLocks();
       useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
       const bodies = serveRefusedThenStored(() => {
-        storeFromOtherTab('T10', doctor, { refreshToken: 'T10', secret: 'q'.repeat(43) });
+        storeFromOtherTab('T10', doctor, {
+          refreshToken: 'T10',
+          secrets: ['q'.repeat(43)],
+          lastSentAt: 0,
+        });
         return refuse();
       });
 
@@ -701,6 +998,33 @@ describe('a refusal after another tab stored a session of the same user', () => 
       expect(JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}')).toMatchObject({
         state: { refreshToken: 'T10' },
       });
+    });
+
+    it('keeps the stored session and rejects with the deferred line when the second send is too early', async () => {
+      if (withLocks) installLocks();
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      const spaced = {
+        refreshToken: 'T9',
+        secrets: ['p'.repeat(43), 'q'.repeat(43)],
+        lastSentAt: Date.now(),
+      };
+      const bodies: RefreshBody[] = [];
+      server.use(
+        mock.post(`${API}/auth/refresh`, async ({ request }) => {
+          bodies.push((await request.json()) as RefreshBody);
+          storeFromOtherTab('T9', doctor, spaced);
+          return refuse();
+        }),
+      );
+
+      await expect(refreshAccessToken()).rejects.toBeInstanceOf(RefreshDeferredError);
+
+      expect(sentTokens(bodies)).toEqual(['T0']);
+      const s = useAuthStore.getState();
+      expect(s.refreshToken).toBe('T9');
+      expect(s.sessionExpired).toBe(false);
+      expect(s.pendingRefresh).toEqual(spaced);
+      expect(storedPending()).toEqual(spaced);
     });
 
     it('shares the second refresh with a request that started it meanwhile', async () => {
@@ -782,7 +1106,7 @@ describe('a refusal after another tab stored a session of the same user', () => 
 });
 
 describe('an accepted refresh while the same user signed in again', () => {
-  const P9 = { refreshToken: 'T9', secret: 'p'.repeat(43) };
+  const P9 = { refreshToken: 'T9', secrets: ['p'.repeat(43)], lastSentAt: 0 };
 
   /**
    * The send for T0 is accepted after `signIn` ran: another tab stored T9 (the `storage` event
@@ -834,7 +1158,7 @@ describe('an accepted refresh while the same user signed in again', () => {
       await expect(refreshAccessToken()).resolves.toBe('acc-2');
 
       expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
-      expect(bodies[1]?.recoverySecret).toBe(P9.secret);
+      expect(bodies[1]?.recoverySecrets).toEqual(P9.secrets);
       await expect.poll(() => givenBack).toEqual([{ refreshToken: 'ref-new' }]);
       expect(storedToken()).toBe('ref-2');
       expect(useAuthStore.getState().refreshToken).toBe('ref-2');
@@ -927,16 +1251,19 @@ describe('an accepted refresh while the same user signed in again', () => {
       useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
       const givenBack = serveLogout();
       const bodies = serveAcceptedThenSignedIn(fromOtherTab(false), () => {
-        storeFromOtherTab('T10', doctor, { refreshToken: 'T10', secret: 'q'.repeat(43) });
+        storeFromOtherTab('T10', doctor, {
+          refreshToken: 'T10',
+          secrets: ['q'.repeat(43)],
+          lastSentAt: 0,
+        });
         return HttpResponse.json(tokens('acc-2', 'ref-2'));
       });
 
       await expect(refreshAccessToken()).resolves.toBe('acc-2');
 
       expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
-      await expect
-        .poll(() => givenBack)
-        .toEqual([{ refreshToken: 'ref-new' }, { refreshToken: 'ref-2' }]);
+      // Neither hand-back is waited for, so they may arrive in either order.
+      await expect.poll(() => sentTokens(givenBack).sort()).toEqual(['ref-2', 'ref-new']);
       expect(storedToken()).toBe('T10');
       const s = useAuthStore.getState();
       expect(s.refreshToken).toBe('T10');

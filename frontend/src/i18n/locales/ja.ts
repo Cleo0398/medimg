@@ -184,6 +184,7 @@ export const ja: Messages = {
     sessionExpired: 'セッションの有効期限が切れました。もう一度ログインしてください。',
     sessionRevoked:
       'セッションが終了しました。もう一度ログインしてください。それでもできない場合は、管理者に連絡してください。',
+    refreshDeferred: 'サーバーにまだ接続できません。時間をおいてもう一度お試しください。',
     features: {
       upload:
         'X線画像 (PNG/JPG、DICOM) や3Dスキャン (NIfTI、DICOM、画像スタック) をアップロードして、症例を管理できます',

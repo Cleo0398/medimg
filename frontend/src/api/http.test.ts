@@ -4,7 +4,7 @@ import { AUTH_STORAGE_KEY, setUserChangedHandler, useAuthStore } from '@/feature
 import { admin, doctor, patient, tokens } from '@/test/fixtures';
 import { API, server } from '@/test/server';
 import { authApi, patientsApi } from './endpoints';
-import { SessionExpiredError } from './http';
+import { RefreshDeferredError, SessionExpiredError } from './http';
 
 /** Protected endpoint that only accepts `Bearer <valid>`. */
 function protectedPatient(valid: string, seen: string[] = []) {
@@ -37,7 +37,7 @@ function sessionRevoked() {
 describe('a password-change answer in a tab that is behind', () => {
   it('marks the stored user without putting an older token back', async () => {
     useAuthStore.getState().setSession(tokens('good', 'T0'));
-    const pending = { refreshToken: 'T1', secret: 'k'.repeat(43) };
+    const pending = { refreshToken: 'T1', secrets: ['k'.repeat(43)], lastSentAt: 0 };
     localStorage.setItem(
       AUTH_STORAGE_KEY,
       JSON.stringify({
@@ -562,5 +562,91 @@ describe('http client auth', () => {
       response: { status: 401 },
     });
     expect(refreshCalls).toBe(0);
+  });
+});
+
+describe('a refresh the spacing holds back', () => {
+  const NOW = Date.parse('2026-03-01T09:00:00Z');
+
+  /** Two sends of token `T0` have had no reply, the last one just now. */
+  function twoUnconfirmedSends({ reloaded = false } = {}) {
+    useAuthStore.getState().setSession(tokens('expired', 'T0'));
+    // Written before the record: a store write puts the whole persisted part back.
+    if (reloaded) useAuthStore.setState({ accessToken: null });
+    localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({
+        state: {
+          refreshToken: 'T0',
+          user: doctor,
+          pendingRefresh: {
+            refreshToken: 'T0',
+            secrets: ['a'.repeat(43), 'b'.repeat(43)],
+            lastSentAt: NOW,
+          },
+        },
+        version: 1,
+      }),
+    );
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  }
+
+  function serveRefreshes() {
+    const bodies: unknown[] = [];
+    server.use(
+      mock.post(`${API}/auth/refresh`, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json(tokens('fresh', 'T1'));
+      }),
+    );
+    return bodies;
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it('sends no request without a token after a reload, and keeps the session', async () => {
+    twoUnconfirmedSends({ reloaded: true });
+    const seen: string[] = [];
+    server.use(protectedPatient('fresh', seen));
+    const refreshes = serveRefreshes();
+
+    await expect(patientsApi.get(patient.id)).rejects.toBeInstanceOf(RefreshDeferredError);
+
+    expect(seen).toEqual([]);
+    expect(refreshes).toEqual([]);
+    const s = useAuthStore.getState();
+    expect(s.refreshToken).toBe('T0');
+    expect(s.sessionExpired).toBe(false);
+  });
+
+  it('rejects the request with the same error when its 401 starts the refresh', async () => {
+    twoUnconfirmedSends();
+    const seen: string[] = [];
+    server.use(protectedPatient('fresh', seen));
+    const refreshes = serveRefreshes();
+
+    await expect(patientsApi.get(patient.id)).rejects.toBeInstanceOf(RefreshDeferredError);
+
+    expect(seen).toEqual(['Bearer expired']);
+    expect(refreshes).toEqual([]);
+    expect(useAuthStore.getState().refreshToken).toBe('T0');
+    expect(useAuthStore.getState().sessionExpired).toBe(false);
+  });
+
+  it('is answered once the gap has passed, with every secret of the list', async () => {
+    twoUnconfirmedSends({ reloaded: true });
+    server.use(protectedPatient('fresh'));
+    const refreshes = serveRefreshes();
+
+    await expect(patientsApi.get(patient.id)).rejects.toBeInstanceOf(RefreshDeferredError);
+    vi.setSystemTime(NOW + 2000);
+    await expect(patientsApi.get(patient.id)).resolves.toEqual(patient);
+
+    expect(refreshes).toHaveLength(1);
+    expect(refreshes[0]).toMatchObject({
+      refreshToken: 'T0',
+      recoverySecrets: ['a'.repeat(43), 'b'.repeat(43)],
+    });
   });
 });

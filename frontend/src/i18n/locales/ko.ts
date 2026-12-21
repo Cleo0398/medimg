@@ -183,6 +183,7 @@ export const ko: Messages = {
     signedOutElsewhere: '다른 탭에서 로그아웃했습니다.',
     sessionRevoked:
       '세션이 종료되었습니다. 다시 로그인하세요. 그래도 안 되면 관리자에게 문의하세요.',
+    refreshDeferred: '아직 서버에 연결하지 못했습니다. 잠시 후에 다시 시도해 주세요.',
     features: {
       upload:
         'X선 (PNG/JPG, DICOM)이나 3D 영상 (NIfTI, DICOM, 영상 스택)을 업로드하고 증례를 관리합니다',

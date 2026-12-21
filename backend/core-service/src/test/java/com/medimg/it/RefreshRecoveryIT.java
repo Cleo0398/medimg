@@ -88,6 +88,27 @@ class RefreshRecoveryIT extends IntegrationTest {
     }
 
     @Test
+    void anOldTabSendingTheRemovedSingleFieldGetsAnOrdinaryRefreshAndRecoversNothing() {
+        String username = uniqueUsername("recover");
+        Session session = createActiveUser(username, "DOCTOR");
+        Session other = session(username, OWN_PASSWORD);
+        String t1 = session.refreshToken();
+        String s1 = secret();
+
+        // never rotated: an ordinary refresh. A server that read the field would refuse a secret sent with its own hash
+        Response first = post("/auth/refresh", null,
+                Map.of("refreshToken", t1, "recoveryHash", sha256(s1), "recoverySecret", s1));
+        assertThat(first.status()).isEqualTo(200);
+
+        // rotated: the field opens nothing, so it is a replay and every session ends
+        Response replay = post("/auth/refresh", null, Map.of("refreshToken", t1, "recoverySecret", s1));
+        assertThat(replay.status()).isEqualTo(401);
+        assertThat(refresh(other.refreshToken(), null, null).status()).isEqualTo(401);
+        await().atMost(Duration.ofSeconds(5)).until(() -> count("REFRESH_TOKEN_REUSE", username) == 1);
+        assertThat(count("REFRESH_TOKEN_RECOVERED", username)).isZero();
+    }
+
+    @Test
     void aSecretSentWithATokenThatWasNeverRotatedChangesNothing() {
         Session session = createActiveUser(uniqueUsername("recover"), "DOCTOR");
 
@@ -265,16 +286,12 @@ class RefreshRecoveryIT extends IntegrationTest {
         List<String> withNull = new ArrayList<>();
         withNull.add(validNextToNull);
         withNull.add(null);
-        String bothSingle = secret();
-        String bothListed = secret();
         List<String> forbidden = new ArrayList<>(seventeen);
-        forbidden.addAll(List.of(plus, slash, shortOne, longOne, token, validNextToNull, bothSingle, bothListed));
+        forbidden.addAll(List.of(plus, slash, shortOne, longOne, token, validNextToNull));
 
         List<Response> answers = List.of(refreshWithList(token, null, seventeen), refreshWithList(token, null, List.of(shortOne)),
                 refreshWithList(token, null, List.of(longOne)), refreshWithList(token, null, List.of(plus)),
-                refreshWithList(token, null, List.of(slash)), refreshWithList(token, null, withNull),
-                post("/auth/refresh", null, Map.of("refreshToken", token, "recoverySecret", bothSingle,
-                        "recoverySecrets", List.of(bothListed))));
+                refreshWithList(token, null, List.of(slash)), refreshWithList(token, null, withNull));
 
         for (Response answer : answers) {
             assertThat(answer.status()).isEqualTo(400);
@@ -375,7 +392,7 @@ class RefreshRecoveryIT extends IntegrationTest {
             body.put("recoveryHash", recoveryHash);
         }
         if (recoverySecret != null) {
-            body.put("recoverySecret", recoverySecret);
+            body.put("recoverySecrets", List.of(recoverySecret));
         }
         return post("/auth/refresh", null, body);
     }
