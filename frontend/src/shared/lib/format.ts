@@ -1,15 +1,43 @@
 /** Formatting helpers shared by features. Locale follows the active UI language. */
 import { dayInZone } from './appToday';
-import { listSeparator, localeTag, usesExplicitDateFields } from './locale';
+import {
+  DURATION_WORDS,
+  listSeparator,
+  localeTag,
+  MILLISECONDS,
+  usesExplicitDateFields,
+} from './locale';
+
+const NO_BREAK_SPACE = '\u00a0';
+const WORD_JOINER = '\u2060';
+const DATE_FIELDS: ReadonlySet<string> = new Set(['year', 'month', 'day']);
+
+/**
+ * The text of a formatted date with the spaces inside the date made no-break: a space between two
+ * date fields (Korean writes "2026. 12. 21.") must not be a place to break the line. The space
+ * between the date and the time stays ordinary, so that is the one place a line may break.
+ */
+function joinParts(parts: Intl.DateTimeFormatPart[]): string {
+  return parts
+    .map((part, i) => {
+      if (part.type !== 'literal') return part.value;
+      const between =
+        DATE_FIELDS.has(parts[i - 1]?.type ?? '') && DATE_FIELDS.has(parts[i + 1]?.type ?? '');
+      return between ? part.value.replaceAll(' ', NO_BREAK_SPACE) : part.value;
+    })
+    .join('');
+}
 
 export function formatDateTime(iso: string | null | undefined, locale: string): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat(localeTag(locale), {
-    ...(usesExplicitDateFields(locale) ? EXPLICIT_DATE_TIME : SHORT_DATE_TIME),
-    hourCycle: 'h23',
-  }).format(date);
+  return joinParts(
+    new Intl.DateTimeFormat(localeTag(locale), {
+      ...(usesExplicitDateFields(locale) ? EXPLICIT_DATE_TIME : SHORT_DATE_TIME),
+      hourCycle: 'h23',
+    }).formatToParts(date),
+  );
 }
 
 /** Japanese and Korean read the short date style with a two-digit year, so they spell the fields. */
@@ -97,8 +125,16 @@ export function formatPoint(point: readonly number[], language: string): string 
 }
 
 /** Integer or decimal count in the UI language ("1.234" in Vietnamese, "1,234" in English). */
-export function formatNumber(value: number, language: string, maximumFractionDigits = 0): string {
-  return new Intl.NumberFormat(localeTag(language), { maximumFractionDigits }).format(value);
+export function formatNumber(
+  value: number,
+  language: string,
+  maximumFractionDigits = 0,
+  minimumFractionDigits = 0,
+): string {
+  return new Intl.NumberFormat(localeTag(language), {
+    minimumFractionDigits,
+    maximumFractionDigits,
+  }).format(value);
 }
 
 /** Bytes in binary units: "512 MB", "4.7 GB" ("4,7 GB" in Vietnamese); null gives a dash. */
@@ -123,17 +159,34 @@ export function formatRate(fraction: number | null | undefined, language: string
   }).format(fraction);
 }
 
-/** Milliseconds as "812 ms", "1.2 s", "1 min 35 s"; null → "—". */
+/**
+ * A run time: "812 ms" under a second, seconds with one decimal under a minute ("2.2 s"), minutes
+ * and whole seconds under an hour ("1 min 35 s"), then hours and whole minutes. The value is
+ * rounded before the unit is chosen, so 999.6 ms is "1.0 s" and 59.96 s is "1 min". A part that is
+ * zero is left out; null gives "—".
+ */
 export function formatDurationMs(ms: number | null | undefined, language: string): string {
   if (ms === null || ms === undefined || Number.isNaN(ms)) return '—';
-  if (ms < 1000) return `${formatNumber(Math.round(ms), language)} ms`;
-  if (ms < 60_000) return `${formatNumber(ms / 1000, language, 1)} s`;
+  const words = DURATION_WORDS[language] ?? DURATION_WORDS['en']!;
+  const whole = (n: number) => formatNumber(n, language);
+  const unit = (n: number, word: string) => `${whole(n)}${words.gap}${word}`;
+  const join = (parts: string[]) => parts.join(words.partGap);
+
+  if (Math.round(ms) < 1000) return `${whole(Math.max(0, Math.round(ms)))}${MILLISECONDS}`;
+  const tenths = Math.round(ms / 100);
+  if (tenths < 600) {
+    return `${formatNumber(tenths / 10, language, 1, 1)}${words.gap}${words.s}`;
+  }
   const totalSeconds = Math.round(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return seconds === 0
-    ? `${formatNumber(minutes, language)} min`
-    : `${formatNumber(minutes, language)} min ${seconds} s`;
+  if (totalSeconds < 3600) {
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return join([unit(minutes, words.min), ...(seconds > 0 ? [unit(seconds, words.s)] : [])]);
+  }
+  const totalMinutes = Math.round(ms / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return join([unit(hours, words.h), ...(minutes > 0 ? [unit(minutes, words.min)] : [])]);
 }
 
 /**
@@ -148,11 +201,13 @@ export function formatDay(
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
   if (!match) return day;
   const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return new Intl.DateTimeFormat(localeTag(language), {
-    day: '2-digit',
-    month: '2-digit',
-    ...(style === 'medium' ? { year: 'numeric' } : {}),
-  }).format(date);
+  return joinParts(
+    new Intl.DateTimeFormat(localeTag(language), {
+      day: '2-digit',
+      month: '2-digit',
+      ...(style === 'medium' ? { year: 'numeric' } : {}),
+    }).formatToParts(date),
+  );
 }
 
 /**
@@ -185,8 +240,21 @@ export function formatSinceInZone(
           day: '2-digit',
           month: '2-digit',
         }).format(date)
-      : new Intl.DateTimeFormat(locale, { timeZone: zone, day: 'numeric', month: 'short' }).format(
-          date,
-        );
+      : shortDay(date, zone, language);
   return `${day}, ${time}`;
+}
+
+/**
+ * "1 Dec", "12월 1일" or "12月1日", whole: the spaces are no-break, and Japanese, which has none to
+ * hold, gets a word joiner between its characters.
+ */
+function shortDay(date: Date, zone: string, language: string): string {
+  const text = joinParts(
+    new Intl.DateTimeFormat(localeTag(language), {
+      timeZone: zone,
+      day: 'numeric',
+      month: 'short',
+    }).formatToParts(date),
+  );
+  return language === 'ja' ? Array.from(text).join(WORD_JOINER) : text;
 }

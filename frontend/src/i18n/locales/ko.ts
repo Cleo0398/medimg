@@ -63,7 +63,7 @@ export const ko: Messages = {
       inputCheck:
         '앱은 영상이 사용할 수 있는 흉부 X선처럼 보이는지도 점검하여, 그렇지 않으면 경고합니다. 이 경우에도 결과는 표시됩니다.',
       training:
-        'TorchXRayVision이 여러 흉부 X선 데이터셋 (NIH ChestX-ray14, PadChest, CheXpert, MIMIC-CXR, Google, OpenI, RSNA)으로 학습했습니다. 일부 학습 데이터셋은 연구 목적으로만 사용할 수 있습니다.',
+        'TorchXRayVision이 여러 흉부 X선 데이터셋으로 학습했습니다 (NIH ChestX-ray14, PadChest, CheXpert, MIMIC-CXR, Google, OpenI, RSNA). 일부 학습 데이터셋은 연구 목적으로만 사용할 수 있습니다.',
       licence:
         '라이브러리 코드는 Apache-2.0입니다. 가중치의 라이선스는 출처에 명시되어 있지 않습니다.',
       limit1: '성인의 정면 흉부 X선만 대상으로 합니다.',
@@ -101,7 +101,7 @@ export const ko: Messages = {
           'NIH 흉부 X선 영상의 사용에는 제한이 없습니다. 다만 이 데이터셋에는 다음과 같은 출처 표시 요건이 있습니다:',
         ackGloss:
           'NIH 다운로드 사이트로 링크하고, CVPR 2017 논문을 인용하며, NIH Clinical Center를 데이터 제공처로 명시해야 합니다.',
-        note: '위 이용 조건은 샘플 영상을 가져온 미러의 데이터셋 카드에서 인용했습니다. 미러 자체의 메타데이터 항목에는 “license: unknown”이라고 적혀 있습니다.',
+        note: '위 이용 조건은 샘플 영상을 가져온 미러의 데이터셋 카드에서 인용했습니다. 미러 자체의 메타데이터 항목에는 “license: unknown”\u2060이라고 적혀 있습니다.',
         labelsGloss:
           '질환 라벨은 프로그램이 판독문에서 추출한 것이며 정확도는 90% 이상일 것으로 예상됩니다.',
       },
@@ -185,8 +185,7 @@ export const ko: Messages = {
       '세션이 종료되었습니다. 다시 로그인하세요. 그래도 안 되면 관리자에게 문의하세요.',
     refreshDeferred: '아직 서버에 연결하지 못했습니다. 잠시 후에 다시 시도해 주세요.',
     features: {
-      upload:
-        'X선 (PNG/JPG, DICOM)이나 3D 영상 (NIfTI, DICOM, 영상 스택)을 업로드하고 증례를 관리합니다',
+      upload: 'X선 (PNG/JPG, DICOM) 또는 3D 영상 (NIfTI, DICOM, 영상 스택) 업로드 및 증례 관리',
       ai: 'AI 모델을 실행하고 진행 상황을 실시간으로 확인합니다',
       viewer: 'Grad-CAM 히트맵, 3면 MPR, 3D 장기 모델을 검토합니다',
     },
@@ -534,7 +533,7 @@ export const ko: Messages = {
     },
     history: '이전 실행',
     noRuns: '아직 실행 기록이 없습니다',
-    inference: '추론 {{ms}} ms',
+    inference: '추론 시간: {{duration}}',
     attempt: '{{n}}번째 시도',
     transport: {
       sse: '실시간 (SSE)',
@@ -553,7 +552,7 @@ export const ko: Messages = {
     inputCheck: {
       titleNotChest: '이 영상은 흉부 X선이 아닐 수 있습니다',
       descNotChest:
-        '이 모델은 정면 흉부 X선으로 학습했습니다. 다른 영상 (사진, CT 슬라이스, 다른 신체 부위)에서는 소견과 히트맵이 의미가 없습니다. 결과를 신뢰하기 전에 영상을 확인하세요.',
+        '이 모델은 정면 흉부 X선으로 학습했습니다. 사진, CT 슬라이스, 다른 신체 부위 등의 영상에서는 소견과 히트맵이 의미가 없습니다. 결과를 신뢰하기 전에 영상을 확인하세요.',
       titleQuality: '영상 품질이 이 결과에 영향을 줄 수 있습니다',
       descQuality: '소견을 신뢰하기 전에 아래 사항을 확인하세요.',
       reason: {
@@ -699,8 +698,8 @@ export const ko: Messages = {
       submit: '보고서 만들기',
       done: '보고서 초안을 만들었습니다',
     },
-    draftTitle: '초안, 버전 {{version}}',
-    finalTitle: '서명된 보고서, 버전 {{version}}',
+    draftTitle: '초안, 버전\u00a0{{version}}',
+    finalTitle: '서명된 보고서, 버전\u00a0{{version}}',
     readOnlyDraft: '초안: 아직 서명되지 않았으며 변경될 수 있습니다.',
     amendsNotice: '서명된 보고서 v{{version}}의 정정본입니다.',
     templateLine: '템플릿: {{template}} · {{language}} · 마지막 저장 {{time}}',
@@ -720,14 +719,14 @@ export const ko: Messages = {
     },
     conflict: {
       title: '이 초안이 다른 곳에서 변경되었습니다',
-      body: '다른 사용자 (또는 다른 탭)가 더 새로운 버전을 저장했습니다. 계속하려면 다시 불러오세요. 보관할 내용은 먼저 복사해 두세요.',
+      body: '다른 사용자가 (또는 다른 탭에서) 더 새로운 버전을 저장했습니다. 계속하려면 다시 불러오세요. 보관할 내용은 먼저 복사해 두세요.',
       reload: '초안 다시 불러오기',
     },
     keyImages: {
       title: '주요 영상',
       none: '주요 영상 없음',
       count: '{{n}} / {{max}}',
-      hint: '뷰어에서 “보고서에 추가”로 주요 영상을 추가하세요.',
+      hint: '뷰어에서 “보고서에 추가”\u2060로 주요 영상을 추가하세요.',
       alt: '주요 영상 {{n}}',
       caption: '캡션',
       captionOf: '주요 영상 {{n}}의 캡션',
@@ -753,7 +752,7 @@ export const ko: Messages = {
       imagesMissing: '주요 영상이 완전히 업로드되지 않았습니다. 먼저 삭제하세요',
       confirmTitle: '이 보고서에 서명하고 확정하시겠습니까?',
       confirmBody:
-        '버전 {{version}}에 이름과 현재 시각으로 서명하고 PDF를 생성하며, 이후에는 편집할 수 없습니다.',
+        '버전\u00a0{{version}}에 이름과 현재 시각으로 서명하고 PDF를 생성하며, 이후에는 편집할 수 없습니다.',
       confirm: '서명',
       done: '보고서에 서명했습니다',
       notSaved: '초안을 저장하지 못해 서명하지 않았습니다.',
@@ -771,7 +770,7 @@ export const ko: Messages = {
         '이 초안이 다른 곳에서 변경되어 다시 불러왔습니다. 필요하면 다시 채우기를 실행하세요.',
       staleTitle: '이 초안을 마지막으로 저장한 뒤에 소견을 검토했습니다',
       staleBody:
-        '소견 항목에 아직 반영되지 않았을 수 있습니다. “검토한 소견으로 다시 채우기”로 다시 작성하세요.',
+        '소견 항목에 아직 반영되지 않았을 수 있습니다. “검토한 소견으로 다시 채우기”\u2060로 다시 작성하세요.',
     },
     discard: {
       changed:
@@ -801,9 +800,9 @@ export const ko: Messages = {
     updatedLine: '마지막 저장 {{time}}',
     addImage: {
       exists:
-        '이 검사의 보고서를 방금 다른 사용자가 만들었습니다. “추가”를 다시 누르면 그 보고서에 영상을 추가할 수 있습니다.',
+        '이 검사의 보고서를 방금 다른 사용자가 만들었습니다. “추가”\u2060를 다시 누르면 그 보고서에 영상을 추가할 수 있습니다.',
       button: '보고서에 추가',
-      tooltip: '현재 화면 (보이는 주석 포함)을 보고서의 주요 영상으로 캡처합니다',
+      tooltip: '현재 화면을 보이는 주석까지 포함하여 보고서의 주요 영상으로 캡처합니다',
       title: '보고서에 주요 영상 추가',
       submit: '추가',
       previewAlt: '캡처한 화면',
@@ -950,7 +949,7 @@ export const ko: Messages = {
     },
     processing: {
       title: '모델별 처리 시간',
-      hint: '대기 시작부터 종료까지, 완료 (DONE)된 작업만 집계',
+      hint: '대기 시작부터 종료까지, 상태가 DONE인 작업만 집계',
       model: '모델',
       jobs: '작업',
       avg: '평균',
@@ -1027,7 +1026,7 @@ export const ko: Messages = {
         toast: 'AI 설정을 저장했습니다',
         saveError: 'AI 설정을 저장하지 못했습니다.',
         fieldError: '0.5에서 64 사이의 숫자를 입력하거나 비워 두세요.',
-        aboveTotal: '이 장비의 전체 메모리 ({{total}})를 초과합니다. CT 작업이 시작되지 않습니다.',
+        aboveTotal: '이 장비의 전체 메모리를 초과합니다 ({{total}}). CT 작업이 시작되지 않습니다.',
       },
       threadsInput: {
         label: '작업당 스레드',
@@ -1121,7 +1120,7 @@ export const ko: Messages = {
         username: '사용자 이름',
         usernameHelp: '영문 소문자, 숫자, “.”, “_”, “-” 3~50자. 나중에 변경할 수 없습니다',
         usernameRequired: '사용자 이름을 입력하세요',
-        usernamePattern: '영문 소문자, 숫자, “.”, “_”, “-”를 3~50자로 입력하세요',
+        usernamePattern: '영문 소문자, 숫자, “.”, “_”, “-”\u2060를 3~50자로 입력하세요',
         usernameTaken: '이미 사용 중인 사용자 이름입니다',
         fullName: '이름',
         fullNameRequired: '이름을 입력하세요',

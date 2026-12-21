@@ -55,3 +55,40 @@ export function splitWords(el: Element): string[] {
   }
   return split;
 }
+
+/**
+ * Runs in the page. The matches of `pattern` under `el` that a line break cut in two, found by the
+ * client rects of the matched text. `splitWords` skips a word with no letter outside ASCII, which
+ * is what a date or a time is, so this is the check for those. `flags` are those of the pattern.
+ * Text without any match is reported too, so a pattern that no longer fits cannot pass by itself.
+ */
+export function splitMatches(el: Element, [source, flags]: readonly [string, string]): string[] {
+  const split: string[] = [];
+  let found = 0;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent ?? '';
+    for (const match of text.matchAll(
+      new RegExp(source, flags.includes('g') ? flags : `${flags}g`),
+    )) {
+      found += 1;
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      const tops = Array.from(range.getClientRects(), (rect) => rect.top);
+      if (tops.length > 1 && Math.max(...tops) - Math.min(...tops) > 4) split.push(match[0]);
+    }
+  }
+  return found === 0 ? [`nothing matches ${source}`] : split;
+}
+
+/** A date in any of the four languages ("2026. 12. 21.", "2026/12/21", "21/12/26") and a time. */
+export const DATE_PATTERN = ['\\d{1,4}(?:[./]\\s?\\d{1,2}){2}\\.?', ''] as const;
+export const TIME_PATTERN = ['\\d{2}:\\d{2}', ''] as const;
+/** A run time: a number with its unit word, whole. */
+export const RUN_TIME_PATTERN = [
+  '\\d+[\\s\\u00a0\\u2060]?(?:min|s|h|phút|giây|giờ|分|秒|時間|분|초|시간)',
+  '',
+] as const;
+/** The end of the word for "version" and its number, in any of the four languages; a break inside the word itself is allowed. */
+export const VERSION_PATTERN = ['(?:bản|version|ン|전)[\\s\\u00a0\\u2060]*\\d+', 'i'] as const;

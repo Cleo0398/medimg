@@ -337,7 +337,7 @@ describe('DashboardPage', () => {
       within(cxr as HTMLElement)
         .getAllByRole('cell')
         .map((c) => c.textContent),
-    ).toEqual(['cxr-multilabel', '1,100', '2.2 s', '1.8 s', '5.4 s']);
+    ).toEqual(['cxr-multilabel', '1,100', '2.2\u00a0s', '1.8\u00a0s', '5.4\u00a0s']);
     const ct = within(processing)
       .getByText('ct-totalseg', { selector: 'code' })
       .closest('tr') as HTMLElement;
