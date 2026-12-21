@@ -13,7 +13,6 @@ import com.medimg.identity.application.AuthService;
 import com.medimg.identity.application.TokenResponse;
 import com.medimg.identity.application.UserDto;
 import com.medimg.shared.security.CurrentUser;
-import com.medimg.shared.web.ApiException;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,14 +40,12 @@ class AuthController {
      * {@code recoveryHash} (SHA-256 in lower-case hex) is stored with the rotation it asks for.
      * {@code recoverySecrets} are the secrets behind the hashes of the client's earlier unanswered requests, oldest
      * first, to recover a successor whose answer was lost: at most 16, each 32 random bytes as unpadded base64url
-     * (43 characters). {@code recoverySecret} is the same for a client that keeps only one; sending both fields is
-     * refused. All three are optional, and logout ignores them. The text of a request holds none of its values, so
-     * that a log line cannot leak them.
+     * (43 characters). Both are optional, and logout ignores them. The text of a request holds none of its
+     * values, so that a log line cannot leak them.
      */
     @GroupSequence({RefreshRequest.class, RefreshRequest.Elements.class})
     record RefreshRequest(@NotBlank @Size(max = 200) String refreshToken,
                           @Pattern(regexp = "[0-9a-f]{64}") String recoveryHash,
-                          @Size(min = 43, max = 64) @Pattern(regexp = "[A-Za-z0-9_-]+") String recoverySecret,
                           @Size(max = 16) List<@NotNull(groups = Elements.class)
                                   @Size(min = 43, max = 64, groups = Elements.class)
                                   @Pattern(regexp = "[A-Za-z0-9_-]+", groups = Elements.class) String> recoverySecrets) {
@@ -63,7 +60,7 @@ class AuthController {
 
         @Override
         public String toString() {
-            return "RefreshRequest[refreshToken=<redacted>, recoveryHash=<redacted>, recoverySecret=<redacted>, "
+            return "RefreshRequest[refreshToken=<redacted>, recoveryHash=<redacted>, "
                     + "recoverySecrets=<redacted>]";
         }
     }
@@ -86,11 +83,7 @@ class AuthController {
 
     @PostMapping("/auth/refresh")
     TokenResponse refresh(@Valid @RequestBody RefreshRequest req) {
-        if (req.recoverySecret() != null && req.recoverySecrets() != null) {
-            throw ApiException.badRequest("Send either recoverySecret or recoverySecrets, not both");
-        }
-        List<String> secrets = req.recoverySecrets() != null ? req.recoverySecrets()
-                : req.recoverySecret() != null ? List.of(req.recoverySecret()) : List.of();
+        List<String> secrets = req.recoverySecrets() != null ? req.recoverySecrets() : List.of();
         return auth.refresh(req.refreshToken(), req.recoveryHash(), secrets);
     }
 
