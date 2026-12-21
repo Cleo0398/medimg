@@ -249,7 +249,7 @@ function CreateReportCard({
                   void message.success(t('reports.create.done'));
                   onCreated(report);
                 },
-                onError: (e) => showProblem(e),
+                onError: (e) => showProblem(e, { byStatus: { 409: t('reports.create.exists') } }),
               },
             )
           }
@@ -354,7 +354,9 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
           (e: unknown) => {
             if (signal.aborted) return;
             if (toAppError(e).status === 409) void draft.reload();
-            showProblem(e);
+            showProblem(e, {
+              byStatus: { 409: { text: t('reports.sign.conflict'), keepDetail: true } },
+            });
           },
         ),
     });
@@ -519,7 +521,8 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
                     void message.success(t('reports.discard.done'));
                     onDeleted();
                   },
-                  onError: (e) => showProblem(e),
+                  onError: (e) =>
+                    showProblem(e, { byStatus: { 409: t('reports.discard.changed') } }),
                 })
               }
             >
@@ -688,7 +691,7 @@ function ReportReadView({
                     void message.success(t('reports.amend.done', { version: draft.version }));
                     onAmended(draft);
                   },
-                  onError: (e) => showProblem(e),
+                  onError: (e) => showProblem(e, { byStatus: { 409: t('reports.amend.exists') } }),
                 })
               }
             >

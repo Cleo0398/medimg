@@ -85,7 +85,11 @@ export function ManualFindings({
               finding={f}
               canDelete={can('review') && manualAuthor(f)?.id === userId}
               deleting={remove.isPending && remove.variables === f.id}
-              onDelete={() => remove.mutate(f.id, { onError: (e) => showProblem(e) })}
+              onDelete={() =>
+                remove.mutate(f.id, {
+                  onError: (e) => showProblem(e, { byStatus: { 409: t('review.inSignedReport') } }),
+                })
+              }
               onShowAnnotation={onShowAnnotation}
             />
           ))}

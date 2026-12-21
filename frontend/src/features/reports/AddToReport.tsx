@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { reportsApi } from '@/api/endpoints';
+import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import { KEY_IMAGE_CAPTION_MAX, KEY_IMAGE_MAX_COUNT, type ReportDto, type Uuid } from '@/api/types';
 import { useCan } from '@/features/auth/permissions';
@@ -110,7 +111,15 @@ export function AddToReportButton({
       void message.warning(t('reports.addImage.signed'));
       return null;
     }
-    const created = await reportsApi.create(studyId, { language: defaultLanguage(i18n.language) });
+    let created: ReportDto;
+    try {
+      created = await reportsApi.create(studyId, { language: defaultLanguage(i18n.language) });
+    } catch (e) {
+      if (signal.aborted || toAppError(e).status !== 409) throw e;
+      // Someone else was first: the capture stays, and the next press finds their report.
+      showProblem(e, { byStatus: { 409: t('reports.addImage.exists') } });
+      return null;
+    }
     signal.throwIfAborted();
     storeReport(queryClient, created);
     void message.info(t('reports.addImage.draftCreated'));

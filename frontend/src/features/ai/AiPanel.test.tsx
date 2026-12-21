@@ -537,6 +537,57 @@ describe('AiPanel', () => {
     expect(modelCalls).toBe(0);
   });
 
+  it('says the status changed when a cancel finds the job already ended, without claiming it ended', async () => {
+    const user = userEvent.setup();
+    streamMock.mockResolvedValue(undefined);
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+      mock.get(`${API}/predictions/${JOB_ID}`, () =>
+        HttpResponse.json(prediction({ status: 'RUNNING', progress: 30 })),
+      ),
+      mock.post(`${API}/predictions/${JOB_ID}/cancel`, () =>
+        HttpResponse.json(
+          { status: 409, title: 'Conflict', detail: `Job ${JOB_ID} is already DONE` },
+          { status: 409 },
+        ),
+      ),
+    );
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+    await user.click(await screen.findByRole('button', { name: /Cancel job/ }));
+
+    expect(await screen.findByText(i18n.t('ai.cancelConflict'))).toBeInTheDocument();
+    expect(i18n.t('ai.cancelConflict')).not.toMatch(/ended|finished|done/i);
+  });
+
+  it('says only a failed or cancelled run can be retried when a retry is refused', async () => {
+    const user = userEvent.setup();
+    streamMock.mockResolvedValue(undefined);
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+      mock.get(`${API}/predictions/${JOB_ID}`, () =>
+        HttpResponse.json(prediction({ status: 'FAILED', error: 'Worker crashed' })),
+      ),
+      mock.post(`${API}/predictions/${JOB_ID}/retry`, () =>
+        HttpResponse.json(
+          {
+            status: 409,
+            title: 'Conflict',
+            detail: 'Only failed or cancelled jobs can be retried',
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+
+    await user.click(await screen.findByRole('button', { name: /Retry job/ }));
+
+    expect(await screen.findByText(i18n.t('ai.retryConflict'))).toBeInTheDocument();
+  });
+
   it('shows the failure reason of a failed run', async () => {
     streamMock.mockResolvedValue(undefined);
     server.use(

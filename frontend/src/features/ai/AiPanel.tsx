@@ -47,6 +47,7 @@ import { useModels, usePredictionAction, useRunPrediction, useStudyPredictions }
 import { PredictionStatusTag } from './PredictionStatusTag';
 import { StructuresTable } from './StructuresTable';
 import { usePredictionLive } from './usePredictionLive';
+import type { StatusTexts } from '@/shared/lib/problemText';
 import { useProblemToast } from '@/shared/lib/useProblemToast';
 
 export interface AiPanelProps {
@@ -279,7 +280,9 @@ function RunDetails({
   if (!p) return <Skeleton active paragraph={{ rows: 4 }} />;
 
   const active = p.status === 'QUEUED' || p.status === 'RUNNING';
-  const onError = (e: unknown) => showProblem(e);
+  const onError = (texts: StatusTexts) => (e: unknown) => showProblem(e, { byStatus: texts });
+  const cancelFailed = onError({ 409: t('ai.cancelConflict') });
+  const retryFailed = onError({ 409: t('ai.retryConflict') });
 
   return (
     <div className="run-details" data-testid="run-details">
@@ -321,7 +324,7 @@ function RunDetails({
                 danger
                 icon={<StopOutlined />}
                 loading={cancel.isPending}
-                onClick={() => cancel.mutate(jobId, { onError })}
+                onClick={() => cancel.mutate(jobId, { onError: cancelFailed })}
               >
                 {t('ai.cancelJob')}
               </Button>
@@ -344,7 +347,7 @@ function RunDetails({
                 size="small"
                 icon={<ReloadOutlined />}
                 loading={retry.isPending}
-                onClick={() => retry.mutate(jobId, { onError })}
+                onClick={() => retry.mutate(jobId, { onError: retryFailed })}
               >
                 {t('ai.retryJob')}
               </Button>

@@ -7,6 +7,7 @@ import { queryKeys } from '@/api/queryKeys';
 import { useAuthStore } from '@/features/auth/authStore';
 import { doctor, finalReport, report, researcher, study, tokens } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
+import i18n from '@/i18n';
 import { API, server } from '@/test/server';
 import { AddToReportButton } from './AddToReport';
 import { StudyReportStatus } from './StudyReportStatus';
@@ -187,6 +188,26 @@ describe('AddToReportButton', () => {
     expect(await screen.findByText('The image is not in storage')).toBeInTheDocument();
     expect(calls.completed).toEqual(['k9']);
     expect(screen.queryByText('Key image added.')).not.toBeInTheDocument();
+  });
+
+  it('asks to press Add again when someone else created the report first, and keeps the capture', async () => {
+    const user = userEvent.setup();
+    serve([]);
+    server.use(
+      mock.post(`${API}/studies/${study.id}/reports`, () =>
+        HttpResponse.json(
+          { status: 409, title: 'Conflict', detail: 'The study already has a report' },
+          { status: 409 },
+        ),
+      ),
+    );
+    renderButton();
+    await user.click(screen.getByRole('button', { name: /Add to report/ }));
+    await user.click(await screen.findByRole('button', { name: 'Add' }));
+
+    expect(await screen.findByText(i18n.t('reports.addImage.exists'))).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Captured view' })).toBeInTheDocument();
+    expect(screen.queryByText('The study already has a report')).not.toBeInTheDocument();
   });
 
   describe('when the user of the tab changes', () => {
