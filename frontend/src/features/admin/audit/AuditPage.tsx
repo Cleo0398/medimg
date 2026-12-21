@@ -297,7 +297,7 @@ export default function AuditPage() {
       <Form<FilterForm>
         form={form}
         layout="inline"
-        className="admin-filters"
+        className="admin-filters stack-form"
         role="search"
         onFinish={apply}
         initialValues={formValues(filters)}

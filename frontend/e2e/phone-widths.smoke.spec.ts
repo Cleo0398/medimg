@@ -6,6 +6,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { syntheticChestXray } from './fixtures/png';
+import { dashboardBody } from './fixtures/dashboard';
 import { LANGS, MESSAGES, splitWords, type Lang } from './fixtures/languages';
 
 const WIDTHS = [390, 360, 320] as const;
@@ -21,12 +22,14 @@ const PATIENT_ID = '61616161-6161-4161-8161-616161616161';
 const UPLOAD_ID = '62626262-6262-4262-8262-626262626262';
 const STUDY_ID = '63636363-6363-4363-8363-636363636363';
 
-const user = {
+const doctor = {
   id: 'u1',
   username: 'doctor',
   fullName: 'Dr. Demo Nguyen Van An',
   roles: ['DOCTOR'],
 };
+const admin = { id: 'u2', username: 'admin', fullName: 'Admin Demo', roles: ['ADMIN'] };
+type Who = typeof doctor;
 
 type Json = Record<string, unknown>;
 
@@ -43,18 +46,20 @@ const patient = {
   lastAiRun: null,
 };
 
-const authApi: Json = {
-  'POST /api/v1/auth/refresh': {
-    accessToken: 'access',
-    refreshToken: 'refresh',
-    expiresIn: 900,
-    user,
-  },
-  'GET /api/v1/me': user,
-};
+function authApi(who: Who): Json {
+  return {
+    'POST /api/v1/auth/refresh': {
+      accessToken: 'access',
+      refreshToken: 'refresh',
+      expiresIn: 900,
+      user: who,
+    },
+    'GET /api/v1/me': who,
+  };
+}
 
 /** Serves `api` for /api/ paths (exact path, `METHOD /path`), and accepts a PUT to /medimg/. */
-async function serve(page: Page, lang: Lang, api: Json) {
+async function serve(page: Page, lang: Lang, who: Who, api: Json) {
   await page.route('**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -74,7 +79,7 @@ async function serve(page: Page, lang: Lang, api: Json) {
         JSON.stringify({ state: { refreshToken: 'refresh', user: u }, version: 1 }),
       );
     },
-    [user, lang] as const,
+    [who, lang] as const,
   );
 }
 
@@ -150,7 +155,7 @@ function uploadApi(outcome: 'done' | 'failed'): Json {
           inputType: 'IMAGE_2D',
         };
   return {
-    ...authApi,
+    ...authApi(doctor),
     [`GET /api/v1/patients/${PATIENT_ID}`]: patient,
     'GET /api/v1/patients': {
       content: [patient],
@@ -233,7 +238,7 @@ for (const lang of LANGS) {
   test(`upload: the case, the file and the finished step fit a phone (${lang})`, async ({
     page,
   }) => {
-    await serve(page, lang, uploadApi('done'));
+    await serve(page, lang, doctor, uploadApi('done'));
     const toStepTwo = await pickFile(page, lang);
     await expectFitsPhones(page, lang);
     await expectOptionsWhole(page, MESSAGES[lang].upload.searchCase);
@@ -258,7 +263,7 @@ for (const lang of LANGS) {
   test(`upload: a failed upload fits a phone and its error is readable (${lang})`, async ({
     page,
   }) => {
-    await serve(page, lang, uploadApi('failed'));
+    await serve(page, lang, doctor, uploadApi('failed'));
     const toStepTwo = await pickFile(page, lang);
     await toStepTwo();
     await page.getByRole('button', { name: MESSAGES[lang].upload.start }).click();
@@ -278,5 +283,162 @@ for (const lang of LANGS) {
       });
     await expect.poll(async () => (await widths()).alert - (await widths()).body).toBe(0);
     expect((await widths()).text).toBeGreaterThan(90);
+  });
+}
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The box of an element once it has stopped moving and growing (a popup opens with a motion). */
+async function settledBox(page: Page, selector: string): Promise<Box> {
+  let last = '';
+  let same = 0;
+  for (let i = 0; i < 50; i += 1) {
+    const box = await page.locator(selector).first().boundingBox();
+    const now = JSON.stringify(box);
+    same = box && now === last ? same + 1 : 0;
+    if (same >= 3 && box) return box;
+    last = now;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`${selector} did not settle`);
+}
+
+/** The window's own edges and height: what an open calendar has to stay inside. */
+function expectBoxInWindow(box: Box, width: number) {
+  expect(box.x).toBeGreaterThanOrEqual(-0.5);
+  expect(box.y).toBeGreaterThanOrEqual(-0.5);
+  expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+  expect(box.y + box.height).toBeLessThanOrEqual(HEIGHT + 0.5);
+}
+
+const OPEN_CALENDAR = '.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)';
+const CONTAINER = `${OPEN_CALENDAR} .ant-picker-panel-container`;
+const PANEL_ONE = `${OPEN_CALENDAR} .ant-picker-panel:nth-child(1)`;
+const PANEL_TWO = `${OPEN_CALENDAR} .ant-picker-panel:nth-child(2)`;
+const ENABLED_DAY = '.ant-picker-cell-in-view:not(.ant-picker-cell-disabled)';
+
+/**
+ * The period field opens a calendar that stays inside the window with part of the second month
+ * showing; a later month can be reached, a start day is chosen in the upper month and an end day
+ * in the lower one, and the field then shows both dates whole.
+ */
+async function expectCalendarWorks(page: Page, open: () => Promise<void>) {
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: HEIGHT });
+    await page.reload();
+    await open();
+    await expect(page.locator(OPEN_CALENDAR)).toBeVisible();
+    const container = await settledBox(page, CONTAINER);
+    expectBoxInWindow(container, width);
+    await expect(page.locator('.ant-picker-range').first()).toBeVisible();
+
+    // The lower month starts inside the scrolled box, so it is clear that there is more below.
+    const lower = await settledBox(page, PANEL_TWO);
+    expect(lower.y + 20).toBeLessThan(container.y + container.height);
+
+    const heading = page.locator(`${PANEL_TWO} .ant-picker-header-view`);
+    const before = (await heading.textContent()) ?? '';
+    await page.locator(`${PANEL_TWO} .ant-picker-header-next-btn`).click();
+    await expect(heading).not.toHaveText(before);
+    await page.locator(`${PANEL_ONE} .ant-picker-header-prev-btn`).click();
+    await page.locator(`${PANEL_ONE} .ant-picker-header-prev-btn`).click();
+
+    await page.locator(`${PANEL_ONE} ${ENABLED_DAY}`).first().click();
+    await page.locator(`${PANEL_TWO} ${ENABLED_DAY}`).first().click();
+    await expect(page.locator(OPEN_CALENDAR)).toBeHidden();
+    const inputs = page.locator('.ant-picker-range input');
+    await expect(inputs).toHaveCount(2);
+    for (const input of await inputs.all()) {
+      await expect(input).toHaveValue(/\d{2}\/\d{2}\/\d{4}/);
+      expect(await input.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+  }
+}
+
+const auditEntry = (id: number, entityId: string) => ({
+  id,
+  occurredAt: '2026-11-25T08:00:00Z',
+  userId: null,
+  username: 'someone',
+  action: 'LOGIN_FAILED',
+  entityType: 'USER',
+  entityId,
+  outcome: 'FAILURE',
+  clientIp: '10.0.0.1',
+  userAgent: null,
+  detail: null,
+});
+
+function auditApi(rows = [auditEntry(1, LONG_CODE), auditEntry(2, 'u-2')]): Json {
+  return {
+    ...authApi(admin),
+    'GET /api/v1/admin/audit': {
+      content: rows,
+      page: 0,
+      size: 20,
+      totalElements: rows.length,
+      totalPages: rows.length ? 1 : 0,
+    },
+    'GET /api/v1/admin/audit/actions': ['LOGIN_FAILED'],
+  };
+}
+
+/** The filter rows, and the two buttons at the end, have room between them (at 320 px). */
+async function expectFormSpacing(page: Page) {
+  await page.setViewportSize({ width: 320, height: HEIGHT });
+  const spacing = await page.getByRole('search').evaluate((form) => {
+    const rect = (el: Element) => el.getBoundingClientRect();
+    const items = [...form.querySelectorAll(':scope > .ant-form-item')].map(rect);
+    const rows = items.slice(1).map((next, i) => next.top - (items[i]?.bottom ?? 0));
+    const buttons = [...form.querySelectorAll('button')].slice(-2).map(rect);
+    const [first, second] = buttons;
+    const between =
+      first && second ? Math.max(second.top - first.bottom, second.left - first.right) : 0;
+    return { rows: Math.min(...rows), between };
+  });
+  expect(spacing.rows).toBeGreaterThanOrEqual(8);
+  expect(spacing.between).toBeGreaterThanOrEqual(8);
+}
+
+for (const lang of LANGS) {
+  test(`audit log: the filters fit a phone, and the period calendar can be used (${lang})`, async ({
+    page,
+  }) => {
+    await serve(page, lang, admin, auditApi());
+    await page.goto('/admin/audit');
+    await expect(page.getByRole('search')).toBeVisible();
+    await expect(page.locator('.ant-table-tbody tr.ant-table-row')).toHaveCount(2);
+    await expectFitsPhones(page, lang);
+    await expectFormSpacing(page);
+
+    await expectCalendarWorks(page, () =>
+      page.getByRole('search').locator('.ant-picker-range input').first().click(),
+    );
+
+    // With no entries at all the page still fits.
+    await serve(page, lang, admin, auditApi([]));
+    await page.goto('/admin/audit');
+    await expect(page.locator('.ant-table-placeholder')).toBeVisible();
+    await expectFitsPhones(page, lang);
+  });
+
+  test(`dashboard: the custom period and its calendar fit a phone (${lang})`, async ({ page }) => {
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    await serve(page, lang, admin, {
+      ...authApi(admin),
+      'GET /api/v1/dashboard': dashboardBody(UPLOAD_ID, STUDY_ID),
+    });
+    await page.goto(`/dashboard?from=${day(9)}&to=${day(3)}`);
+    await expect(page.locator('.stat-card')).toHaveCount(5);
+    await expectFitsPhones(page, lang, '.dashboard__range');
+
+    await expectCalendarWorks(page, () =>
+      page.locator('.dashboard__range .ant-picker-range input').first().click(),
+    );
   });
 }

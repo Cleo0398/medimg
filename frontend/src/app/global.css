@@ -3239,6 +3239,29 @@ body {
     max-width: 100%;
   }
 
+  .stack-form .ant-input-affix-wrapper,
+  .stack-form .ant-picker {
+    max-width: 100%;
+  }
+
+  .stack-form .ant-picker-range {
+    width: 100%;
+  }
+
+  .ant-picker-dropdown.ant-picker-dropdown-range .ant-picker-panel-container {
+    max-height: 45dvh;
+    overflow-y: auto;
+  }
+
+  .ant-picker-dropdown.ant-picker-dropdown-range .ant-picker-panel-container .ant-picker-panels {
+    flex-direction: column;
+  }
+
+  /* Closer rows leave part of the second month in view under the first. */
+  .ant-picker-dropdown.ant-picker-dropdown-range .ant-picker-cell {
+    padding-block: 1px;
+  }
+
   .run-ai {
     display: flex;
     flex-direction: column;
