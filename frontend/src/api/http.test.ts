@@ -240,6 +240,70 @@ describe('a third session during the second refresh', () => {
   });
 });
 
+describe('a request made while nobody is signed in', () => {
+  /** `GET /patients/:id` that answers 401 once `release()` has run; every send is recorded. */
+  function held401(seen: Array<string | null>) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      mock.get(`${API}/patients/:id`, async ({ request }) => {
+        seen.push(request.headers.get('Authorization'));
+        if (seen.length > 1) return HttpResponse.json(patient);
+        await gate;
+        return HttpResponse.json({ status: 401 }, { status: 401 });
+      }),
+    );
+    return release;
+  }
+
+  function countRefreshes() {
+    const refreshes = { count: 0 };
+    server.use(
+      mock.post(`${API}/auth/refresh`, () => {
+        refreshes.count += 1;
+        return HttpResponse.json(tokens('x', 'y'));
+      }),
+    );
+    return refreshes;
+  }
+
+  it.each([
+    ['another user', () => tokens('acc-admin', 'A1', admin)],
+    ['the doctor', () => tokens('acc-doc', 'D1', doctor)],
+  ])('is not sent again when %s signs in before its answer', async (_who, session) => {
+    const seen: Array<string | null> = [];
+    const release = held401(seen);
+    const refreshes = countRefreshes();
+
+    const request = patientsApi.get(patient.id);
+    await expect.poll(() => seen.length).toBe(1);
+    useAuthStore.getState().setSession(session());
+    release();
+
+    await expect(request).rejects.toBeInstanceOf(SessionExpiredError);
+
+    expect(seen).toEqual([null]);
+    expect(refreshes.count).toBe(0);
+    const s = useAuthStore.getState();
+    expect(s.accessToken).toBe(session().accessToken);
+    expect(s.refreshToken).toBe(session().refreshToken);
+  });
+
+  it('is refused the same way when nobody signs in', async () => {
+    const seen: Array<string | null> = [];
+    const release = held401(seen);
+    const refreshes = countRefreshes();
+
+    const request = patientsApi.get(patient.id);
+    await expect.poll(() => seen.length).toBe(1);
+    release();
+
+    await expect(request).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(seen).toEqual([null]);
+    expect(refreshes.count).toBe(0);
+  });
+});
+
 describe('a request made as one user', () => {
   /** Another user takes over this tab: the first one logs out and an admin signs in. */
   function adminTakesOver() {
