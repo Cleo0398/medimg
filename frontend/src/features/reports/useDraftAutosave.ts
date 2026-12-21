@@ -4,6 +4,7 @@ import { reportsApi } from '@/api/endpoints';
 import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { KeyImageOrderItem, ReportDto } from '@/api/types';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { cachedRowVersion, reloadReport, REPORT_SCOPE, storeReport } from './hooks';
 import {
   sameSections,
@@ -30,7 +31,9 @@ export type SaveState = 'saved' | 'pending' | 'saving' | 'conflict' | 'error';
  * after `AUTOSAVE_DELAY_MS` of quiet. Edits made while a save is in flight are saved right after
  * it. A 409 means someone else saved the draft meanwhile: autosave stops and `reload()` replaces
  * the local text with the server's. `replace()` takes a draft the server rewrote (a refill).
- * Pending edits are saved when the editor unmounts.
+ * Pending edits are saved when the editor unmounts. Nothing is saved, stored or read for a user
+ * other than the one who opened the editor: once the tab holds someone else, what is left is
+ * dropped.
  *
  * Key image order and captions travel in the same `PUT` (the server takes every image once, in
  * order): `saveKeyImages` shows the change at once and saves it right away with the sections.
@@ -51,6 +54,8 @@ export function useDraftAutosave(report: ReportDto) {
   const saveRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
   const inFlightRef = useRef<Promise<boolean> | null>(null);
   const conflictRef = useRef(false);
+  /** Aborts once the tab no longer holds the user who opened the editor. */
+  const ownerRef = useRef<AbortSignal | null>(null);
   /** Key image order / caption change not saved yet. */
   const keyImagesRef = useRef<KeyImageOrderItem[] | null>(null);
 
@@ -87,6 +92,8 @@ export function useDraftAutosave(report: ReportDto) {
     clearTimer();
     // One save at a time; whatever was typed meanwhile is saved by the next round.
     while (inFlightRef.current) await inFlightRef.current;
+    const owner = ownerRef.current;
+    if (owner?.aborted) return false;
     if (conflictRef.current) return false;
     const sending = valuesRef.current;
     const keyImages = keyImagesRef.current;
@@ -97,6 +104,7 @@ export function useDraftAutosave(report: ReportDto) {
     setState('saving');
     const run = mutateAsync({ sections: sending, keyImages }).then(
       (saved) => {
+        if (owner?.aborted) return false;
         storeReport(queryClient, saved);
         savedRef.current = sending;
         if (keyImagesRef.current === keyImages) keyImagesRef.current = null;
@@ -110,6 +118,7 @@ export function useDraftAutosave(report: ReportDto) {
         return true;
       },
       (e: unknown) => {
+        if (owner?.aborted) return false;
         if (keyImages) {
           // Undo the optimistic key image change: show what the server has.
           keyImagesRef.current = null;
@@ -185,24 +194,33 @@ export function useDraftAutosave(report: ReportDto) {
     return fresh;
   }, [queryClient, replace]);
 
-  // Leaving the editor saves what is left (fire and forget); closing the tab asks first.
-  useEffect(
-    () => () => {
+  // Leaving the editor saves what is left (fire and forget); closing the tab asks first. The
+  // signal is taken here, so every mount has its own, and is released once that save is over.
+  useEffect(() => {
+    const { signal, release } = sameUserSignal();
+    ownerRef.current = signal;
+    return () => {
       clearTimer();
       // After a save in flight (whose result updates what the server is known to have).
       void (inFlightRef.current ?? Promise.resolve(true))
         .then(() => {
+          // The answer to the save that was in flight may have scheduled another one.
+          clearTimer();
           const target = valuesRef.current;
-          if (conflictRef.current || sameSections(target, savedRef.current)) return;
+          if (signal.aborted || conflictRef.current || sameSections(target, savedRef.current)) {
+            return;
+          }
           const current = reportRef.current;
           return reportsApi
             .update(current.id, updateRequest(target, cachedRowVersion(queryClient, current)))
-            .then((saved) => storeReport(queryClient, saved));
+            .then((saved) => {
+              if (!signal.aborted) storeReport(queryClient, saved);
+            });
         })
-        .catch(() => undefined);
-    },
-    [queryClient],
-  );
+        .catch(() => undefined)
+        .finally(release);
+    };
+  }, [queryClient]);
 
   const unsaved = state === 'pending' || state === 'saving' || state === 'error';
   useEffect(() => {

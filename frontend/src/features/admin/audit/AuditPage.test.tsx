@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
@@ -330,6 +330,80 @@ describe('AuditPage', () => {
     await user.click(screen.getByRole('button', { name: 'Export CSV' }));
     expect(await screen.findByText('Export failed: More than 100000 rows')).toBeInTheDocument();
     expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  describe('when the user of the tab changes during the export', () => {
+    const otherAdmin = { ...admin, id: '00000000-0000-4000-8000-0000000000a2', username: 'admin2' };
+
+    /** Clicks Export CSV while the server holds the answer: `fails` makes it a refusal. */
+    async function exportHeld(fails = false) {
+      const user = userEvent.setup();
+      auditBackend();
+      const seen = { asked: 0, answered: 0 };
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      server.use(
+        mock.get(`${API}/admin/audit/export.csv`, async () => {
+          seen.asked += 1;
+          await gate;
+          seen.answered += 1;
+          return fails
+            ? HttpResponse.json({ status: 422, detail: 'More than 100000 rows' }, { status: 422 })
+            : new HttpResponse('id\n', { headers: { 'Content-Type': 'text/csv' } });
+        }),
+      );
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      renderAudit();
+      await rowOf('USER_LOCKED');
+      const button = screen.getByRole('button', { name: 'Export CSV' });
+      await user.click(button);
+      await waitFor(() => expect(button).toHaveClass('ant-btn-loading'));
+      await waitFor(() => expect(seen.asked).toBe(1));
+      return { seen, release, click, button };
+    }
+
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+
+    it.each([
+      ['an answer', false],
+      ['a refusal', true],
+    ])(
+      'saves no file and shows no message for %s when another user signs in',
+      async (_what, fails) => {
+        const { seen, release, click } = await exportHeld(fails);
+
+        act(() => useAuthStore.getState().setSession(tokens('b', 'b-ref', otherAdmin)));
+        release();
+        await waitFor(() => expect(seen.answered).toBe(1));
+        await settle();
+
+        expect(click).not.toHaveBeenCalled();
+        expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+      },
+    );
+
+    it('saves nothing and shows nothing once the user signed out', async () => {
+      const { seen, release, click } = await exportHeld();
+
+      act(() => useAuthStore.getState().clear());
+      release();
+      await waitFor(() => expect(seen.answered).toBe(1));
+      await settle();
+
+      expect(click).not.toHaveBeenCalled();
+      expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+    });
+
+    it('still saves the file when the same user gets new tokens', async () => {
+      const { release, click } = await exportHeld();
+
+      act(() => useAuthStore.getState().setSession(tokens('acc-2', 'ref-2', admin)));
+      release();
+
+      await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    });
   });
 
   it('shows a load error', async () => {

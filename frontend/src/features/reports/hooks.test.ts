@@ -1,11 +1,14 @@
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { http as mock, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useAuthStore } from '@/features/auth/authStore';
 import { sameUserSignal } from '@/features/auth/sameUser';
 import { admin, doctor, report, tokens } from '@/test/fixtures';
 import { API, server } from '@/test/server';
-import { uploadKeyImage } from './hooks';
+import { queryKeys } from '@/api/queryKeys';
+import { uploadKeyImage, useFinalizeReport, useRefillReport } from './hooks';
 
 const PNG = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
 
@@ -162,5 +165,68 @@ describe('uploadKeyImage', () => {
       'AbortError',
     );
     expect(calls.inits).toBe(0);
+  });
+});
+
+describe.each([
+  { name: 'finalize', path: 'finalize', use: useFinalizeReport },
+  { name: 'refill', path: 'refill', use: useRefillReport },
+])('the $name mutation', ({ path, use }) => {
+  function setup(hold?: Promise<void>) {
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const sent = { count: 0, answered: 0 };
+    server.use(
+      mock.post(`${API}/reports/:id/${path}`, async () => {
+        sent.count += 1;
+        await hold;
+        sent.answered += 1;
+        return HttpResponse.json(report({ rowVersion: 5 }));
+      }),
+    );
+    const { result } = renderHook(() => use(), { wrapper });
+    return { queryClient, mutation: result, sent };
+  }
+
+  it('sends nothing with a signal that is already aborted', async () => {
+    const { mutation, sent } = setup();
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      mutation.current.mutateAsync({ report: report(), signal: controller.signal }),
+    ).rejects.toThrow();
+
+    expect(sent.count).toBe(0);
+  });
+
+  it('stores no answer that arrives after the signal aborted', async () => {
+    const hold = gate();
+    const { queryClient, mutation, sent } = setup(hold.opened);
+    const controller = new AbortController();
+
+    const running = mutation.current.mutateAsync({ report: report(), signal: controller.signal });
+    const outcome = running.then(
+      () => 'stored',
+      () => 'rejected',
+    );
+    await expect.poll(() => sent.count).toBe(1);
+    controller.abort();
+    hold.open();
+
+    expect(await outcome).toBe('rejected');
+    expect(sent.answered).toBe(1);
+    expect(queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+  });
+
+  it('stores the answer when the signal stays', async () => {
+    const { queryClient, mutation } = setup();
+
+    await mutation.current.mutateAsync({ report: report(), signal: new AbortController().signal });
+
+    expect(queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toMatchObject({
+      rowVersion: 5,
+    });
   });
 });

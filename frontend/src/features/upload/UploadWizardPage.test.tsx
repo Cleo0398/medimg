@@ -298,6 +298,114 @@ describe('UploadWizardPage', () => {
     expect(screen.getByText('Image is larger than 50 megapixels')).toBeInTheDocument();
   });
 
+  describe('Run AI after the upload', () => {
+    const otherDoctor = {
+      id: '00000000-0000-4000-8000-0000000000d2',
+      username: 'doctor2',
+      fullName: 'Dr. Other',
+      roles: ['DOCTOR' as const],
+    };
+
+    /** The upload is done and Run AI is clicked while the server holds the study read or the run. */
+    async function runWithHold(held: 'study' | 'run' = 'study') {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const seen = {
+        studyRead: 0,
+        studyAnswered: 0,
+        runs: [] as Array<string | null>,
+        runAnswered: 0,
+      };
+      server.use(
+        ...uploadHandlers({
+          poll: () => ({
+            ...processing,
+            status: 'DONE',
+            progress: 100,
+            studyId: study.id,
+            inputType: 'IMAGE_2D',
+          }),
+        }),
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}`, async () => {
+          seen.studyRead += 1;
+          if (held === 'study') await gate;
+          seen.studyAnswered += 1;
+          return HttpResponse.json(study);
+        }),
+        mock.post(`${API}/predictions`, async ({ request }) => {
+          seen.runs.push(request.headers.get('Authorization'));
+          if (held === 'run') await gate;
+          seen.runAnswered += 1;
+          return HttpResponse.json(
+            { jobId: 'job-1', status: 'QUEUED', queuePosition: 0 },
+            { status: 202 },
+          );
+        }),
+      );
+
+      await startUpload(user);
+      const runAi = await screen.findByRole('button', { name: /Run AI/ });
+      await waitFor(() => expect(runAi).toBeEnabled());
+      await user.click(runAi);
+      await waitFor(() => expect(runAi).toHaveClass('ant-btn-loading'));
+      await waitFor(() => expect(held === 'study' ? seen.studyRead : seen.runs.length).toBe(1));
+      return { seen, release };
+    }
+
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+
+    it.each([
+      [
+        'another user signs in',
+        () => useAuthStore.getState().setSession(tokens('b', 'b-ref', otherDoctor)),
+      ],
+      ['the user signs out', () => useAuthStore.getState().clear()],
+    ])(
+      'creates no run and changes no page when %s while the study is read',
+      async (_how, change) => {
+        const { seen, release } = await runWithHold();
+
+        act(change);
+        release();
+        await waitFor(() => expect(seen.studyAnswered).toBe(1));
+        await settle();
+
+        expect(seen.runs).toEqual([]);
+        expect(screen.queryByTestId('location')).not.toBeInTheDocument();
+        expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+      },
+    );
+
+    it('opens no page for the new user when the user changes while the run is created', async () => {
+      const { seen, release } = await runWithHold('run');
+
+      act(() => useAuthStore.getState().setSession(tokens('b', 'b-ref', otherDoctor)));
+      release();
+      await waitFor(() => expect(seen.runAnswered).toBe(1));
+      await settle();
+
+      expect(screen.queryByTestId('location')).not.toBeInTheDocument();
+      expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+    });
+
+    it('creates the run once, and opens the study, when the same user gets new tokens', async () => {
+      const { seen, release } = await runWithHold();
+
+      act(() => useAuthStore.getState().setSession(tokens('acc-2', 'ref-2')));
+      release();
+
+      expect(await screen.findByTestId('location')).toHaveTextContent(
+        `/studies/${study.id}?job=job-1`,
+      );
+      expect(seen.runs).toEqual(['Bearer acc-2']);
+    });
+  });
+
   it('is not available to a read-only researcher', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref', researcher));
 

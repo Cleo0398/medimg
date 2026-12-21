@@ -239,8 +239,16 @@ export async function getValidAccessToken(): Promise<string | null> {
   return null;
 }
 
-/** `_userId` is the user the request was made as; a replay keeps it. */
-type RetriableConfig = InternalAxiosRequestConfig & { _authRetried?: boolean; _userId?: string };
+/**
+ * `_userId` is the user the request was made as; a replay keeps it. `_signedOut` marks a request
+ * made when nobody was signed in and no session could be renewed: it is sent as it is, and its
+ * 401 is never answered by a refresh or a replay for someone who signs in later.
+ */
+type RetriableConfig = InternalAxiosRequestConfig & {
+  _authRetried?: boolean;
+  _userId?: string;
+  _signedOut?: boolean;
+};
 
 function setBearer(config: InternalAxiosRequestConfig, token: string): void {
   const headers = AxiosHeaders.from(config.headers);
@@ -260,6 +268,7 @@ http.interceptors.request.use(async (config) => {
   // Taken before the first await: the answer must not be used for someone who signs in later.
   const userId = sessionInMemory().userId;
   if (userId !== null) request._userId = userId;
+  else if (!useAuthStore.getState().refreshToken) request._signedOut = true;
   // After a reload only the refresh token is known: renew before sending, instead of
   // spending a guaranteed 401 round-trip.
   const token = await getValidAccessToken().catch((error: unknown) => {
@@ -296,6 +305,9 @@ http.interceptors.response.use(undefined, async (error: unknown) => {
   // a refresh, not a replay, and not a sign-out.
   if (config._userId !== undefined && isForFormerUser(config)) {
     throw new SessionExpiredError({ refreshToken: null, userId: config._userId }, error);
+  }
+  if (config._signedOut) {
+    throw new SessionExpiredError({ refreshToken: null, userId: null }, error);
   }
   const sent = AxiosHeaders.from(config.headers).get('Authorization');
   const current = useAuthStore.getState().accessToken;
