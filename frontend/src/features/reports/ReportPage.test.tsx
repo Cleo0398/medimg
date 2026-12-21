@@ -596,6 +596,30 @@ describe('ReportPage', () => {
         rowVersion: 1,
       });
     });
+
+    it('keeps the typed text when a refused key image change is followed by a refused re-read', async () => {
+      const user = userEvent.setup();
+      serve([
+        report({
+          keyImages: [
+            { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/medimg/k1.png' },
+            { id: 'k2', caption: 'Heatmap', position: 1, uploaded: true, url: '/medimg/k2.png' },
+          ],
+        }),
+      ]);
+      open();
+      const impression = await screen.findByLabelText('Impression');
+      server.use(
+        mock.put(`${API}/reports/:id`, () => HttpResponse.json({ status: 500 }, { status: 500 })),
+        mock.get(`${API}/reports/:id`, () => HttpResponse.json({ status: 500 }, { status: 500 })),
+      );
+      await user.type(impression, 'Words that cannot be saved.');
+      await user.click(screen.getByRole('button', { name: 'Move key image 1 down' }));
+
+      await waitFor(() => expect(screen.getByLabelText('Impression')).toBeInTheDocument());
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(screen.getByLabelText('Impression')).toHaveValue('Words that cannot be saved.');
+    });
   });
 
   it('shows a researcher only signed versions, read-only', async () => {

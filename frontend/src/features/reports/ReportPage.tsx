@@ -161,7 +161,7 @@ export default function ReportPage() {
                   />
                 </Card>
               )
-            ) : detail.isError ? (
+            ) : detail.isError && !detail.data ? (
               <ProblemAlert error={detail.error} onRetry={() => void detail.refetch()} />
             ) : !detail.data ? (
               <Skeleton active paragraph={{ rows: 8 }} />
