@@ -367,19 +367,22 @@ describe('AuditPage', () => {
     const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 300)));
 
     it.each([
-      ['the file', false],
-      ['the refusal', true],
-    ])('shows nothing of %s to the new user, who signed in', async (_what, fails) => {
-      const { seen, release, click } = await exportHeld(fails);
+      ['an answer', false],
+      ['a refusal', true],
+    ])(
+      'saves no file and shows no message for %s when another user signs in',
+      async (_what, fails) => {
+        const { seen, release, click } = await exportHeld(fails);
 
-      act(() => useAuthStore.getState().setSession(tokens('b', 'b-ref', otherAdmin)));
-      release();
-      await waitFor(() => expect(seen.answered).toBe(1));
-      await settle();
+        act(() => useAuthStore.getState().setSession(tokens('b', 'b-ref', otherAdmin)));
+        release();
+        await waitFor(() => expect(seen.answered).toBe(1));
+        await settle();
 
-      expect(click).not.toHaveBeenCalled();
-      expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
-    });
+        expect(click).not.toHaveBeenCalled();
+        expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+      },
+    );
 
     it('saves nothing and shows nothing once the user signed out', async () => {
       const { seen, release, click } = await exportHeld();
