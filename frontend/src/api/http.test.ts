@@ -162,6 +162,80 @@ describe('a refresh refused after another tab signed in again', () => {
   });
 });
 
+describe('an accepted refresh after the same user signed in again', () => {
+  it('replays the waiting request with the stored session, and gives the first reply back', async () => {
+    Object.defineProperty(navigator, 'locks', {
+      value: { request: (_n: string, _o: unknown, task: () => Promise<unknown>) => task() },
+      configurable: true,
+    });
+    try {
+      useAuthStore.getState().setSession(tokens('expired', 'T0'));
+      const sent: string[] = [];
+      const givenBack: unknown[] = [];
+      server.use(
+        protectedPatient('acc-2'),
+        mock.post(`${API}/auth/logout`, async ({ request }) => {
+          givenBack.push(await request.json());
+          return new HttpResponse(null, { status: 204 });
+        }),
+        mock.post(`${API}/auth/refresh`, async ({ request }) => {
+          sent.push(((await request.json()) as { refreshToken: string }).refreshToken);
+          if (sent.length === 1) {
+            storedRecord('T9', doctor);
+            return HttpResponse.json(tokens('acc-new', 'ref-new'));
+          }
+          return HttpResponse.json(tokens('acc-2', 'ref-2'));
+        }),
+      );
+
+      await expect(patientsApi.get(patient.id)).resolves.toEqual(patient);
+
+      expect(sent).toEqual(['T0', 'T9']);
+      await expect.poll(() => givenBack).toEqual([{ refreshToken: 'ref-new' }]);
+      expect(useAuthStore.getState().refreshToken).toBe('ref-2');
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+  });
+});
+
+describe('a third session during the second refresh', () => {
+  it('replays the request with the second access token and sends no third refresh', async () => {
+    Object.defineProperty(navigator, 'locks', {
+      value: { request: (_n: string, _o: unknown, task: () => Promise<unknown>) => task() },
+      configurable: true,
+    });
+    try {
+      useAuthStore.getState().setSession(tokens('expired', 'T0'));
+      const sent: string[] = [];
+      const seen: string[] = [];
+      server.use(
+        protectedPatient('acc-2', seen),
+        mock.post(`${API}/auth/logout`, () => new HttpResponse(null, { status: 204 })),
+        mock.post(`${API}/auth/refresh`, async ({ request }) => {
+          sent.push(((await request.json()) as { refreshToken: string }).refreshToken);
+          if (sent.length === 1) {
+            storedRecord('T9', doctor);
+            return HttpResponse.json(tokens('acc-new', 'ref-new'));
+          }
+          storedRecord('T10', doctor);
+          return HttpResponse.json(tokens('acc-2', 'ref-2'));
+        }),
+      );
+
+      await expect(patientsApi.get(patient.id)).resolves.toEqual(patient);
+
+      expect(sent).toEqual(['T0', 'T9']);
+      expect(seen).toEqual(['Bearer expired', 'Bearer acc-2']);
+      const s = useAuthStore.getState();
+      expect(s.refreshToken).toBe('T10');
+      expect(s.accessToken).toBeNull();
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+  });
+});
+
 describe('http client auth', () => {
   it('attaches the access token as a Bearer header', async () => {
     useAuthStore.getState().setSession(tokens('good', 'r1'));

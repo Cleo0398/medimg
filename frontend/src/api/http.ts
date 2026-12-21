@@ -3,6 +3,7 @@ import {
   applyStoredSession,
   readStoredSession,
   storedVersus,
+  takeUpStoredSession,
   useAuthStore,
   type RefusedSession,
 } from '@/features/auth/authStore';
@@ -61,7 +62,7 @@ const TAKEN_UP = Symbol('taken-up');
  * different user's sign-in ends this refresh.
  */
 function doRefresh(flight: Flight): Promise<string | typeof TAKEN_UP> {
-  return withRefreshLock(async () => {
+  return withRefreshLock(async (lockHeld) => {
     // Made before storage is read: from the read to the request nothing may be awaited, or this
     // tab could write its state over what another tab stored in between.
     const recovery = await newRecoverySecret();
@@ -94,12 +95,27 @@ function doRefresh(flight: Flight): Promise<string | typeof TAKEN_UP> {
       if (versus === 'none' || versus === 'other-user' || versus === 'held') {
         const now = readStoredSession();
         if (now && versus !== 'held') applyStoredSession(now);
-        // The server issued a token nobody will store: give it back, without waiting for it.
-        authHttp.post('/auth/logout', { refreshToken: data.refreshToken }).catch(() => undefined);
+        giveBack(data);
         throw new SessionExpiredError(sent);
       }
-      // Signed out, or in again, in this tab while the refresh was in flight.
-      if (!isCurrentSession()) throw new SessionExpiredError(sent);
+      // The same user signed in again while the refresh was in flight, here or in another tab.
+      // That session is the newest one: with the lock held it is kept, the reply is given back and
+      // the stored session is refreshed in its place, once. A request that was answered beside
+      // this one may carry a token the recovery has already replaced, and sending that is a
+      // reuse, so without the lock the reply is stored instead.
+      if (versus === 'newer' && lockHeld) {
+        giveBack(data);
+        takeUpStoredSession(accessToken);
+        // The second attempt ends here: its reply only answers the waiting requests and is not
+        // kept, so the next request refreshes with the session that was taken up.
+        return flight.last ? data.accessToken : TAKEN_UP;
+      }
+      // This tab signed out while the reply came, but could not write that to storage, which still
+      // holds the session that was sent: nobody will store the reply.
+      if (versus === 'same' && !isCurrentSession()) {
+        giveBack(data);
+        throw new SessionExpiredError(sent);
+      }
       useAuthStore.getState().setSession(data);
       return data.accessToken;
     } catch (error) {
@@ -127,6 +143,11 @@ function doRefresh(flight: Flight): Promise<string | typeof TAKEN_UP> {
       throw error;
     }
   });
+}
+
+/** The server issued a token nobody will store: give it back, without waiting for it. */
+function giveBack(reply: TokenResponse): void {
+  authHttp.post('/auth/logout', { refreshToken: reply.refreshToken }).catch(() => undefined);
 }
 
 /**
@@ -191,6 +212,8 @@ function setBearer(config: InternalAxiosRequestConfig, token: string): void {
 }
 
 http.interceptors.request.use(async (config) => {
+  // A replay already carries the token it was given.
+  if ((config as RetriableConfig)._authRetried) return config;
   // After a reload only the refresh token is known: renew before sending, instead of
   // spending a guaranteed 401 round-trip.
   const token = await getValidAccessToken().catch((error: unknown) => {

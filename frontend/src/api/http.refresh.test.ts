@@ -780,3 +780,167 @@ describe('a refusal after another tab stored a session of the same user', () => 
     expect(useAuthStore.getState().sessionExpired).toBe(false);
   });
 });
+
+describe('an accepted refresh while the same user signed in again', () => {
+  const P9 = { refreshToken: 'T9', secret: 'p'.repeat(43) };
+
+  /**
+   * The send for T0 is accepted after `signIn` ran: another tab stored T9 (the `storage` event
+   * has arrived or not), or this tab signed in itself. `second` answers the send that follows.
+   */
+  function serveAcceptedThenSignedIn(
+    signIn: () => void,
+    second: (body: RefreshBody) => Response | Promise<Response> = () =>
+      HttpResponse.json(tokens('acc-2', 'ref-2')),
+  ) {
+    const bodies: RefreshBody[] = [];
+    server.use(
+      mock.post(`${API}/auth/refresh`, async ({ request }) => {
+        const body = (await request.json()) as RefreshBody;
+        bodies.push(body);
+        if (bodies.length === 1) {
+          signIn();
+          return HttpResponse.json(tokens('acc-new', 'ref-new'));
+        }
+        return second(body);
+      }),
+    );
+    return bodies;
+  }
+
+  const fromOtherTab = (eventArrived: boolean) => () => {
+    storeFromOtherTab('T9', doctor, P9);
+    if (eventArrived)
+      handleAuthStorageEvent(new StorageEvent('storage', { key: AUTH_STORAGE_KEY }));
+  };
+
+  const storedToken = () =>
+    (
+      JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) ?? '{}') as {
+        state: { refreshToken: string };
+      }
+    ).state.refreshToken;
+
+  describe.each([
+    ['the event has arrived', true],
+    ['the event has not arrived', false],
+  ])('with Web Locks, when %s', (_name, eventArrived) => {
+    it('gives the reply back, refreshes the stored token once, and resolves', async () => {
+      installLocks();
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      const givenBack = serveLogout();
+      const bodies = serveAcceptedThenSignedIn(fromOtherTab(eventArrived));
+
+      await expect(refreshAccessToken()).resolves.toBe('acc-2');
+
+      expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
+      expect(bodies[1]?.recoverySecret).toBe(P9.secret);
+      await expect.poll(() => givenBack).toEqual([{ refreshToken: 'ref-new' }]);
+      expect(storedToken()).toBe('ref-2');
+      expect(useAuthStore.getState().refreshToken).toBe('ref-2');
+    });
+  });
+
+  it('does the same when this tab signed in again itself', async () => {
+    installLocks();
+    useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+    const givenBack = serveLogout();
+    const bodies = serveAcceptedThenSignedIn(() => {
+      useAuthStore.getState().clear();
+      useAuthStore.getState().setSession(tokens('acc-b', 'B1'));
+    });
+
+    await expect(refreshAccessToken()).resolves.toBe('acc-2');
+
+    expect(sentTokens(bodies)).toEqual(['T0', 'B1']);
+    await expect.poll(() => givenBack).toEqual([{ refreshToken: 'ref-new' }]);
+    expect(storedToken()).toBe('ref-2');
+  });
+
+  describe.each([
+    ['the event has arrived', true],
+    ['the event has not arrived', false],
+  ])('without Web Locks, when %s', (_name, eventArrived) => {
+    it('stores the reply and gives nothing back', async () => {
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      const givenBack = serveLogout();
+      const bodies = serveAcceptedThenSignedIn(fromOtherTab(eventArrived));
+
+      await expect(refreshAccessToken()).resolves.toBe('acc-new');
+
+      expect(sentTokens(bodies)).toEqual(['T0']);
+      expect(useAuthStore.getState().refreshToken).toBe('ref-new');
+      expect(storedToken()).toBe('ref-new');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(givenBack).toEqual([]);
+    });
+  });
+
+  describe('the second refresh', () => {
+    it.each([401, 400])('ends the session after two sends when it gets a %i', async (status) => {
+      installLocks();
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      serveLogout();
+      const bodies = serveAcceptedThenSignedIn(fromOtherTab(false), () =>
+        HttpResponse.json({ title: 'Refused', status }, { status }),
+      );
+
+      await expect(refreshAccessToken()).rejects.toBeInstanceOf(SessionExpiredError);
+
+      expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
+      expect(useAuthStore.getState().sessionExpired).toBe(true);
+    });
+
+    it.each([
+      ['no answer', () => HttpResponse.error()],
+      ['a 503', () => HttpResponse.json({ title: 'Down', status: 503 }, { status: 503 })],
+    ])('keeps the stored session when it gets %s', async (_case, answer) => {
+      installLocks();
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      serveLogout();
+      serveAcceptedThenSignedIn(fromOtherTab(false), answer);
+
+      const error: unknown = await refreshAccessToken().catch((e: unknown) => e);
+
+      expect(error).not.toBeInstanceOf(SessionExpiredError);
+      expect(useAuthStore.getState().refreshToken).toBe('T9');
+      expect(useAuthStore.getState().sessionExpired).toBe(false);
+      expect(storedToken()).toBe('T9');
+    });
+
+    it.each([
+      ['fails', () => HttpResponse.error()],
+      ['never answers', () => delay('infinite')],
+    ])('does not wait for the hand-back, which %s', async (_case, answer) => {
+      installLocks();
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      server.use(mock.post(`${API}/auth/logout`, answer));
+      const bodies = serveAcceptedThenSignedIn(fromOtherTab(false));
+
+      await expect(refreshAccessToken()).resolves.toBe('acc-2');
+
+      expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
+    });
+
+    it('gives both replies back, takes up a third session and sends no third refresh', async () => {
+      installLocks();
+      useAuthStore.getState().setSession(tokens('acc-0', 'T0'));
+      const givenBack = serveLogout();
+      const bodies = serveAcceptedThenSignedIn(fromOtherTab(false), () => {
+        storeFromOtherTab('T10', doctor, { refreshToken: 'T10', secret: 'q'.repeat(43) });
+        return HttpResponse.json(tokens('acc-2', 'ref-2'));
+      });
+
+      await expect(refreshAccessToken()).resolves.toBe('acc-2');
+
+      expect(sentTokens(bodies)).toEqual(['T0', 'T9']);
+      await expect
+        .poll(() => givenBack)
+        .toEqual([{ refreshToken: 'ref-new' }, { refreshToken: 'ref-2' }]);
+      expect(storedToken()).toBe('T10');
+      const s = useAuthStore.getState();
+      expect(s.refreshToken).toBe('T10');
+      expect(s.accessToken).toBeNull();
+    });
+  });
+});

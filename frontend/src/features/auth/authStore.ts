@@ -265,7 +265,7 @@ export function storedVersus(session: RefusedSession): StoredVersus {
  * user and pending record come from storage and are not written back. The access token in memory
  * belongs to the session that was refused, so it is dropped, unless this tab signed in itself.
  */
-function takeUpStoredSession(accessAtSend: string | null | undefined): void {
+export function takeUpStoredSession(accessAtSend: string | null | undefined): void {
   const stored = readStoredSession();
   if (!stored) return;
   const memory = useAuthStore.getState();
