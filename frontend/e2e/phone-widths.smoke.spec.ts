@@ -643,7 +643,8 @@ test('log out saves the text typed a moment ago before it signs out', async ({ p
   await page.getByRole('button', { name: 'Log out', exact: true }).click();
 
   await expect(page).toHaveURL(/\/login/);
-  expect(seen).toEqual(['save: Typed just now.', 'logout']);
+  // The page changes at once; the log-out request may be seen a moment later.
+  await expect.poll(() => seen).toEqual(['save: Typed just now.', 'logout']);
 });
 
 const GB = 1024 ** 3;
