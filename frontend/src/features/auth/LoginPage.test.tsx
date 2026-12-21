@@ -71,7 +71,7 @@ describe('LoginPage', () => {
 
   it('explains why the user is back on the login page after the session expired', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
-    useAuthStore.getState().expire();
+    useAuthStore.getState().expire({ refreshToken: 'ref', userId: tokens('acc', 'ref').user.id });
 
     renderWithProviders(<LoginPage />, { route: '/login' });
     expect(screen.getByText('Your session has expired, please sign in again.')).toBeInTheDocument();
@@ -268,8 +268,9 @@ describe('LoginPage', () => {
 
   it('says the password was changed when the session ended with the change', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
-    useAuthStore.getState().expire();
-    useAuthStore.getState().signOutAfterPasswordChange();
+    const session = { refreshToken: 'ref', userId: tokens('acc', 'ref').user.id };
+    useAuthStore.getState().expire(session);
+    useAuthStore.getState().signOutAfterPasswordChange(session);
 
     renderWithProviders(<LoginPage />, { route: '/login' });
     expect(
