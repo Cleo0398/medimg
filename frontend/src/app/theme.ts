@@ -88,3 +88,27 @@ export const theme: ThemeConfig = {
     Select: { colorBorder: '#7f8f9c' },
   },
 };
+
+/**
+ * System fonts that draw each CJK language, tried after the Latin fonts so digits and Latin text
+ * keep their shape. No web font: the browser picks from what the machine has.
+ */
+const CJK_FONTS: Readonly<Record<string, string>> = {
+  ja: "'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Yu Gothic', Meiryo, 'Noto Sans CJK JP', 'Noto Sans JP', 'IPAexGothic', 'IPAGothic'",
+  ko: "'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Noto Sans KR', 'NanumGothic'",
+};
+
+const LATIN_FONTS = theme.token?.fontFamily ?? '';
+
+/** The theme for a language: the same tokens, with the font stack that language needs. */
+export function themeFor(language: string): ThemeConfig {
+  const cjk = Object.hasOwn(CJK_FONTS, language) ? CJK_FONTS[language] : undefined;
+  if (!cjk) return theme;
+  // The base list ends in the generic family, which has to stay last.
+  const families = LATIN_FONTS.split(', ');
+  const generic = families.pop() ?? 'sans-serif';
+  return {
+    ...theme,
+    token: { ...theme.token, fontFamily: [...families, cjk, generic].join(', ') },
+  };
+}

@@ -1,9 +1,10 @@
 /**
  * Real-browser check that a finding label is never broken inside a word at desktop and tablet
- * widths, in both languages (production build, mocked API and storage). A label wraps between
+ * widths, in all four languages (production build, mocked API and storage). A label wraps between
  * words only, and none of the 18 chest X-ray names is cut by the ellipsis.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { isCjk, LANGS, type Lang } from './fixtures/languages';
 import { syntheticChestXray } from './fixtures/png';
 
 const PATIENT_ID = '61616161-6161-4161-8161-616161616161';
@@ -45,7 +46,6 @@ const VIEWPORTS = [
 ];
 
 type Json = Record<string, unknown>;
-type Lang = 'en' | 'vi';
 
 const finding = (id: string, label: string, confidence: number): Json => ({
   id,
@@ -224,8 +224,12 @@ function wrapValues(page: Page, selector: string): Promise<string[]> {
 const noSidewaysScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
-for (const lang of ['vi', 'en'] as const) {
-  for (const viewport of VIEWPORTS) {
+for (const lang of LANGS) {
+  /** Korean keeps its words whole by `keep-all`; every other language breaks words by `normal`. */
+  const wrap = lang === 'ko' ? 'normal keep-all' : 'normal normal';
+  for (const viewport of isCjk(lang)
+    ? VIEWPORTS.filter(({ width }) => width === 1280 || width === 768)
+    : VIEWPORTS) {
     const where = `${viewport.width}x${viewport.height}, ${lang}`;
 
     test(`no finding label is broken inside a word or cut (${where})`, async ({ page }) => {
@@ -249,9 +253,7 @@ for (const lang of ['vi', 'en'] as const) {
       expect(bars).toHaveLength(LABELS.length);
       expect(Math.min(...bars)).toBeGreaterThanOrEqual(32);
       // Neither the cell nor the label (AntD Typography sets its own) may allow a break inside a word.
-      expect(await wrapValues(page, '.findings__label-col .finding-label')).toEqual([
-        'normal normal',
-      ]);
+      expect(await wrapValues(page, '.findings__label-col .finding-label')).toEqual([wrap]);
       expect(await noSidewaysScroll(page)).toBe(true);
     });
 
@@ -263,8 +265,10 @@ for (const lang of ['vi', 'en'] as const) {
       await page.goto(`/cases/${PATIENT_ID}`);
 
       await expect(page.locator('.jobs__top-col').nth(1)).toBeVisible();
-      expect(await brokenWords(page, '.jobs__top-col')).toEqual([]);
-      expect(await wrapValues(page, 'td.jobs__top-col')).toEqual(['normal normal']);
+      // The Japanese heading is written without spaces and may wrap between any two characters.
+      const cells = lang === 'ja' ? 'td.jobs__top-col' : '.jobs__top-col';
+      expect(await brokenWords(page, cells)).toEqual([]);
+      expect(await wrapValues(page, 'td.jobs__top-col')).toEqual([wrap]);
       expect(await noSidewaysScroll(page)).toBe(true);
     });
   }

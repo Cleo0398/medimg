@@ -53,6 +53,98 @@ describe('a key missing from ja or ko', () => {
   });
 });
 
+describe('choosing a language while another is loading', () => {
+  afterEach(() => {
+    forgetLoadedLanguages();
+    localStorage.removeItem('medimg.lang');
+  });
+
+  function held(language: 'ja' | 'ko') {
+    let release: () => void = () => undefined;
+    let fail: () => void = () => undefined;
+    const gate = new Promise<void>((resolve, reject) => {
+      release = resolve;
+      fail = () => reject(new Error('offline'));
+    });
+    const loader = createLanguageLoader({
+      [language]: async () => {
+        await gate;
+        return { messages: BUNDLES[language], antd: enUS, dayjsLocale: 'en' };
+      },
+    });
+    return { loader, release, fail };
+  }
+
+  it('keeps the latest choice when the earlier load finishes last', async () => {
+    const { loader, release } = held('ja');
+    const handle = createI18n({ supported: ['vi', 'en', 'ja'], language: 'vi', loader });
+    await handle.ready;
+
+    const first = handle.setLanguage('ja');
+    await handle.setLanguage('en');
+    release();
+    await first;
+
+    expect(handle.instance.language).toBe('en');
+    expect(localStorage.getItem('medimg.lang')).toBe('en');
+  });
+
+  it('does not report a superseded load that fails', async () => {
+    const { loader, fail } = held('ja');
+    const handle = createI18n({ supported: ['vi', 'en', 'ja'], language: 'vi', loader });
+    await handle.ready;
+
+    const first = handle.setLanguage('ja');
+    await handle.setLanguage('en');
+    fail();
+
+    await expect(first).resolves.toBeUndefined();
+    expect(handle.instance.language).toBe('en');
+  });
+
+  it('still reports a failed load that is the latest choice', async () => {
+    const { loader, fail } = held('ja');
+    const handle = createI18n({ supported: ['vi', 'en', 'ja'], language: 'en', loader });
+    await handle.ready;
+
+    const only = handle.setLanguage('ja');
+    fail();
+
+    await expect(only).rejects.toThrow('offline');
+    expect(handle.instance.language).toBe('en');
+  });
+});
+
+describe('a stored language that cannot be loaded', () => {
+  afterEach(() => {
+    forgetLoadedLanguages();
+    localStorage.removeItem('medimg.lang');
+  });
+
+  const unreachable = () =>
+    createLanguageLoader({ ja: () => Promise.reject(new Error('offline')) });
+
+  it('opens the page in Vietnamese and keeps the stored choice', async () => {
+    localStorage.setItem('medimg.lang', 'ja');
+    const handle = createI18n({ supported: ['vi', 'en', 'ja'], loader: unreachable() });
+    await handle.ready;
+
+    expect(handle.instance.language).toBe('vi');
+    expect(document.documentElement.lang).toBe('vi');
+    expect(localStorage.getItem('medimg.lang')).toBe('ja');
+  });
+
+  it('gives way to a later explicit choice', async () => {
+    localStorage.setItem('medimg.lang', 'ja');
+    const handle = createI18n({ supported: ['vi', 'en', 'ja'], loader: unreachable() });
+    await handle.ready;
+
+    await handle.setLanguage('en');
+
+    expect(localStorage.getItem('medimg.lang')).toBe('en');
+  });
+});
+
 describe('message bundles', () => {
   it('has a bundle for every supported language', () => {
     expect(Object.keys(BUNDLES).sort()).toEqual([...SUPPORTED_LANGUAGES].sort());

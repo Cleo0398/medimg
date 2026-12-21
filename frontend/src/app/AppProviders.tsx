@@ -1,12 +1,12 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { App as AntApp, ConfigProvider } from 'antd';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '@/features/auth/authStore';
 import { antdLocaleFor } from '@/i18n/loadLanguage';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { createQueryClient } from './queryClient';
-import { theme } from './theme';
+import { themeFor } from './theme';
 
 interface AppProvidersProps {
   children: ReactNode;
@@ -17,6 +17,7 @@ interface AppProvidersProps {
 export function AppProviders({ children, queryClient }: AppProvidersProps) {
   const [client] = useState(() => queryClient ?? createQueryClient());
   const { i18n } = useTranslation();
+  const theme = useMemo(() => themeFor(i18n.language), [i18n.language]);
 
   // Drop cached server data whenever the session ends (logout or failed refresh).
   useEffect(

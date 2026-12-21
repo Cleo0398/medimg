@@ -199,7 +199,7 @@ export const ja: Messages = {
     newCase: '新規症例',
     empty: '症例はまだありません',
     noMatch: '検索に一致する症例はありません',
-    noStudies: '検査はまだありません',
+    noStudies: '検査なし',
     noAiRun: 'AI実行はまだありません',
     clearSearch: '検索をクリア',
     trySamples: 'サンプル症例を試す',
@@ -689,6 +689,7 @@ export const ja: Messages = {
       vi: 'Tiếng Việt',
       en: 'English',
     },
+    languageNote: 'レポートは英語またはベトナム語で作成されます。',
     create: {
       title: '新規レポート',
       intro:

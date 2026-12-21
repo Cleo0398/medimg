@@ -32,6 +32,12 @@ Sample gallery: ready-made public cases to open without uploading anything.
 
 Images: NIH Clinical Center (ChestX-ray14) and the TotalSegmentator dataset (CC BY 4.0, Wasserthal et al., 2023), shown with MedImg's own AI results and renderings.
 
+## Languages
+
+The interface is available in Tiếng Việt (the default), English, 日本語 and 한국어, chosen from a list in the header and on the sign-in page. Reports are written in Vietnamese or English.
+
+The Japanese and Korean translations have not been reviewed by a native speaker. Corrections are welcome.
+
 ## Status
 
 | Slice | Scope | State |

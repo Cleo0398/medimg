@@ -8,7 +8,8 @@ import { useAuthStore } from '@/features/auth/authStore';
 import { useWorkspaceStore } from '@/features/layout/workspaceStore';
 import { createFakeBackends, type FakeMprEngine } from '@/test/fakeVolumeBackends';
 import { ctStudy, SEG_JOB_ID, SEG_LABELS, segModel, segPrediction, tokens } from '@/test/fixtures';
-import i18n from '@/i18n';
+import i18n, { setLanguage } from '@/i18n';
+import { ANATOMY } from '@/i18n/glossary';
 import { renderWithProviders } from '@/test/render';
 import { stubToolbarSize } from '@/test/toolbarSize';
 import { API, server } from '@/test/server';
@@ -329,6 +330,31 @@ describe('VolumeStudyView readouts and pane names', () => {
       expect(chip?.querySelector('.mpr-view__label-short')).toHaveTextContent(short);
     }
   });
+
+  it.each(['ja', 'ko'] as const)(
+    'names the planes in %s as the glossary does, with the English name in brackets',
+    async (language) => {
+      await setLanguage(language);
+      serve();
+      await renderVolumeViewer();
+
+      for (const orientation of ['axial', 'coronal', 'sagittal'] as const) {
+        const term = (key: string) =>
+          ANATOMY.find((entry) => entry.key === `viewer.mpr.${key}.${orientation}`)?.[language];
+        const chip = screen
+          .getByTestId(`mpr-${orientation}`)
+          .closest('.mpr-view__cell')
+          ?.querySelector('.mpr-view__label');
+        expect(term('views'), orientation).toMatch(/\(/);
+        expect(chip?.querySelector('.mpr-view__label-long')).toHaveTextContent(
+          term('views') ?? 'missing',
+        );
+        expect(chip?.querySelector('.mpr-view__label-short')).toHaveTextContent(
+          term('viewsShort') ?? 'missing',
+        );
+      }
+    },
+  );
 
   it('keeps the plane term first in the short Vietnamese names', async () => {
     await i18n.changeLanguage('vi');

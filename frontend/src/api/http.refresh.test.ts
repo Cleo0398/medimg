@@ -744,6 +744,13 @@ describe('the list of unconfirmed secrets', () => {
       expect(english).toBeInstanceOf(RefreshDeferredError);
       expect((english as Error).message).toBe(enMessages.auth.refreshDeferred);
       expect((vietnamese as Error).message).toBe(viMessages.auth.refreshDeferred);
+      // The wait can be as long as 30 s, so the line does not promise a few seconds.
+      expect(enMessages.auth.refreshDeferred).toBe(
+        'Cannot reach the server yet. Please try again in a moment.',
+      );
+      expect(viMessages.auth.refreshDeferred).toBe(
+        'Chưa kết nối lại được máy chủ. Vui lòng thử lại sau giây lát.',
+      );
       expect(useAuthStore.getState().refreshToken).toBe('T0');
       expect(useAuthStore.getState().sessionExpired).toBe(false);
     });

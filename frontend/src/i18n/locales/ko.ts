@@ -683,6 +683,7 @@ export const ko: Messages = {
       vi: 'Tiếng Việt',
       en: 'English',
     },
+    languageNote: '보고서는 영어 또는 베트남어로 작성됩니다.',
     create: {
       title: '새 보고서',
       intro:

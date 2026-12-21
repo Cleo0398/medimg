@@ -1,9 +1,11 @@
 import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
-import i18n from '@/i18n';
+import { afterEach, describe, expect, it } from 'vitest';
+import i18n, { setLanguage } from '@/i18n';
+import { SAFETY_TEXTS } from '@/i18n/glossary';
 import { researcher, tokens } from '@/test/fixtures';
+import { chooseLanguage } from '@/test/language';
 import { LocationProbe, renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import { useAuthStore } from './authStore';
@@ -257,7 +259,7 @@ describe('LoginPage', () => {
     expect(link).toHaveFocus();
 
     try {
-      await user.click(screen.getByText('VI'));
+      await chooseLanguage(user, 'Tiếng Việt');
       expect(
         screen.getByRole('link', { name: 'Giới thiệu MedImg: mô hình và dữ liệu' }),
       ).toHaveAttribute('href', '/about');
@@ -300,4 +302,24 @@ describe('LoginPage', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('/dashboard');
     expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
   });
+});
+
+describe('the notice on the sign-in page', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it.each(['ja', 'ko'] as const)(
+    'is the agreed short sentence in %s, word for word',
+    async (language) => {
+      const short = SAFETY_TEXTS.find((entry) => entry.key === 'banner.demo');
+      await setLanguage(language);
+      renderWithProviders(<LoginPage />, { route: '/login' });
+
+      expect(screen.getByText(short?.[language] ?? '')).toBeInTheDocument();
+      expect(
+        screen.getByRole('combobox', { name: language === 'ja' ? '言語' : '언어' }),
+      ).toBeInTheDocument();
+    },
+  );
 });

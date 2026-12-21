@@ -81,3 +81,55 @@ describe('text that has little room', () => {
     }
   }
 });
+
+/**
+ * The tile that stands for a case with no study: 64 px square, a 1 px border, 2 px padding, the
+ * icon 20 px high and a 2 px gap above the text, set at 12 px on an 18 px line (`.case-thumb`,
+ * `.case-thumb--empty` and `.case-thumb--no-study` in `global.css`).
+ */
+const TILE = { inner: 64 - 2 * 1 - 2 * 2, icon: 20, gap: 2, font: 12, line: 18 };
+
+/** Lines a text takes in a box `em` wide: Japanese breaks anywhere, Korean at spaces only. */
+function linesNeeded(text: string, em: number, breaksAnywhere: boolean): number {
+  const words = breaksAnywhere ? Array.from(text, (char) => char) : text.split(' ');
+  const space = breaksAnywhere ? 0 : 0.28;
+  let lines = 1;
+  let used = 0;
+  for (const word of words) {
+    const width = widthInEm(word);
+    if (used > 0 && used + space + width > em) {
+      lines += 1;
+      used = 0;
+    }
+    if (used > 0) used += space;
+    used += width;
+    if (used > em) {
+      lines += Math.ceil(used / em) - 1;
+      used = used % em;
+    }
+  }
+  return lines;
+}
+
+describe('the tile of a case with no study', () => {
+  const room = {
+    em: TILE.inner / TILE.font,
+    lines: Math.floor((TILE.inner - TILE.icon - TILE.gap) / TILE.line),
+  };
+
+  it('has room for two lines of four characters', () => {
+    expect(room.lines).toBe(2);
+    expect(Math.floor(room.em)).toBe(4);
+  });
+
+  for (const language of ['ja', 'ko'] as const) {
+    it(`shows the ${language} text whole`, () => {
+      const text = flatten(BUNDLES[language]).find(([key]) => key === 'cases.noStudies')?.[1] ?? '';
+      expect(text).not.toBe('');
+      if (language === 'ko') {
+        for (const word of text.split(' ')) expect(widthInEm(word)).toBeLessThanOrEqual(room.em);
+      }
+      expect(linesNeeded(text, room.em, language === 'ja')).toBeLessThanOrEqual(room.lines);
+    });
+  }
+});
