@@ -6,7 +6,7 @@ import { defineConfig, devices } from '@playwright/test';
  * only in its own CI workflow, never with `npm run e2e` or `npm run e2e:stack`.
  *
  * Needs `E2E_DEMO_PASSWORD` (the demo users' password), `TOUR_OUT` (an absolute folder) and
- * `TOUR_REVIEW_OUT` (an absolute folder for the Vietnamese review screens, kept apart from the
+ * `TOUR_REVIEW_OUT` (an absolute folder for the review screens, kept apart from the
  * README set);
  * `E2E_BASE_URL` points at the web container (default http://localhost:8088).
  *

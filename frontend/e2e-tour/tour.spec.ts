@@ -19,6 +19,8 @@ import {
   upload,
   watchForErrors,
 } from '../e2e-stack/support';
+import { ja } from '../src/i18n/locales/ja';
+import { ko } from '../src/i18n/locales/ko';
 import { canvasHasContent, outDir, reviewDir, shot, tourPassword } from './shots';
 
 /** Case codes made by `tools/seed_samples.py` from the sample folders. */
@@ -505,3 +507,73 @@ test('vi cases list with no cases at all', async ({ browser }) => {
     await context.close();
   }
 });
+
+/** The Japanese and Korean texts the review pictures need, from the files the app itself reads. */
+const CJK_REVIEW = [
+  { code: 'ja', locale: 'ja-JP', words: ja },
+  { code: 'ko', locale: 'ko-KR', words: ko },
+] as const;
+
+for (const { code, locale, words } of CJK_REVIEW) {
+  test(`${code} cases list, X-ray viewer and CT MPR`, async ({ browser }) => {
+    test.setTimeout(300_000);
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+      locale,
+      timezoneId: 'Asia/Ho_Chi_Minh',
+      colorScheme: 'light',
+      reducedMotion: 'reduce',
+    });
+    await context.addInitScript((lang) => localStorage.setItem('medimg.lang', lang), code);
+    const page = await context.newPage();
+    const problems = watchForErrors(page);
+    try {
+      reviewDir();
+      await page.goto('/login');
+      await page.getByLabel(words.auth.username, { exact: true }).fill('doctor');
+      await page.getByLabel(words.auth.password, { exact: true }).fill(tourPassword());
+      await page.getByRole('button', { name: words.auth.submit }).click();
+      await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 });
+      await expect(page.locator('html')).toHaveAttribute('lang', code);
+
+      // The cases list; the Korean one is also shot stacked, at 320.
+      await page.goto('/cases');
+      await expect(page.getByRole('link', { name: XRAY_CODE })).toBeVisible({ timeout: 30_000 });
+      await shot(page, `${code}-cases-1440`, problems, {}, reviewDir);
+      if (code === 'ko') {
+        await page.setViewportSize({ width: 320, height: 720 });
+        await page.goto('/cases');
+        await expect(page.getByRole('link', { name: XRAY_CODE })).toBeVisible({ timeout: 30_000 });
+        await shot(page, 'ko-cases-320', problems, { fullPage: true }, reviewDir);
+        await page.setViewportSize({ width: 1440, height: 900 });
+      }
+
+      // The X-ray sample with its finished run: the findings table and the AI panel.
+      await openSampleByCode(page, XRAY_CODE);
+      await expect(page.getByTestId('viewer-loading')).toBeHidden({ timeout: 60_000 });
+      await expect(page.locator('.findings__label-col .finding-label').first()).toBeVisible({
+        timeout: 60_000,
+      });
+      await shot(page, `${code}-xray-viewer-1440`, problems, {}, reviewDir);
+
+      // The CT sample in the MPR, with the crosshair on the liver.
+      await openSampleByCode(page, CT_CODE);
+      await expect(page.getByTestId('structure-controls')).toBeVisible({ timeout: 120_000 });
+      for (const view of ['axial', 'coronal', 'sagittal']) {
+        await expect(page.getByTestId(`mpr-${view}`)).toBeVisible();
+      }
+      await page
+        .getByTestId('structure-liver')
+        .locator('.structure-row__main button')
+        .last()
+        .click();
+      await expect(page.getByTestId('mpr-crosshair')).toBeVisible();
+      await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
+      await shot(page, `${code}-ct-mpr-1440`, problems, {}, reviewDir);
+      expect(problems).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}
