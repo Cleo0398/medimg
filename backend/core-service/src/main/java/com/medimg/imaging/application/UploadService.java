@@ -27,6 +27,7 @@ import com.medimg.imaging.application.ImagingDtos.MultipartUpload;
 import com.medimg.imaging.application.ImagingDtos.PartUrl;
 import com.medimg.imaging.application.ImagingDtos.PresignedFile;
 import com.medimg.imaging.application.ImagingDtos.UploadDto;
+import com.medimg.imaging.domain.UploadFailureReason;
 import com.medimg.imaging.domain.UploadFile;
 import com.medimg.imaging.domain.UploadSession;
 import com.medimg.imaging.infrastructure.UploadSessionRepository;
@@ -55,6 +56,7 @@ public class UploadService {
 
     private static final Logger log = LoggerFactory.getLogger(UploadService.class);
 
+    static final String EMPTY_ZIP = "The ZIP archive is empty";
     static final String PARTS_REJECTED = "The storage rejected the uploaded parts, please upload the file again";
 
     /** Fired after the complete() transaction of a 2D image commits; {@link UploadProcessor} picks it up. */
@@ -155,8 +157,11 @@ public class UploadService {
         requireStored(file);
         FileType detected = FileTypeDetector.detect(storage.getFirstBytes(file.getStorageKey(), FileTypeDetector.HEAD_BYTES));
         UploadKind kind = UploadKind.of(file.getName(), file.getContentType()).orElseThrow();
-        if (!kind.matches(detected)) {
-            session.markFailed(kind.mismatchMessage(), now);
+        if (kind == UploadKind.ZIP && detected == FileType.EMPTY_ZIP) {
+            session.markFailed(EMPTY_ZIP, UploadFailureReason.NO_IMAGES, Map.of(), now);
+            rawUploads.deleteAfterCommit(file.getStorageKey());
+        } else if (!kind.matches(detected)) {
+            session.markFailed(kind.mismatchMessage(), UploadFailureReason.WRONG_CONTENT, Map.of(), now);
             rawUploads.deleteAfterCommit(file.getStorageKey());
         } else if (kind.ingestInput().isPresent()) {
             session.markUploadedForIngest(kind.ingestInput().get(), now);

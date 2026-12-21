@@ -215,6 +215,47 @@ class UploadServiceTest {
     }
 
     @Test
+    void contentThatDoesNotMatchItsDeclarationHasAReason() {
+        UploadSession upload = stored("ct.nii", "application/octet-stream", "plain text".getBytes(StandardCharsets.UTF_8));
+
+        UploadDto dto = service.complete(upload.getId(), List.of());
+
+        assertThat(dto.errorReason()).isEqualTo(new ErrorReason("WRONG_CONTENT", Map.of()));
+    }
+
+    @Test
+    void anEmptyZipHasNoImages() {
+        byte[] emptyZip = new byte[22];
+        emptyZip[0] = 'P';
+        emptyZip[1] = 'K';
+        emptyZip[2] = 5;
+        emptyZip[3] = 6;
+        UploadSession upload = stored("ct.zip", "application/zip", emptyZip);
+
+        UploadDto dto = service.complete(upload.getId(), List.of());
+
+        assertThat(dto.status()).isEqualTo("FAILED");
+        assertThat(dto.errorReason()).isEqualTo(new ErrorReason("NO_IMAGES", Map.of()));
+        assertThat(dto.error()).isNotBlank();
+        verify(rawUploads).deleteAfterCommit(upload.getFiles().getFirst().getStorageKey());
+        verifyNoInteractions(ingest, events);
+    }
+
+    @Test
+    void anEmptyZipSentAsAnotherKindOfFileIsWrongContent() {
+        byte[] emptyZip = new byte[22];
+        emptyZip[0] = 'P';
+        emptyZip[1] = 'K';
+        emptyZip[2] = 5;
+        emptyZip[3] = 6;
+        UploadSession upload = stored("cxr.dcm", "application/dicom", emptyZip);
+
+        UploadDto dto = service.complete(upload.getId(), List.of());
+
+        assertThat(dto.errorReason()).isEqualTo(new ErrorReason("WRONG_CONTENT", Map.of()));
+    }
+
+    @Test
     void refusedPartsHaveNoReason() {
         UploadSession upload = storedInParts(1);
         UploadFile file = upload.getFiles().getFirst();
