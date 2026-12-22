@@ -30,6 +30,8 @@ export interface Seen {
   puts: Array<{ body: UpdateReportRequest; auth: string | null }>;
   /** The requests of the draft and the sign-out, in the order they reached the server. */
   events: string[];
+  /** How many times the report was read again, not counting the sign-out. */
+  reads: number;
 }
 
 export const TITLE = 'Your latest changes to the draft are not saved yet';
@@ -53,7 +55,7 @@ export function serveApp({
   others = [],
 }: Options = {}): Seen {
   let current = initial;
-  const seen: Seen = { puts: [], events: [] };
+  const seen: Seen = { puts: [], events: [], reads: 0 };
   server.use(
     mock.get(`${API}/studies/${study.id}`, () => HttpResponse.json(study)),
     mock.get(`${API}/patients/${patient.id}`, () => HttpResponse.json(patient)),
@@ -69,9 +71,10 @@ export function serveApp({
         })),
       ),
     ),
-    mock.get(`${API}/reports/:id`, ({ params }) =>
-      HttpResponse.json(others.find((r) => r.id === params.id) ?? current),
-    ),
+    mock.get(`${API}/reports/:id`, ({ params }) => {
+      seen.reads += 1;
+      return HttpResponse.json(others.find((r) => r.id === params.id) ?? current);
+    }),
     mock.put(`${API}/reports/:id`, async ({ request }) => {
       const body = (await request.json()) as UpdateReportRequest;
       const index = seen.puts.length;

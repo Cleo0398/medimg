@@ -91,7 +91,7 @@ export function KeyImagesEditor({
             <li key={k.id} className="key-image" data-testid={`key-image-${i}`}>
               <KeyImagePicture image={k} index={i} />
               <CaptionInput
-                key={`${k.id}:${k.caption ?? ''}`}
+                key={k.id}
                 initial={k.caption ?? ''}
                 label={t('reports.keyImages.captionOf', { n: i + 1 })}
                 onSave={(text) => onChange(keyImageItems(ids, { id: k.id, caption: text }))}
@@ -176,6 +176,17 @@ function CaptionInput({
   const commit = () => {
     void save();
   };
+  // The report's caption changed (a save came back, or a refused change was put back): take it
+  // over only while nothing typed here is waiting, so that typing and the focus are not lost.
+  const lastInitial = useRef(initial);
+  useEffect(() => {
+    if (lastInitial.current === initial) return;
+    lastInitial.current = initial;
+    if (latest.current.text.trim() === saved.current && pending.current === null) {
+      saved.current = initial;
+      setText(initial);
+    }
+  }, [initial]);
   // A caption not yet left with Enter or a click elsewhere is work a page change must save.
   const saveRef = useRef(save);
   useEffect(() => {

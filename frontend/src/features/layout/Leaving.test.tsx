@@ -312,15 +312,19 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('asks on the browser Back when its save is refused', async () => {
       const user = userEvent.setup();
-      serveApp({ initial: report({ keyImages: [image] }), otherwise: 500 });
+      const seen = serveApp({ initial: report({ keyImages: [image] }), otherwise: 500 });
       const { router } = openApp({ earlierPage: true });
       const caption = await screen.findByLabelText('Caption of key image 1');
       await user.clear(caption);
       await user.type(caption, 'Half a capt');
 
+      const readsBefore = seen.reads;
       await act(() => router.navigate(-1));
 
       expect(await screen.findByText(TITLE)).toBeInTheDocument();
+      // The refused change is put back by reading the report again; the field keeps its text.
+      await waitFor(() => expect(seen.reads).toBeGreaterThan(readsBefore));
+      await settle();
       expect(router.state.location.pathname).toMatch(/\/report$/);
       expect(screen.getByLabelText('Caption of key image 1')).toHaveValue('Half a capt');
     });

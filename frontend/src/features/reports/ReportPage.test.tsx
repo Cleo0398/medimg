@@ -29,7 +29,7 @@ import {
 } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
-import { saveUnsavedWork } from '@/features/auth/unsavedWork';
+import { hasBlockingWork, saveUnsavedWork } from '@/features/auth/unsavedWork';
 import ReportPage from './ReportPage';
 import { findModal } from '@/test/modal';
 
@@ -611,18 +611,22 @@ describe('ReportPage', () => {
         ],
         { holdFirstSave: hold.opened },
       );
-      open();
-      const caption = await screen.findByLabelText('Caption of key image 1');
-      await user.clear(caption);
-      await user.type(caption, 'A{Enter}');
-      await waitFor(() => expect(calls.updated).toHaveLength(1));
+      try {
+        open();
+        const caption = await screen.findByLabelText('Caption of key image 1');
+        await user.clear(caption);
+        await user.type(caption, 'A{Enter}');
+        await waitFor(() => expect(calls.updated).toHaveLength(1));
 
-      const again = screen.getByLabelText('Caption of key image 1');
-      await user.type(again, 'B{Enter}');
-      hold.open();
+        const again = screen.getByLabelText('Caption of key image 1');
+        await user.type(again, 'B{Enter}');
+        hold.open();
 
-      await waitFor(() => expect(calls.updated).toHaveLength(2));
-      expect(calls.updated[1]?.keyImages).toEqual([{ id: 'k1', caption: 'AB' }]);
+        await waitFor(() => expect(calls.updated).toHaveLength(2));
+        expect(calls.updated[1]?.keyImages).toEqual([{ id: 'k1', caption: 'AB' }]);
+      } finally {
+        hold.open();
+      }
     });
 
     it('sends a caption once when it is committed and saved by a page change together', async () => {
@@ -638,17 +642,76 @@ describe('ReportPage', () => {
         ],
         { holdFirstSave: hold.opened },
       );
+      try {
+        open();
+        const caption = await screen.findByLabelText('Caption of key image 1');
+        await user.clear(caption);
+        await user.type(caption, 'Once{Enter}');
+        await waitFor(() => expect(calls.updated).toHaveLength(1));
+        const saving = saveUnsavedWork();
+        hold.open();
+        await saving;
+
+        await waitFor(() => expect(calls.updateAnswered).toBe(1));
+        expect(calls.updated).toHaveLength(1);
+      } finally {
+        hold.open();
+      }
+    });
+
+    it('keeps a caption whose save was refused, and counts it as unsaved, after the re-read', async () => {
+      const user = userEvent.setup();
+      const kept = report({
+        keyImages: [
+          { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/medimg/k1.png' },
+        ],
+      });
+      serve([kept]);
+      const view = open();
+      const caption = await screen.findByLabelText('Caption of key image 1');
+      let rereads = 0;
+      server.use(
+        mock.put(`${API}/reports/:id`, () => HttpResponse.json({ status: 500 }, { status: 500 })),
+        mock.get(`${API}/reports/:id`, () => {
+          rereads += 1;
+          return HttpResponse.json(kept);
+        }),
+      );
+      await user.clear(caption);
+      await user.type(caption, 'Refused caption{Enter}');
+
+      await waitFor(() => expect(rereads).toBeGreaterThan(0));
+      await waitFor(() =>
+        expect(view.queryClient.getQueryState(queryKeys.reports.detail('rep-1'))?.fetchStatus).toBe(
+          'idle',
+        ),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByLabelText('Caption of key image 1')).toHaveValue('Refused caption');
+      expect(hasBlockingWork()).toBe(true);
+    });
+
+    it('keeps the focus in the caption field after Enter', async () => {
+      const user = userEvent.setup();
+      const calls = serve([
+        report({
+          keyImages: [
+            { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/medimg/k1.png' },
+          ],
+        }),
+      ]);
       open();
       const caption = await screen.findByLabelText('Caption of key image 1');
       await user.clear(caption);
-      await user.type(caption, 'Once{Enter}');
-      await waitFor(() => expect(calls.updated).toHaveLength(1));
-      const saving = saveUnsavedWork();
-      hold.open();
-      await saving;
+      await user.type(caption, 'Saved with Enter{Enter}');
 
       await waitFor(() => expect(calls.updateAnswered).toBe(1));
-      expect(calls.updated).toHaveLength(1);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByLabelText('Caption of key image 1')).toHaveFocus();
     });
 
     it('keeps the typed text when a refused key image change is followed by a refused re-read', async () => {

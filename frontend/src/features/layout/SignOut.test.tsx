@@ -211,7 +211,8 @@ describe('Log out with a draft open', () => {
       hold.open();
 
       expect(await screen.findByText(TITLE)).toBeInTheDocument();
-      expect(seen.events).toEqual(['PUT']);
+      // The caption field still holds the refused text, so the log-out tries it once more.
+      expect(seen.events).toEqual(['PUT', 'PUT']);
       expect(useAuthStore.getState().user).not.toBeNull();
     });
 
