@@ -153,11 +153,13 @@ function CaptionInput({
   useEffect(() => {
     latest.current = { text, onSave };
   });
-  // A blur and a page change at the same moment share one save.
-  const pending = useRef<Promise<boolean> | null>(null);
+  // A blur and a page change at the same moment share one save of the same text; a newer text
+  // waits for it and is saved after it.
+  const pending = useRef<{ text: string; run: Promise<boolean> } | null>(null);
   const save = (): Promise<boolean> => {
-    if (pending.current) return pending.current;
     const next = latest.current.text.trim();
+    const inFlight = pending.current;
+    if (inFlight) return inFlight.text === next ? inFlight.run : inFlight.run.then(() => save());
     if (next === saved.current) return Promise.resolve(true);
     const run = Promise.resolve(latest.current.onSave(next))
       .then((result) => {
@@ -168,7 +170,7 @@ function CaptionInput({
       .finally(() => {
         pending.current = null;
       });
-    pending.current = run;
+    pending.current = { text: next, run };
     return run;
   };
   const commit = () => {

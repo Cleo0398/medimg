@@ -29,6 +29,7 @@ import {
 } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
+import { saveUnsavedWork } from '@/features/auth/unsavedWork';
 import ReportPage from './ReportPage';
 import { findModal } from '@/test/modal';
 
@@ -597,6 +598,59 @@ describe('ReportPage', () => {
       });
     });
 
+    it('sends a caption committed again while the first is being saved', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const calls = serve(
+        [
+          report({
+            keyImages: [
+              { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/medimg/k1.png' },
+            ],
+          }),
+        ],
+        { holdFirstSave: hold.opened },
+      );
+      open();
+      const caption = await screen.findByLabelText('Caption of key image 1');
+      await user.clear(caption);
+      await user.type(caption, 'A{Enter}');
+      await waitFor(() => expect(calls.updated).toHaveLength(1));
+
+      const again = screen.getByLabelText('Caption of key image 1');
+      await user.type(again, 'B{Enter}');
+      hold.open();
+
+      await waitFor(() => expect(calls.updated).toHaveLength(2));
+      expect(calls.updated[1]?.keyImages).toEqual([{ id: 'k1', caption: 'AB' }]);
+    });
+
+    it('sends a caption once when it is committed and saved by a page change together', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const calls = serve(
+        [
+          report({
+            keyImages: [
+              { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/medimg/k1.png' },
+            ],
+          }),
+        ],
+        { holdFirstSave: hold.opened },
+      );
+      open();
+      const caption = await screen.findByLabelText('Caption of key image 1');
+      await user.clear(caption);
+      await user.type(caption, 'Once{Enter}');
+      await waitFor(() => expect(calls.updated).toHaveLength(1));
+      const saving = saveUnsavedWork();
+      hold.open();
+      await saving;
+
+      await waitFor(() => expect(calls.updateAnswered).toBe(1));
+      expect(calls.updated).toHaveLength(1);
+    });
+
     it('keeps the typed text when a refused key image change is followed by a refused re-read', async () => {
       const user = userEvent.setup();
       serve([
@@ -607,23 +661,20 @@ describe('ReportPage', () => {
           ],
         }),
       ]);
-      open();
+      const view = open();
       const impression = await screen.findByLabelText('Impression');
-      let rereads = 0;
       server.use(
         mock.put(`${API}/reports/:id`, () => HttpResponse.json({ status: 500 }, { status: 500 })),
-        mock.get(`${API}/reports/:id`, () => {
-          rereads += 1;
-          return HttpResponse.json({ status: 500 }, { status: 500 });
-        }),
+        mock.get(`${API}/reports/:id`, () => HttpResponse.json({ status: 500 }, { status: 500 })),
       );
       await user.type(impression, 'Words that cannot be saved.');
       await user.click(screen.getByRole('button', { name: 'Move key image 1 down' }));
 
-      await waitFor(() => expect(rereads).toBeGreaterThan(0));
-      await act(async () => {
-        await Promise.resolve();
-      });
+      await waitFor(() =>
+        expect(view.queryClient.getQueryState(queryKeys.reports.detail('rep-1'))?.status).toBe(
+          'error',
+        ),
+      );
       expect(screen.getByLabelText('Impression')).toHaveValue('Words that cannot be saved.');
     });
   });
