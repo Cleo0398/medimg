@@ -521,6 +521,8 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
                 remove.mutate(report, {
                   onSuccess: () => {
                     void message.success(t('reports.discard.done'));
+                    // Nothing typed here is saved any more: the report is gone.
+                    draft.replace(report);
                     onDeleted();
                   },
                   onError: (e) =>

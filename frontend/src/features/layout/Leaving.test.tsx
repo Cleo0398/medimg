@@ -384,24 +384,58 @@ describe('Leaving a draft whose save does not work', () => {
   });
 
   describe('discarding and signing', () => {
-    it('discards a draft with unsaved text without the question, and nothing is held after', async () => {
-      const user = userEvent.setup();
-      const seen = serveApp({ otherwise: 500 });
-      server.use(mock.delete(`${API}/reports/:id`, () => new HttpResponse(null, { status: 204 })));
-      openApp();
-      await typeImpression('Text that is thrown away.');
-      await waitFor(() => expect(seen.puts.length).toBeGreaterThan(0), SAVE_WAIT);
+    describe('after a draft is discarded', () => {
+      /** A draft with text the server refused, discarded; the delete is answered. */
+      async function discardWithUnsavedText(user: ReturnType<typeof userEvent.setup>) {
+        const seen = serveApp({ otherwise: 500 });
+        server.use(
+          mock.delete(`${API}/reports/:id`, () => {
+            seen.events.push('DELETE');
+            return new HttpResponse(null, { status: 204 });
+          }),
+        );
+        openApp();
+        await typeImpression('Text that is thrown away.');
+        await waitFor(() => expect(seen.puts.length).toBeGreaterThan(0), SAVE_WAIT);
 
-      await user.click(screen.getByRole('button', { name: /Discard draft/ }));
-      const confirm = await screen.findAllByRole('button', { name: 'Discard draft' });
-      await user.click(confirm[confirm.length - 1] as HTMLElement);
+        await user.click(screen.getByRole('button', { name: /Discard draft/ }));
+        const confirm = await screen.findAllByRole('button', { name: 'Discard draft' });
+        await user.click(confirm[confirm.length - 1] as HTMLElement);
+        await waitFor(() => expect(screen.queryByLabelText('Impression')).not.toBeInTheDocument());
+        return seen;
+      }
 
-      await waitFor(() => expect(screen.queryByLabelText('Impression')).not.toBeInTheDocument());
-      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
-      expect(hasBlockingWork()).toBe(false);
-      await goToCases(user);
-      expect(await screen.findByText('The cases page')).toBeInTheDocument();
-      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      it('asks nothing, holds nothing, and lets a link open at once', async () => {
+        const user = userEvent.setup();
+        await discardWithUnsavedText(user);
+
+        expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+        expect(hasBlockingWork()).toBe(false);
+        await goToCases(user);
+        expect(await screen.findByText('The cases page')).toBeInTheDocument();
+        expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      });
+
+      it('sends no save of the thrown away text to the deleted report', async () => {
+        const user = userEvent.setup();
+        const seen = await discardWithUnsavedText(user);
+        const puts = seen.events.filter((e) => e === 'PUT').length;
+
+        await settle();
+
+        expect(seen.events.at(-1)).toBe('DELETE');
+        expect(seen.events.filter((e) => e === 'PUT')).toHaveLength(puts);
+      });
+
+      it('lets a log-out right after go out without waiting for a save', async () => {
+        const user = userEvent.setup();
+        const seen = await discardWithUnsavedText(user);
+
+        await user.click(logoutButton());
+
+        await waitFor(() => expect(seen.events).toContain('logout'));
+        expect(seen.events.slice(seen.events.indexOf('DELETE'))).toEqual(['DELETE', 'logout']);
+      });
     });
 
     it('signs a draft with typed text, saving it as part of signing, and asks nothing', async () => {
