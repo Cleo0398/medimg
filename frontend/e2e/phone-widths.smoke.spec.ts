@@ -804,60 +804,117 @@ for (const lang of LANGS) {
 }
 
 const LONG_NAME = 'Dr. Demo Nguyen Van An Long Family Name';
-const HEADER_WIDTHS = [576, 768, 992, 1024] as const;
-/** The boxes of the header's controls: inside the header, below the banner, none over another. */
-async function headerProblems(page: Page, menu: number): Promise<string[]> {
-  return page.evaluate((menu) => {
-    const header = document.querySelector('.app-header');
-    if (!header) return ['no header'];
-    const problems: string[] = [];
-    // The side menu opens and folds over 0.2 s: until it has its final width the column, header
-    // included, is not the one this width gives.
-    const sider = document.querySelector('.app-sider');
-    if (sider && Math.abs(sider.getBoundingClientRect().width - menu) > 0.5)
-      problems.push(`the side menu is ${sider.getBoundingClientRect().width} px wide, not ${menu}`);
-    const box = header.getBoundingClientRect();
-    const banner = document.querySelector('.demo-banner')?.getBoundingClientRect();
-    const parts = [
-      ['language', '.lang-select'],
-      ['account', '.app-header__account'],
-      ['log out', '.app-header__actions > .ant-space-item:last-child button'],
-    ] as const;
-    if (Math.round(box.height) !== 64) problems.push(`header is ${box.height} px high`);
-    if (document.documentElement.scrollWidth > window.innerWidth)
-      problems.push('the page scrolls sideways');
-    const rects: Array<[string, DOMRect]> = [];
-    for (const [name, selector] of parts) {
-      const el = header.querySelector(selector);
-      if (!el) {
-        problems.push(`no ${name}`);
-        continue;
+const SHORT_NAME = 'Demo Doctor';
+const HEADER_WIDTHS = [576, 768, 991, 992, 1024, 1099, 1100, 1280] as const;
+type TaglineState = 'hidden' | 'whole' | 'whole or hidden';
+/** The tagline is hidden below 1100 px; from there it is shown whole when it fits. */
+function taglineAt(width: number, shortName: boolean): TaglineState {
+  if (width < 1100) return 'hidden';
+  return shortName ? 'whole' : 'whole or hidden';
+}
+/**
+ * The boxes of the header's controls: inside the header, below the banner, none over another,
+ * and a tagline that is shown whole or not at all.
+ */
+async function headerProblems(page: Page, menu: number, tagline: TaglineState): Promise<string[]> {
+  return page.evaluate(
+    ([menu, tagline]) => {
+      const header = document.querySelector('.app-header');
+      if (!header) return ['no header'];
+      const problems: string[] = [];
+      // The side menu opens and folds over 0.2 s: until it has its final width the column, header
+      // included, is not the one this width gives.
+      const sider = document.querySelector('.app-sider');
+      if (sider && Math.abs(sider.getBoundingClientRect().width - menu) > 0.5)
+        problems.push(
+          `the side menu is ${sider.getBoundingClientRect().width} px wide, not ${menu}`,
+        );
+      const box = header.getBoundingClientRect();
+      const banner = document.querySelector('.demo-banner')?.getBoundingClientRect();
+      const parts = [
+        ['language', '.lang-select'],
+        ['account', '.app-header__account'],
+        ['log out', '.app-header__actions > .ant-space-item:last-child button'],
+      ] as const;
+      if (Math.round(box.height) !== 64) problems.push(`header is ${box.height} px high`);
+      if (document.documentElement.scrollWidth > window.innerWidth)
+        problems.push('the page scrolls sideways');
+      const rects: Array<[string, DOMRect]> = [];
+      for (const [name, selector] of parts) {
+        const el = header.querySelector(selector);
+        if (!el) {
+          problems.push(`no ${name}`);
+          continue;
+        }
+        const r = el.getBoundingClientRect();
+        rects.push([name, r]);
+        if (r.left < box.left - 0.5 || r.right > box.right + 0.5)
+          problems.push(`${name} is outside sideways`);
+        if (r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5)
+          problems.push(`${name} is outside vertically`);
+        if (banner && r.top < banner.bottom - 0.5) problems.push(`${name} is under the banner`);
       }
-      const r = el.getBoundingClientRect();
-      rects.push([name, r]);
-      if (r.left < box.left - 0.5 || r.right > box.right + 0.5)
-        problems.push(`${name} is outside sideways`);
-      if (r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5)
-        problems.push(`${name} is outside vertically`);
-      if (banner && r.top < banner.bottom - 0.5) problems.push(`${name} is under the banner`);
-    }
-    const account = header.querySelector('.app-header__account')?.getBoundingClientRect();
-    for (const selector of ['.ant-avatar', '.ant-tag', '.anticon-down']) {
-      const r = header.querySelector(`.app-header__account ${selector}`)?.getBoundingClientRect();
-      if (!r || !account) problems.push(`no ${selector} in the account button`);
-      else if (r.left < account.left - 0.5 || r.right > account.right + 0.5)
-        problems.push(`${selector} is outside the account button`);
-    }
-    for (let i = 0; i < rects.length; i += 1) {
-      for (let j = i + 1; j < rects.length; j += 1) {
-        const [a, ra] = rects[i] as [string, DOMRect];
-        const [b, rb] = rects[j] as [string, DOMRect];
-        if (ra.left < rb.right - 0.5 && rb.left < ra.right - 0.5)
-          problems.push(`${a} overlaps ${b}`);
+      const account = header.querySelector('.app-header__account')?.getBoundingClientRect();
+      for (const selector of ['.ant-avatar', '.ant-tag', '.anticon-down']) {
+        const r = header.querySelector(`.app-header__account ${selector}`)?.getBoundingClientRect();
+        if (!r || !account) problems.push(`no ${selector} in the account button`);
+        else if (r.left < account.left - 0.5 || r.right > account.right + 0.5)
+          problems.push(`${selector} is outside the account button`);
       }
-    }
-    return problems;
-  }, menu);
+      for (let i = 0; i < rects.length; i += 1) {
+        for (let j = i + 1; j < rects.length; j += 1) {
+          const [a, ra] = rects[i] as [string, DOMRect];
+          const [b, rb] = rects[j] as [string, DOMRect];
+          if (ra.left < rb.right - 0.5 && rb.left < ra.right - 0.5)
+            problems.push(`${a} overlaps ${b}`);
+        }
+      }
+
+      const taglineEl = header.querySelector('.app-header__tagline');
+      if (taglineEl) {
+        const taglineBox = taglineEl.getBoundingClientRect();
+        let state = 'cut';
+        if (getComputedStyle(taglineEl).display === 'none') state = 'hidden';
+        else {
+          const range = document.createRange();
+          range.selectNodeContents(taglineEl);
+          const lines = Array.from(range.getClientRects());
+          if (lines.length > 0 && lines.every((r) => r.top >= taglineBox.bottom - 0.5))
+            state = 'hidden';
+          else if (
+            lines.length > 0 &&
+            lines.every(
+              (r) =>
+                Math.abs(r.top - (lines[0] as DOMRect).top) <= 1 &&
+                r.left >= taglineBox.left - 0.5 &&
+                r.right <= taglineBox.right + 0.5 &&
+                r.top >= taglineBox.top - 0.5 &&
+                r.bottom <= taglineBox.bottom + 0.5,
+            )
+          )
+            state = 'whole';
+        }
+        if (state === 'cut') problems.push('the tagline is cut');
+        else if (state !== tagline && tagline !== 'whole or hidden')
+          problems.push(`the tagline is ${state}, not ${tagline}`);
+        const user = header.querySelector('.app-header__user');
+        if (state === 'whole' && user && user.scrollWidth > user.clientWidth + 1)
+          problems.push('the tagline is shown but the name is cut');
+      }
+      // The controls keep their place: the actions end at the header's right padding and the
+      // language control has its own width.
+      const padding = parseFloat(getComputedStyle(header).paddingRight);
+      const actions = header.querySelector('.app-header__actions')?.getBoundingClientRect();
+      if (actions && Math.abs(actions.right - (box.right - padding)) > 0.5)
+        problems.push(`the actions end ${box.right - padding - actions.right} px from their place`);
+      const control = header.querySelector('.lang-select__control')?.getBoundingClientRect();
+      const controlWidth = window.innerWidth >= 768 ? 140 : 68;
+      if (control && Math.abs(control.width - controlWidth) > 0.5)
+        problems.push(`the language control is ${control.width} px wide, not ${controlWidth}`);
+      return problems;
+    },
+    [menu, tagline] as const,
+  );
 }
 
 for (const lang of LANGS) {
@@ -874,18 +931,22 @@ for (const lang of LANGS) {
       for (const width of HEADER_WIDTHS) {
         await page.setViewportSize({ width, height: HEIGHT });
         await expect
-          .poll(() => headerProblems(page, menuOpens && width >= 992 ? 208 : 64), {
-            message: `at ${width} px`,
-          })
+          .poll(
+            () =>
+              headerProblems(page, menuOpens && width >= 992 ? 208 : 64, taglineAt(width, false)),
+            { message: `at ${width} px` },
+          )
           .toEqual([]);
       }
       await page.addStyleTag({ content: `html { padding-right: ${SCROLLBAR}px; }` });
       for (const width of HEADER_WIDTHS) {
         await page.setViewportSize({ width, height: HEIGHT });
         await expect
-          .poll(() => headerProblems(page, menuOpens && width >= 992 ? 208 : 64), {
-            message: `at ${width} px with a scrollbar`,
-          })
+          .poll(
+            () =>
+              headerProblems(page, menuOpens && width >= 992 ? 208 : 64, taglineAt(width, false)),
+            { message: `at ${width} px with a scrollbar` },
+          )
           .toEqual([]);
       }
       await page.setViewportSize({ width: 576, height: HEIGHT });
@@ -893,6 +954,28 @@ for (const lang of LANGS) {
       await expect(page.getByRole('listbox').first()).toBeVisible();
     });
   }
+}
+
+for (const lang of LANGS) {
+  test(`header: a short name leaves room for the whole tagline from 1100 px (${lang})`, async ({
+    page,
+  }) => {
+    const who = { ...doctor, fullName: SHORT_NAME };
+    await serve(page, lang, who, reportApi(who, 'DRAFT', 'CASE-1'));
+    await page.goto(`/studies/${STUDY_ID}/report`);
+    await expect(page.locator('.app-header__account')).toBeVisible();
+    for (const scrollbar of [false, true]) {
+      if (scrollbar) await page.addStyleTag({ content: `html { padding-right: ${SCROLLBAR}px; }` });
+      for (const width of HEADER_WIDTHS) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await expect
+          .poll(() => headerProblems(page, width >= 992 ? 208 : 64, taglineAt(width, true)), {
+            message: `at ${width} px${scrollbar ? ' with a scrollbar' : ''}`,
+          })
+          .toEqual([]);
+      }
+    }
+  });
 }
 
 const HUNDRED_NAME = `Dr. ${'Nguyen '.repeat(14)}Van`.slice(0, 100);
