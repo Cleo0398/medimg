@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, configure } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll } from 'vitest';
 import { useAuthStore } from '@/features/auth/authStore';
+import { forgetLastUser } from '@/features/auth/lastUser';
 import i18n from '@/i18n';
 import { server } from './server';
 
@@ -85,6 +86,7 @@ afterEach(() => {
   cleanup();
   server.resetHandlers();
   useAuthStore.getState().clear();
+  forgetLastUser();
   localStorage.clear();
 });
 
