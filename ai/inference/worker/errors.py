@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import operator
 from enum import StrEnum
 
+import numpy as np
 from botocore.exceptions import BotoCoreError, ClientError
 from redis.exceptions import RedisError
 
@@ -75,14 +77,20 @@ class RejectedUpload(BadInputError):
     only, so nothing from the file (a name, a path, a text) can reach the reason."""
 
     def __init__(self, reason: UploadReason, message: str, **numbers: int) -> None:
-        if tuple(numbers) != REASON_NUMBERS[reason] or any(
-            type(value) is not int for value in numbers.values()
-        ):
-            wanted = ", ".join(REASON_NUMBERS[reason]) or "none"
+        wanted = ", ".join(REASON_NUMBERS[reason]) or "none"
+        if tuple(numbers) != REASON_NUMBERS[reason]:
             raise ValueError(f"{reason.value} takes the whole numbers {wanted}")
+        whole: dict[str, int] = {}
+        for key, value in numbers.items():
+            try:
+                if isinstance(value, bool | np.bool_):
+                    raise TypeError
+                whole[key] = operator.index(value)  # an int, or a NumPy integer
+            except TypeError:
+                raise ValueError(f"{reason.value} takes the whole numbers {wanted}") from None
         super().__init__(message)
         self.reason = reason
-        self.numbers = numbers
+        self.numbers = whole
 
 
 class JobCancelled(Exception):

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+
+import numpy as np
 import pytest
 import redis
 from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
@@ -104,3 +107,19 @@ def test_a_rejected_upload_needs_exactly_its_whole_numbers(reason, numbers):
 
 def test_a_reason_without_numbers_has_an_empty_dict():
     assert RejectedUpload(UploadReason.NO_IMAGES, "x").numbers == {}
+
+
+def test_a_numpy_integer_is_a_whole_number_and_is_stored_as_an_int():
+    exc = RejectedUpload(
+        UploadReason.TOO_FEW_SLICES, "x", slices=np.int64(5), minSlices=np.int32(20)
+    )
+    assert exc.numbers == {"slices": 5, "minSlices": 20}
+    assert all(type(v) is int for v in exc.numbers.values())
+    assert json.dumps(exc.numbers) == '{"slices": 5, "minSlices": 20}'
+
+
+def test_a_bool_is_not_a_number():
+    with pytest.raises(ValueError, match="numbers"):
+        RejectedUpload(UploadReason.TOO_FEW_SLICES, "x", slices=True, minSlices=20)
+    with pytest.raises(ValueError, match="numbers"):
+        RejectedUpload(UploadReason.TOO_FEW_SLICES, "x", slices=5, minSlices=np.bool_(True))

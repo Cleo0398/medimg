@@ -50,10 +50,11 @@ def raises() -> list[tuple[str, ast.Raise]]:
 
 
 def called(node: ast.Raise) -> str | None:
+    """The name of the raised class, with or without a call; None for a bare re-raise."""
     exc = node.exc
-    if isinstance(exc, ast.Call) and isinstance(exc.func, ast.Name):
-        return exc.func.id
-    return None
+    if isinstance(exc, ast.Call):
+        exc = exc.func
+    return exc.id if isinstance(exc, ast.Name) else None
 
 
 def test_the_ingest_code_refuses_only_through_rejected_upload():
@@ -100,3 +101,15 @@ def test_the_places_that_refuse_without_a_reason_are_the_ones_of_the_system():
         if called(node) not in (None, "RejectedUpload")
     ]
     assert other == []
+
+
+def test_a_raise_without_a_call_is_seen_too():
+    for source, name in (
+        ("raise SomeError", "SomeError"),
+        ("raise SomeError('x')", "SomeError"),
+        ("raise SomeError from exc", "SomeError"),
+        ("raise", None),
+    ):
+        node = ast.parse(source).body[0]
+        assert isinstance(node, ast.Raise)
+        assert called(node) == name
