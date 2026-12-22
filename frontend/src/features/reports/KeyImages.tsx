@@ -12,6 +12,7 @@ import {
   type ReportKeyImageDto,
 } from '@/api/types';
 import { useProblemToast } from '@/shared/lib/useProblemToast';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { useRemoveKeyImage } from './hooks';
 import { keyImageItems, moveKeyImage, orderedKeyImages as ordered } from './reportModel';
 
@@ -72,7 +73,17 @@ export function KeyImagesEditor({
   const remove = useRemoveKeyImage();
   const images = ordered(report);
   const ids = images.map((k) => k.id);
-  const onError = (e: unknown) => showProblem(e);
+  const removeImage = (imageId: string) => {
+    const { signal, release } = sameUserSignal();
+    remove.mutate(
+      { report, imageId, signal, release },
+      {
+        onError: (e) => {
+          if (!signal.aborted) showProblem(e);
+        },
+      },
+    );
+  };
 
   return (
     <div className="key-images-editor">
@@ -120,7 +131,7 @@ export function KeyImagesEditor({
                   okText={t('reports.keyImages.delete')}
                   cancelText={t('common.cancel')}
                   okButtonProps={{ danger: true }}
-                  onConfirm={() => remove.mutate({ report, imageId: k.id }, { onError })}
+                  onConfirm={() => removeImage(k.id)}
                 >
                   <Button
                     size="small"
