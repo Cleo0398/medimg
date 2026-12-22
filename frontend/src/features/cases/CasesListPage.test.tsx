@@ -1,13 +1,15 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PatientDto, PredictionStatus } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
+import { RequireAuth } from '@/features/auth/RequireAuth';
 import i18n from '@/i18n';
 import { formatDateTime } from '@/shared/lib/format';
 import { doctor, patient, researcher, tokens } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
+import { nextUser, quiet, recordRequests, renewTokens } from '@/test/userChange';
 import { API, server } from '@/test/server';
 import CasesListPage from './CasesListPage';
 
@@ -414,5 +416,94 @@ describe('CasesListPage expired pictures', () => {
     ).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(calls).toBe(2);
+  });
+});
+
+describe('CasesListPage when the user changes while a case is created', () => {
+  it('opens no case and shows no message for the next user', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+    serveList(patient);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      mock.post(`${API}/patients`, async () => {
+        await held;
+        return HttpResponse.json({ ...patient, id: 'new-case', code: 'CASE-NEW' }, { status: 201 });
+      }),
+    );
+    const rec = recordRequests();
+    const { router } = renderWithProviders(
+      <RequireAuth>
+        <CasesListPage />
+      </RequireAuth>,
+      {
+        route: '/cases',
+        path: '/cases',
+        extraRoutes: [{ path: '/', element: <div>The dashboard</div> }],
+      },
+    );
+    await user.click(
+      (await screen.findAllByRole('button', { name: /New case/ }))[0] as HTMLElement,
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    act(() => useAuthStore.getState().clear());
+    await screen.findByText(/^\/login$/);
+    await quiet();
+    const from = rec.all.length;
+    release();
+    await quiet();
+
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/login$/);
+    expect(document.querySelector('.ant-message-notice')).toBeNull();
+    act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', nextUser)));
+    await act(() => router.navigate('/'));
+    await quiet();
+
+    expect(screen.getByText('The dashboard')).toBeInTheDocument();
+    expect(document.querySelector('.ant-message-notice')).toBeNull();
+    expect(rec.since(from)).toEqual([]);
+    rec.stop();
+  });
+
+  it('opens the case and says so when the same user gets new tokens meanwhile', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+    let lists = 0;
+    server.use(
+      mock.get(`${API}/patients`, () => {
+        lists += 1;
+        return HttpResponse.json(pageOf(patient));
+      }),
+    );
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      mock.post(`${API}/patients`, async () => {
+        await held;
+        return HttpResponse.json({ ...patient, id: 'new-case', code: 'CASE-NEW' }, { status: 201 });
+      }),
+    );
+    renderWithProviders(<CasesListPage />, { route: '/cases', path: '/cases' });
+    await user.click(
+      (await screen.findAllByRole('button', { name: /New case/ }))[0] as HTMLElement,
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Create' }));
+    const listsBefore = lists;
+
+    renewTokens(doctor);
+    release();
+
+    expect(await screen.findByText('Case CASE-NEW created')).toBeInTheDocument();
+    expect(await screen.findByTestId('location')).toHaveTextContent('/cases/new-case');
+    await waitFor(() => expect(lists).toBeGreaterThan(listsBefore));
   });
 });

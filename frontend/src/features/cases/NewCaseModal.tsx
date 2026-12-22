@@ -5,6 +5,7 @@ import { patientsApi } from '@/api/endpoints';
 import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { CreatePatientRequest, PatientDto, Sex } from '@/api/types';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { serverFieldErrors } from '@/shared/lib/formErrors';
 
@@ -19,6 +20,13 @@ interface NewCaseModalProps {
   open: boolean;
   onClose: () => void;
   onCreated: (patient: PatientDto) => void;
+}
+
+/** A submitted form, with the watch on the user who sent it. */
+interface Submitted {
+  values: NewCaseFormValues;
+  signal: AbortSignal;
+  release: () => void;
 }
 
 const SEXES: Sex[] = ['M', 'F', 'O'];
@@ -50,13 +58,17 @@ export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
   const currentYear = new Date().getFullYear();
 
   const create = useMutation({
-    mutationFn: (values: NewCaseFormValues) => patientsApi.create(toRequest(values)),
-    onSuccess: (patient) => {
+    mutationFn: ({ values }: Submitted) => patientsApi.create(toRequest(values)),
+    onSuccess: (patient, { signal }) => {
+      // The answer belongs to the user who sent it: the next one gets no case opened.
+      if (signal.aborted) return;
       void queryClient.invalidateQueries({ queryKey: queryKeys.patients.all });
       form.resetFields();
       onCreated(patient);
     },
-    onError: (error) => {
+    onSettled: (_patient, _error, { release }) => release(),
+    onError: (error, { signal }) => {
+      if (signal.aborted) return;
       // A taken code belongs on the code field when one was typed; a generated code that
       // collides has no field.
       if (
@@ -74,7 +86,7 @@ export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
   const codeTaken =
     create.isError &&
     toAppError(create.error).status === 409 &&
-    Boolean(create.variables?.code?.trim());
+    Boolean(create.variables?.values.code?.trim());
 
   return (
     <Modal
@@ -96,7 +108,7 @@ export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
       <Form<NewCaseFormValues>
         form={form}
         layout="vertical"
-        onFinish={(values) => create.mutate(values)}
+        onFinish={(values) => create.mutate({ values, ...sameUserSignal() })}
         initialValues={{ sex: undefined }}
       >
         <Form.Item

@@ -28,12 +28,16 @@ export default function LoginPage() {
   const sessionRevoked = useAuthStore((s) => s.sessionRevoked);
   const signedOutElsewhere = useAuthStore((s) => s.signedOutElsewhere);
   const passwordChangedSignIn = useAuthStore((s) => s.passwordChangedSignIn);
-  const target = returnTarget(location.state);
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const target = returnTarget(location.state, userId);
 
   if (isAuthenticated && !login.isPending) return <Navigate to={target} replace />;
 
   const onFinish = (values: LoginRequest) => {
-    login.mutate(values, { onSuccess: () => void navigate(target, { replace: true }) });
+    login.mutate(values, {
+      onSuccess: (session) =>
+        void navigate(returnTarget(location.state, session.user.id), { replace: true }),
+    });
   };
 
   const fillDemo = (username: string) => {

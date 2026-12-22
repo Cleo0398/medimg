@@ -495,8 +495,11 @@ test('a sign-out in another tab, then the held 400 with field errors, shows noth
   await page.getByLabel(m.auth.username).fill('nurse');
   await page.getByLabel(m.auth.password).fill('secret-123');
   await page.getByRole('button', { name: m.auth.submit }).click();
+  // The next user starts on the dashboard, not on the page the last user had open.
+  await expect(page).toHaveURL(/\/dashboard/);
+  await nothingShown();
+  await page.getByRole('menuitem', { name: new RegExp(`${m.nav.cases}$`) }).click();
   await expect(page.getByText(patient.code).first()).toBeVisible();
-  expect(page.url()).toContain('/cases');
   await nothingShown();
 });
 

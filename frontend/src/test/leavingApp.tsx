@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
+import { expect } from 'vitest';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import type { KeyImageOrderItem, ReportDto, UpdateReportRequest, UserDto } from '@/api/types';
 import { AppProviders } from '@/app/AppProviders';
@@ -9,7 +10,7 @@ import { RequireAuth } from '@/features/auth/RequireAuth';
 import AppLayout from '@/features/layout/AppLayout';
 import ReportPage from '@/features/reports/ReportPage';
 import { doctor, patient, report, study, tokens } from './fixtures';
-import { createTestQueryClient, LocationProbe } from './render';
+import { createTestQueryClient, LocationProbe, sessionProviders } from './render';
 import { API, server } from './server';
 
 export type Answer = 'ok' | 500 | 409;
@@ -137,7 +138,7 @@ export function openApp({ earlierPage = false }: { earlierPage?: boolean } = {})
     },
   );
   const view = render(
-    <AppProviders queryClient={createTestQueryClient()}>
+    <AppProviders {...sessionProviders(createTestQueryClient())}>
       <RouterProvider router={router} />
     </AppProviders>,
   );
@@ -155,7 +156,17 @@ export async function logoutFromMenu(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('menuitem', { name: /Log out/ }));
 }
 
-export const signedOut = () => screen.findByText(/^\/login$/);
+/**
+ * The sign-in page is shown and the sign-out request has reached the server. The page changes as
+ * soon as the session is cleared, before the request is answered, and a test that ends in
+ * between leaves that request to the test after it.
+ */
+export async function signedOut(seen: Seen, times = 1) {
+  await screen.findByText(/^\/login$/);
+  await waitFor(() =>
+    expect(seen.events.filter((e) => e === 'logout').length).toBeGreaterThanOrEqual(times),
+  );
+}
 
 /** Whatever a late answer would set off has had time to happen. */
 export const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
