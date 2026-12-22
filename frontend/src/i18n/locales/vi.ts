@@ -1173,7 +1173,7 @@ export const vi = {
       confirm: {
         lockTitle: 'Khoá {{username}}?',
         lockBody:
-          'Người này không thể đăng nhập hay gia hạn phiên nữa. Phiên đang mở sẽ kết thúc trong vòng 15 phút, khi mã truy cập hết hạn.',
+          'Người này không thể đăng nhập nữa. Phiên đang mở của họ kết thúc ở yêu cầu tiếp theo mà trình duyệt gửi tới máy chủ; trước lúc đó, những gì đã hiện trên màn hình của họ vẫn còn.',
         unlockTitle: 'Mở khoá {{username}}?',
         unlockBody: 'Người này có thể đăng nhập lại bằng mật khẩu hiện tại.',
         resetTitle: 'Đặt lại mật khẩu của {{username}}?',

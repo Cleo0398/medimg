@@ -482,7 +482,7 @@ describe('UsersPage lock, unlock, reset', () => {
 
     await user.click(within(row).getByRole('button', { name: 'Lock' }));
     const confirm = await findModal('Lock doctor?');
-    expect(within(confirm).getByText(/within 15 minutes/)).toBeInTheDocument();
+    expect(within(confirm).getByText(/next request their browser sends/)).toBeInTheDocument();
     await user.click(within(confirm).getByRole('button', { name: 'Lock' }));
 
     expect(await screen.findByText('doctor is locked')).toBeInTheDocument();

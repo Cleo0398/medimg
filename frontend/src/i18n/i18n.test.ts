@@ -170,6 +170,12 @@ describe('message bundles', () => {
       expect(drifted).toEqual([]);
     });
 
+    it('does not promise a time span for an open session after a lock', () => {
+      const body = entries.find(([key]) => key === 'admin.users.confirm.lockBody');
+      expect(body?.[1]).toBeDefined();
+      expect(body?.[1]).not.toMatch(/[0-9０-９]/);
+    });
+
     it('keeps every numbered tag of the Vietnamese text', () => {
       const drifted = entries
         .filter(([key, text]) => tags(text).join() !== tags(reference.get(key)!).join())
