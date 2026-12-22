@@ -192,28 +192,63 @@ describe('Log out with a draft open', () => {
       expect(seen.events).toEqual(['PUT']);
     });
 
-    it('asks when a caption save that was in flight fails', async () => {
-      const user = userEvent.setup();
-      const hold = gate();
+    describe('a caption save that fails', () => {
       const image = { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/k1.png' };
-      const seen = serveApp({
-        initial: report({ keyImages: [image] }),
-        otherwise: 500,
-        holds: [hold.opened],
+      const everyPutCarriesTheCaption = (seen: { puts: Array<{ body: unknown }> }) => {
+        for (const put of seen.puts) {
+          expect(put.body).toMatchObject({ keyImages: [{ id: 'k1', caption: 'New caption' }] });
+        }
+      };
+
+      it('asks when the log-out comes while the refused caption save is in flight', async () => {
+        const user = userEvent.setup();
+        const hold = gate();
+        const seen = serveApp({
+          initial: report({ keyImages: [image] }),
+          otherwise: 500,
+          holds: [hold.opened],
+        });
+        openApp();
+        try {
+          const caption = await screen.findByLabelText('Caption of key image 1');
+          await user.clear(caption);
+          await user.type(caption, 'New caption{Enter}');
+          await waitFor(() => expect(seen.puts).toHaveLength(1));
+
+          await user.click(logoutButton());
+          await settle();
+          hold.open();
+
+          expect(await screen.findByText(TITLE)).toBeInTheDocument();
+          expect(seen.events).toEqual(['PUT']);
+          await settle();
+          expect(seen.events).toEqual(['PUT']);
+          everyPutCarriesTheCaption(seen);
+          expect(useAuthStore.getState().user).not.toBeNull();
+        } finally {
+          hold.open();
+        }
       });
-      openApp();
-      const caption = await screen.findByLabelText('Caption of key image 1');
-      await user.clear(caption);
-      await user.type(caption, 'New caption{Enter}');
-      await waitFor(() => expect(seen.puts).toHaveLength(1));
 
-      fireEvent.click(logoutButton());
-      hold.open();
+      it('asks when the log-out comes after the caption save was refused', async () => {
+        const user = userEvent.setup();
+        const seen = serveApp({ initial: report({ keyImages: [image] }), otherwise: 500 });
+        openApp();
+        const caption = await screen.findByLabelText('Caption of key image 1');
+        await user.clear(caption);
+        await user.type(caption, 'New caption{Enter}');
+        await waitFor(() => expect(seen.puts).toHaveLength(1));
+        await settle();
 
-      expect(await screen.findByText(TITLE)).toBeInTheDocument();
-      // The caption field still holds the refused text, so the log-out tries it once more.
-      expect(seen.events).toEqual(['PUT', 'PUT']);
-      expect(useAuthStore.getState().user).not.toBeNull();
+        await user.click(logoutButton());
+
+        expect(await screen.findByText(TITLE)).toBeInTheDocument();
+        expect(seen.events).toEqual(['PUT', 'PUT']);
+        await settle();
+        expect(seen.events).toEqual(['PUT', 'PUT']);
+        everyPutCarriesTheCaption(seen);
+        expect(useAuthStore.getState().user).not.toBeNull();
+      });
     });
 
     it('does not spin on the button once the dialog is open', async () => {
