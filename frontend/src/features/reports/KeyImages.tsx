@@ -1,8 +1,9 @@
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined } from '@ant-design/icons';
 import { Button, Empty, Input, Popconfirm, Tag, Tooltip, Typography } from 'antd';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { registerUnsavedWork } from '@/features/auth/unsavedWork';
 import {
   KEY_IMAGE_CAPTION_MAX,
   KEY_IMAGE_MAX_COUNT,
@@ -63,7 +64,8 @@ export function KeyImagesEditor({
   onChange,
 }: {
   report: ReportDto;
-  onChange: (items: KeyImageOrderItem[]) => void;
+  /** Saves the change; answers whether the server has it. */
+  onChange: (items: KeyImageOrderItem[]) => Promise<boolean> | void;
 }) {
   const { t } = useTranslation();
   const showProblem = useProblemToast();
@@ -89,7 +91,7 @@ export function KeyImagesEditor({
             <li key={k.id} className="key-image" data-testid={`key-image-${i}`}>
               <KeyImagePicture image={k} index={i} />
               <CaptionInput
-                key={`${k.id}:${k.caption ?? ''}`}
+                key={k.id}
                 initial={k.caption ?? ''}
                 label={t('reports.keyImages.captionOf', { n: i + 1 })}
                 onSave={(text) => onChange(keyImageItems(ids, { id: k.id, caption: text }))}
@@ -143,13 +145,61 @@ function CaptionInput({
 }: {
   initial: string;
   label: string;
-  onSave: (text: string) => void;
+  onSave: (text: string) => Promise<boolean> | void;
 }) {
   const [text, setText] = useState(initial);
-  const commit = () => {
-    const next = text.trim();
-    if (next !== initial) onSave(next);
+  const saved = useRef(initial);
+  const latest = useRef({ text, onSave });
+  useEffect(() => {
+    latest.current = { text, onSave };
+  });
+  // A blur and a page change at the same moment share one save of the same text; a newer text
+  // waits for it and is saved after it.
+  const pending = useRef<{ text: string; run: Promise<boolean> } | null>(null);
+  const save = (): Promise<boolean> => {
+    const next = latest.current.text.trim();
+    const inFlight = pending.current;
+    if (inFlight) return inFlight.text === next ? inFlight.run : inFlight.run.then(() => save());
+    if (next === saved.current) return Promise.resolve(true);
+    const run = Promise.resolve(latest.current.onSave(next))
+      .then((result) => {
+        const ok = result !== false;
+        if (ok) saved.current = next;
+        return ok;
+      })
+      .finally(() => {
+        pending.current = null;
+      });
+    pending.current = { text: next, run };
+    return run;
   };
+  const commit = () => {
+    void save();
+  };
+  // The report's caption changed (a save came back, or a refused change was put back): take it
+  // over only while nothing typed here is waiting, so that typing and the focus are not lost.
+  const lastInitial = useRef(initial);
+  useEffect(() => {
+    if (lastInitial.current === initial) return;
+    lastInitial.current = initial;
+    if (latest.current.text.trim() === saved.current && pending.current === null) {
+      saved.current = initial;
+      setText(initial);
+    }
+  }, [initial]);
+  // A caption not yet left with Enter or a click elsewhere is work a page change must save.
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  });
+  useEffect(
+    () =>
+      registerUnsavedWork({
+        isUnsaved: () => latest.current.text.trim() !== saved.current,
+        save: () => saveRef.current(),
+      }),
+    [],
+  );
   return (
     <Input
       size="small"

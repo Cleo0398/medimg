@@ -157,6 +157,10 @@ export const vi = {
       stay: 'Quay lại bản nháp',
       leave: 'Vẫn đăng xuất',
     },
+    leaveUnsaved: {
+      body: 'Nếu quay lại bản nháp, bạn có thể thử lưu lại hoặc sao chép nội dung. Nếu rời khỏi bản nháp này bây giờ, thay đổi mới nhất có thể bị mất.',
+      leave: 'Vẫn rời đi',
+    },
     account: 'Menu tài khoản',
     changePassword: 'Đổi mật khẩu',
     about: 'Giới thiệu',

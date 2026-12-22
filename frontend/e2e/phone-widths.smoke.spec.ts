@@ -596,7 +596,7 @@ for (const lang of LANGS) {
     await page.getByLabel(words.reports.sections.impression).fill(`${LONG_WORD} and more`);
     await page.getByRole('button', { name: words.header.logout, exact: true }).click();
 
-    const dialog = page.locator('.signout-dialog');
+    const dialog = page.locator('.unsaved-dialog');
     await expect(dialog.getByText(words.header.logoutUnsaved.title)).toBeVisible();
     await expect(
       dialog.getByRole('button', { name: words.header.logoutUnsaved.stay }),
@@ -614,7 +614,7 @@ for (const lang of LANGS) {
         )
         .toBe(true);
     }
-    await expectFitsPhones(page, lang, '.signout-dialog');
+    await expectFitsPhones(page, lang, '.unsaved-dialog');
 
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
@@ -756,6 +756,83 @@ for (const lang of LANGS) {
     });
   }
 }
+for (const lang of LANGS) {
+  test(`opening another page: the question about an unsaved draft fits a phone (${lang})`, async ({
+    page,
+  }) => {
+    const words = MESSAGES[lang];
+    await serve(page, lang, doctor, reportApi(doctor, 'DRAFT', 'CASE-1'));
+    await refuseDraftSave(page);
+    await page.goto(`/studies/${STUDY_ID}/report`);
+    await page.getByLabel(words.reports.sections.impression).fill(`${LONG_WORD} and more`);
+    await page.locator('.app-sider__brand').dispatchEvent('click');
+
+    const dialog = page.locator('.unsaved-dialog');
+    await expect(dialog.getByText(words.header.logoutUnsaved.title)).toBeVisible();
+    await expect(dialog.getByText(words.header.leaveUnsaved.body)).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: words.header.leaveUnsaved.leave }),
+    ).toBeVisible();
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: HEIGHT });
+      await expect
+        .poll(
+          () =>
+            dialog.locator('.ant-modal-container').evaluate((el) => {
+              const r = el.getBoundingClientRect();
+              return r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight;
+            }),
+          { message: `at ${width} px` },
+        )
+        .toBe(true);
+    }
+    await expectFitsPhones(page, lang, '.unsaved-dialog');
+  });
+}
+
+test('browser Back from an unsaved draft asks, and going back to the draft keeps the text', async ({
+  page,
+}) => {
+  await serve(page, 'en', doctor, reportApi(doctor, 'DRAFT', 'CASE-1'));
+  await refuseDraftSave(page);
+  await page.goto('/account/password');
+  await page.evaluate((path) => {
+    history.pushState({ usr: null, key: 'report', idx: 1 }, '', path);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, `/studies/${STUDY_ID}/report`);
+  await expect(page.getByLabel('Impression')).toBeVisible();
+  await page.getByLabel('Impression').fill('Typed before Back.');
+  await page.goBack();
+
+  const dialog = page.locator('.unsaved-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/studies/${STUDY_ID}/report`));
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/studies/${STUDY_ID}/report`));
+  await expect(page.getByLabel('Impression')).toHaveValue('Typed before Back.');
+});
+
+test('browser Back from an unsaved draft goes on to the earlier page after "Leave anyway"', async ({
+  page,
+}) => {
+  await serve(page, 'en', doctor, reportApi(doctor, 'DRAFT', 'CASE-1'));
+  await refuseDraftSave(page);
+  await page.goto('/account/password');
+  await page.evaluate((path) => {
+    history.pushState({ usr: null, key: 'report', idx: 1 }, '', path);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, `/studies/${STUDY_ID}/report`);
+  await page.getByLabel('Impression').fill('Typed before Back.');
+  await page.goBack();
+
+  const dialog = page.locator('.unsaved-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/studies/${STUDY_ID}/report`));
+  await dialog.getByRole('button', { name: 'Leave anyway' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/account\/password/);
+});
 
 test('log out saves the text typed a moment ago before it signs out', async ({ page }) => {
   const seen: string[] = [];
