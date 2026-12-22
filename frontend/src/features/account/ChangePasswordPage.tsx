@@ -9,6 +9,7 @@ import { refreshAccessToken, SessionExpiredError } from '@/api/http';
 import { hasProblemType, isTooManyAttempts, retryAfterMinutes, toAppError } from '@/api/problem';
 import { selectPasswordChangeRequired, useAuthStore } from '@/features/auth/authStore';
 import { returnTarget } from '@/features/auth/redirects';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { serverFieldErrors } from '@/shared/lib/formErrors';
 import { passwordViolations, violationsFromServer, type PasswordViolation } from './passwordPolicy';
@@ -80,6 +81,9 @@ export default function ChangePasswordPage() {
 
   const onFinish = (values: PasswordForm) => {
     const wasForced = forced;
+    // The follow-ups below belong to the user who changed the password: once another user holds
+    // the tab they do not touch its session, its messages or its page.
+    const { signal, release } = sameUserSignal();
     const afterChange = async () => {
       try {
         // A new access token, so nothing still carries the old "change required" state.
@@ -93,14 +97,17 @@ export default function ChangePasswordPage() {
         }
         // Offline for a moment: the session stays, the next request refreshes as usual.
       }
+      if (signal.aborted) return;
       useAuthStore.getState().passwordChanged();
       form.resetFields();
       void message.success(t('account.changed'));
       if (wasForced) void navigate(returnTarget(location.state), { replace: true });
     };
     change.mutate(values, {
-      onSuccess: () => void afterChange(),
+      onSuccess: () => void afterChange().finally(release),
       onError: (error) => {
+        release();
+        if (signal.aborted) return;
         const fields = fieldErrorsOf(error);
         if (fields.length > 0) form.setFields(fields);
       },
