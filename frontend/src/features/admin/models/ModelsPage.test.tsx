@@ -6,7 +6,16 @@ import type { AdminModelDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import { admin, adminModel, model, segModel, tokens } from '@/test/fixtures';
 import { findModal } from '@/test/modal';
-import { createTestQueryClient, renderWithProviders } from '@/test/render';
+import { queryKeys } from '@/api/queryKeys';
+import { createTestQueryClient, currentQueryClient, renderWithProviders } from '@/test/render';
+import {
+  changeUser,
+  held,
+  nextAdmin,
+  recordRequests,
+  releaseAfterChange,
+  renewTokens,
+} from '@/test/userChange';
 import { API, server } from '@/test/server';
 import ModelsPage from './ModelsPage';
 
@@ -220,5 +229,78 @@ describe('ModelsPage', () => {
     renderModels();
     expect(await screen.findByText('Service unavailable')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+});
+
+describe('ModelsPage when the user changes while a switch is on its way', () => {
+  it.each([
+    ['disables', 'Disable', adminModel(), model.name, `${model.name} disabled`, 'ACTIVE'],
+    ['enables', 'Enable', segmentation, segModel.name, `${segModel.name} enabled`, 'DISABLED'],
+  ] as const)(
+    'shows no message and keeps the next list as it was for a model that is switched (%s) after the change',
+    async (_verb, button, start, name, done, stays) => {
+      const user = userEvent.setup();
+      modelsBackend([start]);
+      const response = held();
+      server.use(
+        mock.post(`${API}/admin/models/:id/:action`, async () => {
+          await response.gate;
+          return HttpResponse.json({
+            ...start,
+            status: button === 'Disable' ? 'DISABLED' : 'ACTIVE',
+          });
+        }),
+      );
+      const rec = recordRequests();
+      renderModels();
+      const row = await rowOf(name);
+      await user.click(within(row).getByRole('button', { name: button }));
+      const confirm = await findModal(`${button} ${name}?`);
+      await user.click(within(confirm).getByRole('button', { name: button }));
+      await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+      changeUser(nextAdmin);
+      const late = await releaseAfterChange(rec, response.release);
+      rec.stop();
+
+      expect(screen.queryByText(done)).not.toBeInTheDocument();
+      expect(
+        currentQueryClient()
+          .getQueryData<AdminModelDto[]>(queryKeys.admin.models)
+          ?.map((m) => m.status),
+      ).toEqual([stays]);
+      expect(late).toEqual([]);
+    },
+  );
+});
+
+describe('ModelsPage when the same user gets new tokens while a switch is on its way', () => {
+  it('still shows the message and keeps the answer in the cache', async () => {
+    const user = userEvent.setup();
+    let status: AdminModelDto['status'] = 'ACTIVE';
+    const response = held();
+    server.use(
+      mock.get(`${API}/admin/models`, () => HttpResponse.json([{ ...adminModel(), status }])),
+      mock.post(`${API}/admin/models/:id/:action`, async () => {
+        await response.gate;
+        status = 'DISABLED';
+        return HttpResponse.json({ ...adminModel(), status });
+      }),
+    );
+    renderModels();
+    const row = await rowOf(model.name);
+    await user.click(within(row).getByRole('button', { name: 'Disable' }));
+    const confirm = await findModal(`Disable ${model.name}?`);
+    await user.click(within(confirm).getByRole('button', { name: 'Disable' }));
+
+    renewTokens(admin);
+    response.release();
+
+    expect(await screen.findByText(`${model.name} disabled`)).toBeInTheDocument();
+    expect(
+      currentQueryClient()
+        .getQueryData<AdminModelDto[]>(queryKeys.admin.models)
+        ?.map((m) => m.status),
+    ).toEqual(['DISABLED']);
   });
 });

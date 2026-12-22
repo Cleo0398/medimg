@@ -523,6 +523,53 @@ describe('Leaving a draft whose save does not work', () => {
     });
   });
 
+  describe('when the tab goes on to another user after a sign-out', () => {
+    it('shows no sign and asks nothing of the next user after a log-out that waited for its save', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const seen = serveApp({ holds: [hold.opened] });
+      const { router } = openApp();
+      await typeImpression('Mine.');
+      await user.click(logoutButton());
+      await waitFor(() => expect(seen.puts).toHaveLength(1));
+
+      hold.open();
+      await signedOut();
+      act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
+      await act(() => router.navigate('/cases'));
+      await settle();
+
+      expect(messageShown()).toBeNull();
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      await user.click(logoutButton());
+      await signedOut();
+      expect(seen.events).toEqual(['PUT', 'logout', 'logout']);
+    });
+
+    it('opens no page and sends nothing when the server ends the session during a held page change', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const seen = serveApp({ holds: [hold.opened] });
+      openApp();
+      await typeImpression('Mine.');
+      await goToCases(user);
+      await waitFor(() => expect(seen.puts).toHaveLength(1));
+
+      act(() => {
+        const { refreshToken, user: signedIn } = useAuthStore.getState();
+        useAuthStore.getState().expire({ refreshToken, userId: signedIn?.id ?? null });
+      });
+      hold.open();
+      await settle();
+      act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
+      await settle();
+
+      expect(onCases()).not.toBeInTheDocument();
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      expect(seen.events).toEqual(['PUT']);
+    });
+  });
+
   it('asks nothing when a forced password change replaces the layout', async () => {
     const seen = serveApp({ otherwise: 500 });
     openApp();

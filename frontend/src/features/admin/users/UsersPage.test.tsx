@@ -9,6 +9,14 @@ import { admin, adminUser, listedDoctor, page, secondAdmin, tokens } from '@/tes
 import { BUNDLES } from '@/test/bundles';
 import { findModal } from '@/test/modal';
 import { renderWithProviders } from '@/test/render';
+import {
+  changeUser,
+  held,
+  nextAdmin,
+  recordRequests,
+  releaseAfterChange,
+  renewTokens,
+} from '@/test/userChange';
 import { API, server } from '@/test/server';
 import UsersPage from './UsersPage';
 
@@ -653,4 +661,147 @@ describe('UsersPage when the session refresh is held back', () => {
       expect(useAuthStore.getState().sessionExpired).toBe(false);
     },
   );
+});
+
+describe('UsersPage when the user changes while a write is on its way', () => {
+  /** After the change, nothing of the first administrator's write shows or is sent. */
+  async function expectNothingLeft(
+    rec: ReturnType<typeof recordRequests>,
+    release: () => void,
+    texts: string[],
+    passwords: string[],
+  ) {
+    changeUser(nextAdmin);
+    const late = await releaseAfterChange(rec, release);
+    rec.stop();
+    expect(late).toEqual([]);
+    for (const text of texts) expect(screen.queryByText(text)).not.toBeInTheDocument();
+    for (const password of passwords) {
+      expect(screen.queryByDisplayValue(password)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByText('Temporary password')).not.toBeInTheDocument();
+  }
+
+  it('shows no message and no password for an account that is created after the change', async () => {
+    const user = userEvent.setup();
+    usersBackend([adminUser()]);
+    const response = held();
+    server.use(
+      mock.post(`${API}/admin/users`, async () => {
+        await response.gate;
+        return HttpResponse.json(
+          {
+            user: adminUser({ id: 'new-user', username: 'new.tech', roles: ['TECHNICIAN'] }),
+            temporaryPassword: 'Tmp-7Qx9-Lm2p',
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    const rec = recordRequests();
+    renderUsers();
+    await rowOf('admin');
+    await user.click(screen.getByRole('button', { name: 'New user' }));
+    const dialog = await findModal('New user');
+    await user.type(within(dialog).getByLabelText('Username'), 'new.tech');
+    await user.type(within(dialog).getByLabelText('Full name'), 'New Technician');
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Technician' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Create user' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    await expectNothingLeft(rec, response.release, ['User new.tech created'], ['Tmp-7Qx9-Lm2p']);
+  });
+
+  it('shows no message for an account that is saved after the change', async () => {
+    const user = userEvent.setup();
+    usersBackend([adminUser(), listedDoctor]);
+    const response = held();
+    server.use(
+      mock.put(`${API}/admin/users/:id`, async () => {
+        await response.gate;
+        return HttpResponse.json({ ...listedDoctor, fullName: 'Dr. Renamed' });
+      }),
+    );
+    const rec = recordRequests();
+    renderUsers();
+    const row = await rowOf('doctor');
+    await user.click(within(row).getByRole('button', { name: 'Edit' }));
+    const dialog = await findModal('Edit doctor');
+    await user.type(within(dialog).getByLabelText('Full name'), ' Jr');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'PUT')).toBe(true));
+
+    await expectNothingLeft(rec, response.release, ['User doctor saved'], []);
+  });
+
+  it('shows no message for an account that is locked after the change', async () => {
+    const user = userEvent.setup();
+    usersBackend([adminUser(), listedDoctor]);
+    const response = held();
+    server.use(
+      mock.post(`${API}/admin/users/:id/lock`, async () => {
+        await response.gate;
+        return HttpResponse.json({ ...listedDoctor, status: 'LOCKED' });
+      }),
+    );
+    const rec = recordRequests();
+    renderUsers();
+    const row = await rowOf('doctor');
+    await user.click(within(row).getByRole('button', { name: 'Lock' }));
+    const confirm = await findModal('Lock doctor?');
+    await user.click(within(confirm).getByRole('button', { name: 'Lock' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    await expectNothingLeft(rec, response.release, ['doctor is locked'], []);
+  });
+
+  it('shows no password for a reset that is answered after the change', async () => {
+    const user = userEvent.setup();
+    usersBackend([adminUser(), listedDoctor]);
+    const response = held();
+    server.use(
+      mock.post(`${API}/admin/users/:id/reset-password`, async () => {
+        await response.gate;
+        return HttpResponse.json({ temporaryPassword: 'Reset-4Kd8-Pw3z' });
+      }),
+    );
+    const rec = recordRequests();
+    renderUsers();
+    const row = await rowOf('doctor');
+    await user.click(within(row).getByRole('button', { name: 'Reset password' }));
+    const confirm = await findModal('Reset the password of doctor?');
+    await user.click(within(confirm).getByRole('button', { name: 'Reset password' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    await expectNothingLeft(
+      rec,
+      response.release,
+      ['New temporary password of doctor:'],
+      ['Reset-4Kd8-Pw3z'],
+    );
+  });
+});
+
+describe('UsersPage when the same user gets new tokens while a write is on its way', () => {
+  it('still shows the message of a lock', async () => {
+    const user = userEvent.setup();
+    usersBackend([adminUser(), listedDoctor]);
+    const response = held();
+    server.use(
+      mock.post(`${API}/admin/users/:id/lock`, async () => {
+        await response.gate;
+        return HttpResponse.json({ ...listedDoctor, status: 'LOCKED' });
+      }),
+    );
+    renderUsers();
+    const row = await rowOf('doctor');
+    await user.click(within(row).getByRole('button', { name: 'Lock' }));
+    const confirm = await findModal('Lock doctor?');
+    await user.click(within(confirm).getByRole('button', { name: 'Lock' }));
+
+    renewTokens(admin);
+    response.release();
+
+    expect(await screen.findByText('doctor is locked')).toBeInTheDocument();
+  });
 });

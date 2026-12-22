@@ -6,7 +6,7 @@ import type { CreateReportRequest, InitKeyImageRequest, ReportDto } from '@/api/
 import { queryKeys } from '@/api/queryKeys';
 import { useAuthStore } from '@/features/auth/authStore';
 import { doctor, finalReport, report, researcher, study, tokens } from '@/test/fixtures';
-import { renderWithProviders } from '@/test/render';
+import { currentQueryClient, renderWithProviders } from '@/test/render';
 import i18n from '@/i18n';
 import { API, server } from '@/test/server';
 import { AddToReportButton } from './AddToReport';
@@ -246,7 +246,7 @@ describe('AddToReportButton', () => {
       const user = userEvent.setup();
       const hold = gate();
       const calls = serve([], { list: hold.opened });
-      const { queryClient } = renderButton();
+      renderButton();
       await user.click(screen.getByRole('button', { name: /Add to report/ }));
       await user.click(await screen.findByRole('button', { name: 'Add' }));
       await waitFor(() => expect(calls.lists).toBe(1));
@@ -260,7 +260,7 @@ describe('AddToReportButton', () => {
       await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
       expect(calls.created).toEqual([]);
       expect(calls.inits).toEqual([]);
-      expect(queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+      expect(currentQueryClient().getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
       expect(messages()).toHaveLength(0);
     });
 
@@ -268,7 +268,7 @@ describe('AddToReportButton', () => {
       const user = userEvent.setup();
       const hold = gate();
       const calls = serve([], { create: hold.opened });
-      const { queryClient } = renderButton();
+      renderButton();
       await user.click(screen.getByRole('button', { name: /Add to report/ }));
       const add = await screen.findByRole('button', { name: 'Add' });
       await user.click(add);
@@ -280,7 +280,7 @@ describe('AddToReportButton', () => {
       await waitFor(() => expect(finished(add)).toBe(true));
       await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
       expect(calls.inits).toEqual([]);
-      expect(queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+      expect(currentQueryClient().getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
       expect(messages()).toHaveLength(0);
     });
 

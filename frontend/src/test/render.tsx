@@ -13,6 +13,35 @@ export function createTestQueryClient(): QueryClient {
   });
 }
 
+/** The cache of each signed-in user's tree, in the order the trees were made. */
+const sessionClients: QueryClient[] = [];
+
+/** Starts the list with the client of the first tree, for the providers of a test. */
+export function startSessions(first: QueryClient) {
+  sessionClients.length = 0;
+  sessionClients.push(first);
+}
+
+/** Makes the client of a later tree, and remembers it. */
+export function newSessionClient(): QueryClient {
+  const client = createTestQueryClient();
+  sessionClients.push(client);
+  return client;
+}
+
+/** The props of `AppProviders` that let a test follow a change of user. */
+export function sessionProviders(first: QueryClient) {
+  startSessions(first);
+  return { queryClient: first, newQueryClient: newSessionClient };
+}
+
+/** The cache the signed-in user reads now: after a change of user, not the one the page began with. */
+export function currentQueryClient(): QueryClient {
+  const client = sessionClients.at(-1);
+  if (!client) throw new Error('no session started');
+  return client;
+}
+
 /** Renders the current location so tests can assert navigation. */
 export function LocationProbe() {
   const location = useLocation();
@@ -41,7 +70,7 @@ export function renderWithProviders(ui: ReactElement, options: RenderOptions = {
     { initialEntries: [route] },
   );
   const result = render(
-    <AppProviders queryClient={queryClient}>
+    <AppProviders {...sessionProviders(queryClient)}>
       <RouterProvider router={router} />
     </AppProviders>,
   );
