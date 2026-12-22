@@ -350,7 +350,23 @@ class IngestResultHandlerTest {
         assertThat(upload.getError()).isEqualTo("Sentence of the worker");
         assertThat(upload.getErrorCode()).isNull();
         assertThat(upload.getErrorNumbers()).isNull();
-        assertThat(messages()).anyMatch(m -> m.contains("Sentence of the worker"));
+        assertThat(messages()).anyMatch(m -> m.contains("reason not accepted"));
+        assertThat(messages()).noneMatch(m -> m.contains("Sentence of the worker"));
+    }
+
+    @Test
+    void aCodeThatIsNotAcceptedIsLoggedCleanedAndCutShort() {
+        handler.handle(failed("Bad image DOE_JOHN.png", "BAD\nCODE " + "X".repeat(100), null, false));
+
+        assertThat(messages()).anyMatch(m -> m.contains("reason not accepted (BADCODE" + "X".repeat(33) + ")"));
+        assertThat(messages()).noneMatch(m -> m.contains("DOE_JOHN") || m.contains("\n"));
+    }
+
+    @Test
+    void aBlankReasonIsNoReasonAndTheSentenceIsLoggedAsBefore() {
+        handler.handle(failed("Storage unavailable", " ", null, false));
+
+        assertThat(messages()).anyMatch(m -> m.contains("Storage unavailable"));
     }
 
     static Stream<Arguments> refusedReasons() {
@@ -358,7 +374,6 @@ class IngestResultHandlerTest {
         return Stream.of(
                 Arguments.of("SINGLE_SLICE", null),
                 Arguments.of("too_few_slices", ok),
-                Arguments.of("", ok),
                 Arguments.of("TOO_FEW_SLICES", null),
                 Arguments.of("TOO_FEW_SLICES", ""),
                 Arguments.of("TOO_FEW_SLICES", "{\"slices\":8}"),

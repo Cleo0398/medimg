@@ -38,6 +38,7 @@ public class IngestResultHandler {
 
     private static final Logger log = LoggerFactory.getLogger(IngestResultHandler.class);
 
+    private static final int MAX_LOGGED_CODE = 40;
     private static final long MAX_REASON_NUMBER = 1_000_000_000L;
 
     static final String UNREADABLE_RESULT = "The ingest worker returned an unreadable result";
@@ -78,7 +79,7 @@ public class IngestResultHandler {
         Instant now = clock.instant();
         if (isRejectedJobMessage(r)) {
             if (!upload.isTerminal()) {
-                fail(upload, r.error(), acceptedReason(r), false, now);
+                fail(upload, r.error(), acceptedReason(r), sentReason(r), false, now);
                 dispatcher.discardPending(upload.getId());
             }
             return;
@@ -92,7 +93,7 @@ public class IngestResultHandler {
             case STARTED -> upload.recordProgress(0, now);
             case PROGRESS -> upload.recordProgress(r.progress(), now);
             case DONE -> complete(upload, r.payloadJson(), now);
-            case FAILED -> fail(upload, r.error(), acceptedReason(r), r.retryable(), now);
+            case FAILED -> fail(upload, r.error(), acceptedReason(r), sentReason(r), r.retryable(), now);
         }
     }
 
@@ -102,7 +103,7 @@ public class IngestResultHandler {
             ingested = read(upload, payloadJson);
         } catch (JacksonException | IllegalArgumentException e) {
             log.error("Upload {}: unreadable DONE payload: {}", upload.getId(), e.getMessage());
-            fail(upload, UNREADABLE_RESULT, null, false, now);
+            fail(upload, UNREADABLE_RESULT, null, null, false, now);
             return;
         }
         Payload p = ingested.payload();
@@ -124,14 +125,16 @@ public class IngestResultHandler {
      * A retry is dispatched in this transaction, due after the backoff. Uploads of a deleted case are not retried.
      * The raw upload is deleted once the upload has failed for good: it cannot be resumed, only uploaded again.
      */
-    private void fail(UploadSession upload, String error, AcceptedReason reason, boolean retryable, Instant now) {
+    private void fail(UploadSession upload, String error, AcceptedReason reason, String sentReason, boolean retryable,
+                      Instant now) {
         String message = error == null || error.isBlank() ? "Processing failed, please upload the file again" : error;
         boolean retry = retryable && patients.exists(upload.getPatientId());
         FailureOutcome outcome = reason == null
                 ? upload.failAttempt(message, retry, props.volume().maxAttempts(), now)
                 : upload.failAttempt(message, reason.code(), reason.numbers(), retry, props.volume().maxAttempts(), now);
-        // The sentence may name a file inside the archive, so with a reason only the reason is logged.
-        String logged = reason == null ? message : "reason " + reason.code() + " " + reason.numbers();
+        // A worker that sends a reason refused the user's file, and its sentence may name a file inside an archive.
+        String logged = reason != null ? "reason " + reason.code() + " " + reason.numbers()
+                : sentReason != null ? "reason not accepted (" + sentReason + ")" : message;
         if (outcome == FailureOutcome.RETRY_SCHEDULED) {
             Instant due = now.plus(props.volume().backoffBefore(upload.getAttempt()));
             dispatcher.dispatch(upload, due);
@@ -141,6 +144,15 @@ public class IngestResultHandler {
             rawUploads.deleteAfterCommit(rawKey(upload));
             log.warn("Upload {} failed after ingest attempt {}: {}", upload.getId(), upload.getAttempt(), logged);
         }
+    }
+
+    /** The code as sent, kept to letters and cut short so it is safe to log; null when no reason was sent. */
+    private static String sentReason(IngestResult r) {
+        if (r.reason() == null || r.reason().isBlank()) {
+            return null;
+        }
+        String letters = r.reason().replaceAll("[^A-Za-z_]", "");
+        return letters.substring(0, Math.min(letters.length(), MAX_LOGGED_CODE));
     }
 
     private record AcceptedReason(UploadFailureReason code, Map<String, Long> numbers) {

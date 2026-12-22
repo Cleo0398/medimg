@@ -288,7 +288,8 @@ public class UploadSession {
 
     /**
      * The numbers of the stored reason, by name; empty when none are stored or the stored value is not an object of
-     * whole numbers.
+     * whole numbers. The column only ever holds the flat objects written by {@code markFailed}, which PostgreSQL
+     * returns with spaces after the colons and commas, so a pattern is enough here and anything else counts as none.
      */
     public Map<String, Long> failureNumbers() {
         if (errorNumbers == null) {
