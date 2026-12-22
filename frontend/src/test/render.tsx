@@ -35,7 +35,10 @@ export function sessionProviders(first: QueryClient) {
   return { queryClient: first, newQueryClient: newSessionClient };
 }
 
-/** The cache the signed-in user reads now: after a change of user, not the one the page began with. */
+/**
+ * The cache the signed-in user reads now: after a change of user, not the one the page began with.
+ * Not for StrictMode: its second call of the client initializer would leave a spare client last.
+ */
 export function currentQueryClient(): QueryClient {
   const client = sessionClients.at(-1);
   if (!client) throw new Error('no session started');
