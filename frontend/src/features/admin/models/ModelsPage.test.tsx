@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
+import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { AdminModelDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
@@ -274,6 +275,17 @@ describe('ModelsPage when the user changes while a switch is on its way', () => 
   );
 });
 
+/** The page and a button that takes it away while the app stays. */
+function PageThenAway() {
+  const [shown, setShown] = useState(true);
+  return (
+    <>
+      {shown && <ModelsPage />}
+      <button onClick={() => setShown(false)}>Leave the page</button>
+    </>
+  );
+}
+
 describe('ModelsPage when the same user gets new tokens while a switch is on its way', () => {
   it('still shows the message and keeps the answer in the cache', async () => {
     const user = userEvent.setup();
@@ -302,5 +314,37 @@ describe('ModelsPage when the same user gets new tokens while a switch is on its
         .getQueryData<AdminModelDto[]>(queryKeys.admin.models)
         ?.map((m) => m.status),
     ).toEqual(['DISABLED']);
+  });
+
+  it('still shows the message and keeps the answer when the same user left the page before it', async () => {
+    const user = userEvent.setup();
+    let status: AdminModelDto['status'] = 'ACTIVE';
+    const response = held();
+    server.use(
+      mock.get(`${API}/admin/models`, () => HttpResponse.json([{ ...adminModel(), status }])),
+      mock.post(`${API}/admin/models/:id/:action`, async () => {
+        await response.gate;
+        status = 'DISABLED';
+        return HttpResponse.json({ ...adminModel(), status });
+      }),
+    );
+    useAuthStore.getState().setSession(tokens('acc', 'ref', admin));
+    renderWithProviders(<PageThenAway />, { route: '/admin/models' });
+    const row = await rowOf(model.name);
+    await user.click(within(row).getByRole('button', { name: 'Disable' }));
+    const confirm = await findModal(`Disable ${model.name}?`);
+    await user.click(within(confirm).getByRole('button', { name: 'Disable' }));
+
+    await user.click(screen.getByRole('button', { name: 'Leave the page' }));
+    response.release();
+
+    expect(await screen.findByText(`${model.name} disabled`)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        currentQueryClient()
+          .getQueryData<AdminModelDto[]>(queryKeys.admin.models)
+          ?.map((m) => m.status),
+      ).toEqual(['DISABLED']),
+    );
   });
 });
