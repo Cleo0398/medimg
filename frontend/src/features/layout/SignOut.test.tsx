@@ -42,7 +42,7 @@ describe('Log out with a draft open', () => {
 
       await user.click(logoutButton());
 
-      await signedOut();
+      await signedOut(seen);
       expect(seen.events).toEqual(['PUT', 'logout']);
       expect(seen.puts[0]?.auth).toBe('Bearer acc');
       expect(seen.puts[0]?.body.impression).toBe('Quick note.');
@@ -56,19 +56,19 @@ describe('Log out with a draft open', () => {
 
       await logoutFromMenu(user);
 
-      await signedOut();
+      await signedOut(seen);
       expect(seen.events).toEqual(['PUT', 'logout']);
       expect(seen.puts[0]?.body.impression).toBe('From the menu.');
     });
 
     it('keeps no report text in browser storage', async () => {
       const user = userEvent.setup();
-      serveApp();
+      const seen = serveApp();
       openApp();
       await typeImpression('Private words.');
 
       await user.click(logoutButton());
-      await signedOut();
+      await signedOut(seen);
 
       const stored = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
       expect(stored).not.toContain('Private words.');
@@ -86,7 +86,7 @@ describe('Log out with a draft open', () => {
       fireEvent.change(impression, { target: { value: 'First. And more.' } });
       hold.open();
 
-      await signedOut();
+      await signedOut(seen);
       expect(seen.puts).toHaveLength(2);
       expect(seen.puts[1]?.body.impression).toBe('First. And more.');
       expect(seen.events).toEqual(['PUT', 'PUT', 'logout']);
@@ -100,7 +100,7 @@ describe('Log out with a draft open', () => {
 
       await user.click(logoutButton());
 
-      await signedOut();
+      await signedOut(seen);
       expect(seen.events).toEqual(['logout']);
       expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
     });
@@ -117,7 +117,8 @@ describe('Log out with a draft open', () => {
       expect(button).toHaveAttribute('aria-busy', 'true');
       hold.open();
 
-      await signedOut();
+      await signedOut(seen);
+      await settle();
       expect(seen.events).toEqual(['PUT', 'logout']);
     });
   });
@@ -177,7 +178,7 @@ describe('Log out with a draft open', () => {
 
       await user.click(screen.getByRole('button', { name: LEAVE }));
 
-      await signedOut();
+      await signedOut(seen);
       expect(seen.events).toEqual(['PUT', 'logout']);
     });
 
@@ -377,7 +378,7 @@ describe('Log out with a draft open', () => {
         expect(seen.events).toEqual(['PUT']);
         hold.open();
 
-        await signedOut();
+        await signedOut(seen);
         expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
         expect(seen.events).toEqual(['PUT', 'logout']);
       },
@@ -436,7 +437,7 @@ describe('Log out with a draft open', () => {
       expect(seen.events).toEqual(['PUT', 'PUT']);
       hold.open();
 
-      await signedOut();
+      await signedOut(seen);
       expect(seen.events).toEqual(['PUT', 'PUT', 'logout']);
       expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
     });
@@ -451,16 +452,16 @@ describe('Log out with a draft open', () => {
       act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
       await user.click(logoutButton());
 
-      await signedOut();
+      await signedOut(seen);
       expect(seen.events).toEqual(['PUT', 'PUT', 'logout']);
     });
 
     it('signs out with no dialog when that last save fails', async () => {
-      const { user } = await leaveWithLastSave({ otherwise: 500 });
+      const { user, seen } = await leaveWithLastSave({ otherwise: 500 });
 
       await user.click(logoutButton());
 
-      await signedOut();
+      await signedOut(seen);
       expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
     });
   });
