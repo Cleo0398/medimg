@@ -101,7 +101,10 @@ export default function ChangePasswordPage() {
       useAuthStore.getState().passwordChanged();
       form.resetFields();
       void message.success(t('account.changed'));
-      if (wasForced) void navigate(returnTarget(location.state), { replace: true });
+      if (wasForced)
+        void navigate(returnTarget(location.state, useAuthStore.getState().user?.id ?? null), {
+          replace: true,
+        });
     };
     change.mutate(values, {
       onSuccess: () => void afterChange().finally(release),

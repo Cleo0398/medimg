@@ -16,7 +16,7 @@ import ChangePasswordPage from './ChangePasswordPage';
 const NEW_PASSWORD = 'Sunrise2026x';
 
 /** The real guard around the page, as in the router: every other path shows its location. */
-function renderAt(path: string) {
+function renderAt(path: string, state?: unknown) {
   const router = createMemoryRouter(
     [
       { path: '/login', element: <div>login page</div> },
@@ -33,7 +33,7 @@ function renderAt(path: string) {
         ],
       },
     ],
-    { initialEntries: [path] },
+    { initialEntries: [state === undefined ? path : { pathname: path, state }] },
   );
   render(
     <AppProviders queryClient={createTestQueryClient()}>
@@ -380,6 +380,20 @@ describe('ChangePasswordPage', () => {
 
       expect(await screen.findByTestId('location')).toHaveTextContent('/cases?q=x');
       expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(false);
+    });
+
+    it.each([
+      ['the same user', doctor.id, '/cases?q=x'],
+      ['another user', 'someone-else', '/dashboard'],
+    ])('returns to the requested page only for %s', async (_who, owner, expected) => {
+      signIn(true);
+      passwordEndpoint();
+      refreshEndpoint();
+      renderAt('/account/password', { from: '/cases?q=x', user: owner });
+
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      expect(await screen.findByTestId('location')).toHaveTextContent(expected);
     });
 
     it('lands on the dashboard when no page was requested', async () => {
