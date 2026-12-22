@@ -3574,3 +3574,25 @@ body {
     padding: 24px;
   }
 }
+
+/* A refused file: the reason reads left-aligned inside the centred result, and the one button that
+   follows it is full width on a phone and as wide as its label from 576 px. */
+.upload-failure {
+  align-items: stretch;
+  text-align: start;
+}
+
+.upload-failure__choose.ant-btn {
+  width: 100%;
+  height: 40px;
+}
+
+@media (min-width: 576px) {
+  .upload-failure {
+    align-items: center;
+  }
+
+  .upload-failure__choose.ant-btn {
+    width: auto;
+  }
+}

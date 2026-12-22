@@ -24,7 +24,7 @@ import {
   Typography,
   Upload,
 } from 'antd';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 import { patientsApi, studiesApi } from '@/api/endpoints';
@@ -35,10 +35,10 @@ import { sameUserSignal } from '@/features/auth/sameUser';
 import { DEFAULT_THRESHOLD, isSegmentationModel } from '@/features/ai/findings';
 import { PausedNote } from '@/features/workers/PausedNote';
 import { ProblemBody } from '@/shared/components/ProblemBody';
-import { uploadFailureParts } from './uploadFailure';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { CasePicker } from './CasePicker';
+import { uploadFailureParts } from './uploadFailure';
 import {
   ACCEPT_ATTRIBUTE,
   checkSliceSpacing,
@@ -168,11 +168,20 @@ export default function UploadWizardPage() {
     if (request) run(request);
   };
 
+  const dropZone = useRef<HTMLDivElement>(null);
+  const focusDropZone = useRef(false);
   const restart = () => {
     flow.reset();
     setFile(null);
     setStep(1);
+    focusDropZone.current = true;
   };
+  // Starting again from the failed or finished step: the keyboard continues at the file choice.
+  useEffect(() => {
+    if (step !== 1 || !focusDropZone.current) return;
+    focusDropZone.current = false;
+    dropZone.current?.querySelector<HTMLElement>('.ant-upload-btn')?.focus();
+  }, [step]);
 
   const cancel = () => {
     flow.cancel();
@@ -214,19 +223,21 @@ export default function UploadWizardPage() {
 
         {step === 1 && (
           <>
-            <Upload.Dragger
-              accept={ACCEPT_ATTRIBUTE}
-              multiple={false}
-              maxCount={1}
-              showUploadList={false}
-              beforeUpload={beforeUpload}
-            >
-              <p className="ant-upload-drag-icon">
-                <InboxOutlined />
-              </p>
-              <p className="ant-upload-text">{t('upload.dropTitle')}</p>
-              <p className="ant-upload-hint">{t('upload.dropHint')}</p>
-            </Upload.Dragger>
+            <div ref={dropZone}>
+              <Upload.Dragger
+                accept={ACCEPT_ATTRIBUTE}
+                multiple={false}
+                maxCount={1}
+                showUploadList={false}
+                beforeUpload={beforeUpload}
+              >
+                <p className="ant-upload-drag-icon">
+                  <InboxOutlined />
+                </p>
+                <p className="ant-upload-text">{t('upload.dropTitle')}</p>
+                <p className="ant-upload-hint">{t('upload.dropHint')}</p>
+              </Upload.Dragger>
+            </div>
 
             {file && (
               <div className="picked-file" data-testid="picked-file">
@@ -367,23 +378,24 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
   }
 
   if (flow.phase === 'failed') {
+    const parts =
+      flow.failure?.kind === 'processing'
+        ? uploadFailureParts(t, i18n.language, {
+            error: flow.failure.detail,
+            errorReason: flow.failure.reason,
+          })
+        : null;
     // A known reason is read before the button that does what it says. The same file would fail
     // again, so the only way on is another file.
-    const own =
-      flow.failure?.kind === 'processing' &&
-      uploadFailureParts(t, i18n.language, {
-        error: flow.failure.detail,
-        errorReason: flow.failure.reason,
-      }).text !== null;
-    if (flow.failure && own) {
+    if (flow.failure && parts?.text) {
       return (
         <Result
           status="error"
           title={t('upload.phases.failed')}
           extra={
-            <div className="inline-column">
-              <FailureAlert failure={flow.failure} kind={flow.kind} />
-              <Button type="primary" onClick={onRestart}>
+            <div className="inline-column upload-failure">
+              <FailureAlert failure={flow.failure} kind={flow.kind} parts={parts} />
+              <Button type="primary" className="upload-failure__choose" onClick={onRestart}>
                 {t('upload.chooseAnother')}
               </Button>
             </div>
@@ -404,7 +416,7 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
           </Button>,
         ]}
       >
-        {flow.failure && <FailureAlert failure={flow.failure} kind={flow.kind} />}
+        {flow.failure && <FailureAlert failure={flow.failure} kind={flow.kind} parts={parts} />}
       </Result>
     );
   }
@@ -465,8 +477,17 @@ const FAILURE_STYLE = {
   textAlign: 'start',
 } as const;
 
-function FailureAlert({ failure, kind }: { failure: UploadFailure; kind: UploadKind }) {
-  const { t, i18n } = useTranslation();
+function FailureAlert({
+  failure,
+  kind,
+  parts,
+}: {
+  failure: UploadFailure;
+  kind: UploadKind;
+  /** What to say for a refused file; null for every other failure. */
+  parts: { text: string | null; detail: string | null } | null;
+}) {
+  const { t } = useTranslation();
   switch (failure.kind) {
     case 'request':
       return <ProblemAlert error={failure.error} style={FAILURE_STYLE} />;
@@ -484,10 +505,8 @@ function FailureAlert({ failure, kind }: { failure: UploadFailure; kind: UploadK
         />
       );
     case 'processing': {
-      const { text, detail } = uploadFailureParts(t, i18n.language, {
-        error: failure.detail,
-        errorReason: failure.reason,
-      });
+      const text = parts?.text ?? null;
+      const detail = parts ? parts.detail : failure.detail;
       return (
         <Alert
           type="error"

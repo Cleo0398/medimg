@@ -361,6 +361,11 @@ describe('UploadWizardPage', () => {
 
       await waitFor(() => expect(screen.queryByText('Upload failed')).not.toBeInTheDocument());
       expect(fileInput()).toBeInTheDocument();
+      // The case stays chosen, and the keyboard starts at the drop zone.
+      expect(screen.getByText(patient.code)).toBeInTheDocument();
+      await waitFor(() =>
+        expect(document.activeElement?.closest('.ant-upload-drag')).toBeInTheDocument(),
+      );
     });
 
     it("keeps today's page for an unknown code", async () => {
