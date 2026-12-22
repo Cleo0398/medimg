@@ -1177,7 +1177,7 @@ export const en: Messages = {
       confirm: {
         lockTitle: 'Lock {{username}}?',
         lockBody:
-          'They can no longer sign in or renew a session. A session already open ends within 15 minutes, when its access token expires.',
+          'They can no longer sign in. Any session they have open ends at the next request their browser sends to the server; until then, what is already on their screen stays there.',
         unlockTitle: 'Unlock {{username}}?',
         unlockBody: 'They can sign in again with their current password.',
         resetTitle: 'Reset the password of {{username}}?',
