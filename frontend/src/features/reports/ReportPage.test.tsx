@@ -609,15 +609,21 @@ describe('ReportPage', () => {
       ]);
       open();
       const impression = await screen.findByLabelText('Impression');
+      let rereads = 0;
       server.use(
         mock.put(`${API}/reports/:id`, () => HttpResponse.json({ status: 500 }, { status: 500 })),
-        mock.get(`${API}/reports/:id`, () => HttpResponse.json({ status: 500 }, { status: 500 })),
+        mock.get(`${API}/reports/:id`, () => {
+          rereads += 1;
+          return HttpResponse.json({ status: 500 }, { status: 500 });
+        }),
       );
       await user.type(impression, 'Words that cannot be saved.');
       await user.click(screen.getByRole('button', { name: 'Move key image 1 down' }));
 
-      await waitFor(() => expect(screen.getByLabelText('Impression')).toBeInTheDocument());
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await waitFor(() => expect(rereads).toBeGreaterThan(0));
+      await act(async () => {
+        await Promise.resolve();
+      });
       expect(screen.getByLabelText('Impression')).toHaveValue('Words that cannot be saved.');
     });
   });

@@ -124,7 +124,7 @@ describe('Log out with a draft open', () => {
 
   describe('when the draft cannot be saved', () => {
     it('asks, and stays signed in, after a server error', async () => {
-      const seen = serveApp({ answers: [500] });
+      const seen = serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Not sent.');
 
@@ -138,7 +138,7 @@ describe('Log out with a draft open', () => {
 
     it('goes back to the draft with the text, and the log-out stays undone', async () => {
       const user = userEvent.setup();
-      const seen = serveApp({ answers: [500] });
+      const seen = serveApp({ otherwise: 500 });
       openApp();
       const impression = await typeImpression('Keep me.');
       await user.click(logoutButton());
@@ -155,7 +155,7 @@ describe('Log out with a draft open', () => {
 
     it('closes the dialog with Escape, as going back', async () => {
       const user = userEvent.setup();
-      serveApp({ answers: [500] });
+      serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Escape.');
       fireEvent.click(logoutButton());
@@ -169,7 +169,7 @@ describe('Log out with a draft open', () => {
 
     it('logs out anyway without sending another save', async () => {
       const user = userEvent.setup();
-      const seen = serveApp({ answers: [500] });
+      const seen = serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Dropped.');
       fireEvent.click(logoutButton());
@@ -198,7 +198,7 @@ describe('Log out with a draft open', () => {
       const image = { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/k1.png' };
       const seen = serveApp({
         initial: report({ keyImages: [image] }),
-        answers: [500],
+        otherwise: 500,
         holds: [hold.opened],
       });
       openApp();
@@ -216,7 +216,7 @@ describe('Log out with a draft open', () => {
     });
 
     it('does not spin on the button once the dialog is open', async () => {
-      serveApp({ answers: [500] });
+      serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Fails quickly.');
       fireEvent.click(logoutButton());
@@ -228,7 +228,7 @@ describe('Log out with a draft open', () => {
     });
 
     it('is an alert dialog, named by its title and described by its text', async () => {
-      serveApp({ answers: [500] });
+      serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Announced.');
       fireEvent.click(logoutButton());
@@ -243,8 +243,7 @@ describe('Log out with a draft open', () => {
 
     it('returns the focus to the Log out button when the dialog came from the account menu', async () => {
       const user = userEvent.setup();
-      // Opening the menu can take longer than the autosave pause, so the first saves are all refused.
-      serveApp({ answers: [500, 500, 500] });
+      serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('From the menu.');
       await logoutFromMenu(user);
@@ -279,7 +278,7 @@ describe('Log out with a draft open', () => {
 
     it("does not log out anyway over another tab's user", async () => {
       const user = userEvent.setup();
-      const seen = serveApp({ answers: [500] });
+      const seen = serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Dropped.');
       fireEvent.click(logoutButton());
@@ -298,7 +297,7 @@ describe('Log out with a draft open', () => {
 
     it('ignores a link followed while the save runs, and asks after the failure', async () => {
       const hold = gate();
-      const seen = serveApp({ answers: [500], holds: [hold.opened] });
+      const seen = serveApp({ otherwise: 500, holds: [hold.opened] });
       const { router } = openApp();
       await typeImpression('Link meanwhile.');
       fireEvent.click(logoutButton());
@@ -314,7 +313,7 @@ describe('Log out with a draft open', () => {
     });
 
     it('keeps the question open when another page is opened', async () => {
-      const seen = serveApp({ answers: [500] });
+      const seen = serveApp({ otherwise: 500 });
       const { router } = openApp();
       await typeImpression('Question open.');
       fireEvent.click(logoutButton());
@@ -392,7 +391,7 @@ describe('Log out with a draft open', () => {
     it('waits for its last save, and then signs out with no dialog', async () => {
       const hold = gate();
       const { user, seen } = await leaveWithLastSave({
-        answers: [500],
+        otherwise: 500,
         holds: [undefined, hold.opened],
       });
 
@@ -409,7 +408,7 @@ describe('Log out with a draft open', () => {
     it('does not make the next user wait for the last save of a page that was left', async () => {
       const hold = gate();
       const { user, seen } = await leaveWithLastSave({
-        answers: [500],
+        otherwise: 500,
         holds: [undefined, hold.opened],
       });
 
@@ -421,7 +420,7 @@ describe('Log out with a draft open', () => {
     });
 
     it('signs out with no dialog when that last save fails', async () => {
-      const { user } = await leaveWithLastSave({ answers: [500, 500] });
+      const { user } = await leaveWithLastSave({ otherwise: 500 });
 
       await user.click(logoutButton());
 
@@ -450,7 +449,7 @@ describe('Log out with a draft open', () => {
     });
 
     it('closes the dialog with no message and signs nobody out', async () => {
-      const seen = serveApp({ answers: [500] });
+      const seen = serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Shown to nobody else.');
       fireEvent.click(logoutButton());

@@ -41,7 +41,7 @@ describe('Leaving a draft whose save does not work', () => {
   describe('every way out', () => {
     it('asks when a link is followed and the save is refused, and keeps the text', async () => {
       const user = userEvent.setup();
-      const seen = serveApp({ answers: [500] });
+      const seen = serveApp({ otherwise: 500 });
       const { router } = openApp();
       const impression = await typeImpression('Not saved.');
 
@@ -71,7 +71,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('asks from the account menu', async () => {
       const user = userEvent.setup();
-      serveApp({ answers: [500] });
+      serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('From the menu.');
 
@@ -84,7 +84,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('asks on the browser Back, and Back to the draft keeps the address', async () => {
       const user = userEvent.setup();
-      serveApp({ answers: [500] });
+      serveApp({ otherwise: 500 });
       const { router } = openApp({ earlierPage: true });
       const impression = await typeImpression('Back is held.');
 
@@ -100,7 +100,7 @@ describe('Leaving a draft whose save does not work', () => {
     it('asks when another version is chosen in the list', async () => {
       const user = userEvent.setup();
       const seen = serveApp({
-        answers: [500],
+        otherwise: 500,
         initial: report({ version: 2 }),
         others: [finalReport({ id: 'rep-0', version: 1 })],
       });
@@ -121,7 +121,7 @@ describe('Leaving a draft whose save does not work', () => {
       const image = { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/k1.png' };
       const seen = serveApp({
         initial: report({ keyImages: [image] }),
-        answers: [500],
+        otherwise: 500,
         holds: [hold.opened],
       });
       openApp();
@@ -232,7 +232,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('leaves anyway, tries the save once more, and says nothing when that fails', async () => {
       const user = userEvent.setup();
-      const seen = serveApp({ answers: [500, 500] });
+      const seen = serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Dropped.');
       await goToCases(user);
@@ -274,7 +274,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('opens the version when it follows a link, and releases the held link', async () => {
       const user = userEvent.setup();
-      const seen = serveApp({ ...versions(), answers: [500] });
+      const seen = serveApp({ ...versions(), otherwise: 500 });
       const { router } = openApp();
       await typeImpression('Link, then version.');
 
@@ -291,7 +291,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('releases the held link when going back to the draft after a version was chosen', async () => {
       const user = userEvent.setup();
-      serveApp({ ...versions(), answers: [500, 500] });
+      serveApp({ ...versions(), otherwise: 500 });
       const { router } = openApp();
       await typeImpression('Held, then released.');
 
@@ -312,7 +312,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('asks on the browser Back when its save is refused', async () => {
       const user = userEvent.setup();
-      serveApp({ initial: report({ keyImages: [image] }), answers: [500] });
+      serveApp({ initial: report({ keyImages: [image] }), otherwise: 500 });
       const { router } = openApp({ earlierPage: true });
       const caption = await screen.findByLabelText('Caption of key image 1');
       await user.clear(caption);
@@ -344,7 +344,7 @@ describe('Leaving a draft whose save does not work', () => {
   describe('the browser Back and Forward', () => {
     it('goes on to the earlier page after "Leave anyway", and Forward returns', async () => {
       const user = userEvent.setup();
-      serveApp({ answers: [500, 500] });
+      serveApp({ otherwise: 500 });
       const { router } = openApp({ earlierPage: true });
       await typeImpression('Back, leave anyway.');
 
@@ -379,7 +379,7 @@ describe('Leaving a draft whose save does not work', () => {
     it('lets a log-out take over a held page change, with one question', async () => {
       const user = userEvent.setup();
       const hold = gate();
-      const seen = serveApp({ answers: [500], holds: [hold.opened] });
+      const seen = serveApp({ otherwise: 500, holds: [hold.opened] });
       openApp();
       await typeImpression('Both.');
       await goToCases(user);
@@ -396,7 +396,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('ignores a link while the log-out question is open', async () => {
       const user = userEvent.setup();
-      serveApp({ answers: [500] });
+      serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Question first.');
       fireEvent.click(logoutButton());
@@ -411,7 +411,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('ends on the sign-in page after "Log out anyway", with no second question', async () => {
       const user = userEvent.setup();
-      serveApp({ answers: [500] });
+      serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Out.');
       fireEvent.click(logoutButton());
@@ -445,7 +445,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('closes the question with no message and sends nothing for the new user', async () => {
       const user = userEvent.setup();
-      const seen = serveApp({ answers: [500] });
+      const seen = serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Mine too.');
       await goToCases(user);
@@ -461,7 +461,7 @@ describe('Leaving a draft whose save does not work', () => {
   });
 
   it('asks nothing when a forced password change replaces the layout', async () => {
-    const seen = serveApp({ answers: [500] });
+    const seen = serveApp({ otherwise: 500 });
     openApp();
     await typeImpression('Before the change.');
 

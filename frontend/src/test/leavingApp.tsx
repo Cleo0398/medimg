@@ -17,6 +17,8 @@ export type Answer = 'ok' | 500 | 409;
 export interface Options {
   /** What each save is answered with, in order; the rest are saved. */
   answers?: Answer[];
+  /** What every save after those is answered with. Use it where a refusal must not depend on how many saves come first. */
+  otherwise?: Answer;
   /** Each save waits for its gate, in order, before it is answered. */
   holds?: Array<Promise<void> | undefined>;
   initial?: ReportDto;
@@ -45,6 +47,7 @@ export function gate() {
 /** The report API of the page, and the sign-out. */
 export function serveApp({
   answers = [],
+  otherwise,
   holds = [],
   initial = report(),
   others = [],
@@ -75,7 +78,7 @@ export function serveApp({
       seen.puts.push({ body, auth: request.headers.get('Authorization') });
       seen.events.push('PUT');
       await holds[index];
-      const answer = answers[index] ?? 'ok';
+      const answer = answers[index] ?? otherwise ?? 'ok';
       if (answer !== 'ok') {
         return HttpResponse.json({ status: answer, detail: 'refused' }, { status: answer });
       }

@@ -153,12 +153,23 @@ function CaptionInput({
   useEffect(() => {
     latest.current = { text, onSave };
   });
-  const save = async (): Promise<boolean> => {
+  // A blur and a page change at the same moment share one save.
+  const pending = useRef<Promise<boolean> | null>(null);
+  const save = (): Promise<boolean> => {
+    if (pending.current) return pending.current;
     const next = latest.current.text.trim();
-    if (next === saved.current) return true;
-    const ok = (await latest.current.onSave(next)) !== false;
-    if (ok) saved.current = next;
-    return ok;
+    if (next === saved.current) return Promise.resolve(true);
+    const run = Promise.resolve(latest.current.onSave(next))
+      .then((result) => {
+        const ok = result !== false;
+        if (ok) saved.current = next;
+        return ok;
+      })
+      .finally(() => {
+        pending.current = null;
+      });
+    pending.current = run;
+    return run;
   };
   const commit = () => {
     void save();
