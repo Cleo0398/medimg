@@ -313,9 +313,53 @@ body {
 .picked-file__name {
   font-weight: 500;
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * The steps above the form name the case and the file. A title stays on one line and keeps its
+ * width, so antd's minimum of 32 px for a step is lifted. The description under a step never sets
+ * the step's width: the file name has no width of its own and gives way first, keeping its suffix.
+ * The case code keeps its width until the room runs out, so it is cut only while the file name is
+ * cut too; a line may break after a hyphen of the code on a phone, and nowhere else.
+ */
+.upload-steps.ant-steps.ant-steps-horizontal > .ant-steps-item {
+  min-width: auto;
+}
+
+.upload-steps.ant-steps .ant-steps-item-title {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.upload-steps__file {
+  display: flex;
+  contain: inline-size;
+  white-space: nowrap;
+}
+
+.upload-steps__stem {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.upload-steps__suffix {
+  flex-shrink: 0;
+}
+
+.upload-steps__code {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+}
+
+.upload-steps__code-text {
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  word-break: var(--cjk-word-break, normal);
 }
 
 .process-step {
@@ -3355,13 +3399,12 @@ body {
     max-width: 100%;
   }
 
-  /* A long file name takes its own line and wraps; there is no hover on a phone to read it in full. */
+  /* A long file name takes its own line; there is no hover on a phone to read it in full. */
   .picked-file__name {
     flex: 1 1 calc(100% - 28px);
-    min-width: 0;
-    overflow: visible;
-    overflow-wrap: anywhere;
-    text-overflow: clip;
+  }
+
+  .upload-steps__code-text {
     white-space: normal;
   }
 

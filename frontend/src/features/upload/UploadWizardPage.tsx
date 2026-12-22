@@ -14,6 +14,7 @@ import {
   Button,
   Card,
   Form,
+  Grid,
   Progress,
   Result,
   Select,
@@ -56,6 +57,7 @@ import {
   type UploadFailure,
   type UploadPhase,
 } from './useUploadFlow';
+import { StepCaseCode, StepFileName } from './StepTexts';
 import { ZipContentFields } from './ZipContentFields';
 
 /**
@@ -89,6 +91,8 @@ export default function UploadWizardPage() {
   const { message } = App.useApp();
   const [params] = useSearchParams();
   const preselectedId = params.get('caseId');
+  // The steps lie side by side only where the side menu is open; below that they stack.
+  const wide = Grid.useBreakpoint().lg === true;
 
   const [step, setStep] = useState(0);
   const [picked, setPicked] = useState<PatientDto | null>(null);
@@ -192,11 +196,20 @@ export default function UploadWizardPage() {
     <div className="page page--narrow">
       <Typography.Title level={3}>{t('upload.title')}</Typography.Title>
       <Steps
+        className="upload-steps"
         current={step}
+        responsive={false}
+        orientation={wide ? 'horizontal' : 'vertical'}
         style={{ marginBottom: 24 }}
         items={[
-          { title: t('upload.steps.case'), content: patient?.code },
-          { title: t('upload.steps.file'), content: file?.file.name },
+          {
+            title: t('upload.steps.case'),
+            content: patient && <StepCaseCode code={patient.code} />,
+          },
+          {
+            title: t('upload.steps.file'),
+            content: file && <StepFileName name={file.file.name} />,
+          },
           { title: t('upload.steps.process') },
         ]}
       />

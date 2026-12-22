@@ -2,7 +2,8 @@
  * Real-browser layout check at phone widths (390, 360 and 320 px) on the production build, with a
  * mocked API: no sideways scroll, nothing outside the window and no text cut inside its button or
  * label, with a long case code and long values, in all four languages. A test loads a page and
- * narrows the window step by step; a page that has to be opened again for each width says so.
+ * narrows the window step by step; a page that has to be opened again for each width says so. The
+ * upload steps are also checked from 320 to 1024 px.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { syntheticChestXray } from './fixtures/png';
@@ -39,6 +40,9 @@ const admin = { id: 'u2', username: 'admin', fullName: 'Admin Demo', roles: ['AD
 type Who = typeof doctor;
 
 type Json = Record<string, unknown>;
+
+/** The 23 characters of the sample cases' codes. */
+const SAMPLE_CODE = 'SAMPLE-CXR-00000045_000';
 
 const patient = {
   id: PATIENT_ID,
@@ -142,7 +146,8 @@ const model = {
   labels: ['Cardiomegaly'],
 };
 
-function uploadApi(outcome: 'done' | 'failed'): Json {
+function uploadApi(outcome: 'done' | 'failed', code = LONG_CODE): Json {
+  const caseOfCode = { ...patient, code };
   const result =
     outcome === 'done'
       ? {
@@ -163,9 +168,9 @@ function uploadApi(outcome: 'done' | 'failed'): Json {
         };
   return {
     ...authApi(doctor),
-    [`GET /api/v1/patients/${PATIENT_ID}`]: patient,
+    [`GET /api/v1/patients/${PATIENT_ID}`]: caseOfCode,
     'GET /api/v1/patients': {
-      content: [patient],
+      content: [caseOfCode],
       page: 0,
       size: 20,
       totalElements: 1,
@@ -194,9 +199,9 @@ const LONG_FILE_NAME = `chest-radiograph-posteroanterior-view-${'0'.repeat(12)}.
  * Opens the upload page on the chosen case (step 1). The function it returns goes on to step 2
  * and picks a file with a long name.
  */
-async function pickFile(page: Page, lang: Lang) {
+async function pickFile(page: Page, lang: Lang, code = LONG_CODE) {
   await page.goto(`/upload?caseId=${PATIENT_ID}`);
-  await expect(page.getByText(LONG_CODE).first()).toBeVisible();
+  await expect(page.getByText(code).first()).toBeVisible();
   return async () => {
     await page.getByRole('button', { name: MESSAGES[lang].common.next }).click();
     await page.locator('input[type=file]').setInputFiles({
@@ -209,8 +214,8 @@ async function pickFile(page: Page, lang: Lang) {
 }
 
 /** The long file name is shown in full, on as many lines as it needs, and is not cut with dots. */
-async function expectFileNameWhole(page: Page) {
-  await page.setViewportSize({ width: 320, height: HEIGHT });
+async function expectFileNameWhole(page: Page, width = 320) {
+  await page.setViewportSize({ width, height: HEIGHT });
   const name = page.locator('.picked-file__name');
   await expect(name).toHaveText(LONG_FILE_NAME);
   await expect
@@ -239,6 +244,180 @@ async function expectOptionsWhole(page: Page, list: string) {
     .toEqual([]);
   await page.keyboard.press('Escape');
   await expect(options.first()).toBeHidden();
+}
+
+const STEP_WIDTHS = [320, 360, 576, 768, 991, 992, 1024] as const;
+/** Headless Chromium has overlay scrollbars; this is the room a classic one takes. */
+const SCROLLBAR = 15;
+
+/**
+ * What is wrong with the upload steps at the current width, as readable lines. Each title is one
+ * line, whole and clear of the other steps; the case code is whole and never broken inside a
+ * part between hyphens; the file name is whole with its suffix. When the case code is cut, the
+ * file name is cut too.
+ */
+async function stepProblems(page: Page, titles: string[], code: string, fileName: string) {
+  return page.evaluate(
+    ({ titles: expected, code: caseCode, fileName: name }) => {
+      const problems: string[] = [];
+      const steps = document.querySelector('.upload-steps');
+      if (!steps) return ['no steps'];
+      const width = window.innerWidth;
+      const vertical = width < 992;
+      const orientation = vertical ? 'ant-steps-vertical' : 'ant-steps-horizontal';
+      if (!steps.classList.contains(orientation)) problems.push(`the steps are not ${orientation}`);
+
+      // The side menu opens and folds over 0.2 s: until it has its final width the column is
+      // not the one this width gives.
+      const sider = document.querySelector('.app-sider');
+      const menu = vertical ? 64 : 208;
+      if (sider && Math.abs(sider.getBoundingClientRect().width - menu) > 0.5)
+        problems.push(
+          `the side menu is ${sider.getBoundingClientRect().width} px wide, not ${menu}`,
+        );
+
+      const box = steps.getBoundingClientRect();
+      const pageBox = document.querySelector('.page')?.getBoundingClientRect();
+      if (pageBox && box.right > pageBox.right + 0.5)
+        problems.push('the steps end outside the page');
+      if (document.documentElement.scrollWidth > width) problems.push('the page scrolls sideways');
+
+      const lineHeightOf = (el: Element) => {
+        const style = getComputedStyle(el);
+        const parsed = parseFloat(style.lineHeight);
+        return Number.isNaN(parsed) ? parseFloat(style.fontSize) * 1.4 : parsed;
+      };
+      const tops = (node: Node, from: number, to: number) => {
+        const range = document.createRange();
+        range.setStart(node, from);
+        range.setEnd(node, to);
+        return Array.from(range.getClientRects(), (rect) => rect.top);
+      };
+      const overlap = (a: DOMRect, b: DOMRect) =>
+        a.left < b.right - 0.5 &&
+        b.left < a.right - 0.5 &&
+        a.top < b.bottom - 0.5 &&
+        b.top < a.bottom - 0.5;
+
+      const titleEls = Array.from(steps.querySelectorAll('.ant-steps-item-title'));
+      const icons = Array.from(steps.querySelectorAll('.ant-steps-item-icon'));
+      if (titleEls.length !== expected.length) problems.push(`${titleEls.length} titles`);
+      titleEls.forEach((el, i) => {
+        const text = (el.textContent ?? '').trim();
+        const r = el.getBoundingClientRect();
+        if (text !== expected[i]) problems.push(`title ${i + 1} reads "${text}"`);
+        if (r.height >= lineHeightOf(el) * 1.5)
+          problems.push(`title "${text}" is ${r.height} px high`);
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const lines = tops(node, 0, (node.textContent ?? '').length);
+          if (lines.length > 0 && Math.max(...lines) - Math.min(...lines) > 4)
+            problems.push(`title "${text}" breaks inside`);
+        }
+        if (el.scrollWidth > el.clientWidth + 1) problems.push(`title "${text}" is squeezed`);
+        titleEls.forEach((other, j) => {
+          if (j !== i && overlap(r, other.getBoundingClientRect()))
+            problems.push(`title "${text}" overlaps title ${j + 1}`);
+        });
+        icons.forEach((icon, j) => {
+          if (j !== i && overlap(r, icon.getBoundingClientRect()))
+            problems.push(`title "${text}" overlaps icon ${j + 1}`);
+        });
+        if (r.right > box.right + 0.5 || r.left < box.left - 0.5)
+          problems.push(`title "${text}" is outside the steps`);
+      });
+
+      const codeEl = steps.querySelector('.upload-steps__code');
+      const codeText = steps.querySelector<HTMLElement>('.upload-steps__code-text');
+      const stem = steps.querySelector<HTMLElement>('.upload-steps__stem');
+      const fileEl = steps.querySelector<HTMLElement>('.upload-steps__file');
+      if (!codeEl || !codeText) problems.push('no case code');
+      else {
+        if (codeEl.getAttribute('title') !== caseCode) problems.push('the case code has no title');
+        if ((codeText.textContent ?? '') !== caseCode)
+          problems.push(`the case code reads "${codeText.textContent ?? ''}"`);
+        const placed: Array<{ part: string; top: number }> = [];
+        const walker = document.createTreeWalker(codeText, NodeFilter.SHOW_TEXT);
+        const cut = codeText.scrollWidth > codeText.clientWidth + 1;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const text = node.textContent ?? '';
+          const lines = tops(node, 0, text.length);
+          if (lines.length > 0 && Math.max(...lines) - Math.min(...lines) > 4)
+            problems.push(`the case code breaks inside "${text}"`);
+          if (lines.length > 0) placed.push({ part: text, top: Math.min(...lines) });
+        }
+        if (width >= 576) {
+          const tops2 = placed.map((p) => p.top);
+          if (tops2.length > 0 && Math.max(...tops2) - Math.min(...tops2) > 4)
+            problems.push('the case code is on more than one line');
+        } else {
+          placed.forEach((p, i) => {
+            const next = placed[i + 1];
+            if (next && Math.abs(next.top - p.top) > 4 && !p.part.endsWith('-'))
+              problems.push(`the case code breaks after "${p.part}"`);
+          });
+        }
+        const stepBox = codeEl.closest('.ant-steps-item')?.getBoundingClientRect();
+        const textBox = codeText.getBoundingClientRect();
+        if (stepBox && (textBox.right > stepBox.right + 0.5 || textBox.left < stepBox.left - 0.5))
+          problems.push('the case code is outside its step');
+        if (caseCode.length <= 23 && cut) problems.push('the case code is cut');
+        if (caseCode.length > 23 && vertical && width >= 576 && cut)
+          problems.push('the longest case code is cut in the stacked steps');
+        if (cut && stem && stem.scrollWidth <= stem.clientWidth + 1)
+          problems.push('the case code is cut while the file name is whole');
+      }
+
+      if (!fileEl || !stem) problems.push('no file name');
+      else {
+        if ((fileEl.textContent ?? '') !== name) problems.push('the file name is not in the step');
+        if (fileEl.getAttribute('title') !== name) problems.push('the file name has no title');
+        if (fileEl.getBoundingClientRect().height >= lineHeightOf(fileEl) * 1.5)
+          problems.push('the file name is on more than one line');
+        const suffix = fileEl.querySelector('.upload-steps__suffix')?.getBoundingClientRect();
+        const outer = fileEl.getBoundingClientRect();
+        const fileStep = fileEl.closest('.ant-steps-item')?.getBoundingClientRect();
+        if (fileStep && (outer.right > fileStep.right + 0.5 || outer.left < fileStep.left - 0.5))
+          problems.push('the file name is outside its step');
+        if (!suffix || suffix.width <= 0) problems.push('the suffix has no width');
+        else if (suffix.right > outer.right + 0.5) problems.push('the suffix is outside');
+      }
+      return problems;
+    },
+    { titles, code, fileName },
+  );
+}
+
+for (const lang of LANGS) {
+  for (const code of [LONG_CODE, SAMPLE_CODE]) {
+    test(`upload: the steps keep their titles and the case code whole from 320 to 1024 px (${lang}, ${code === SAMPLE_CODE ? 'sample code' : 'longest code'})`, async ({
+      page,
+    }) => {
+      const words = MESSAGES[lang].upload.steps;
+      const titles = [words.case, words.file, words.process];
+      await serve(page, lang, doctor, uploadApi('done', code));
+      const toStepTwo = await pickFile(page, lang, code);
+      await page.setViewportSize({ width: 576, height: HEIGHT });
+      await toStepTwo();
+      const check = (width: number, note = '') =>
+        expect
+          .poll(() => stepProblems(page, titles, code, LONG_FILE_NAME), {
+            message: `at ${width} px${note}`,
+          })
+          .toEqual([]);
+      for (const width of STEP_WIDTHS) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await check(width);
+      }
+      await page.addStyleTag({ content: `html { padding-right: ${SCROLLBAR}px; }` });
+      for (const width of STEP_WIDTHS.filter((w) => w >= 576)) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await check(width, ' with a scrollbar');
+      }
+      await expectFileNameWhole(page, 768);
+      await expectFileNameWhole(page, 1024);
+    });
+  }
 }
 
 for (const lang of LANGS) {
@@ -626,9 +805,6 @@ for (const lang of LANGS) {
 
 const LONG_NAME = 'Dr. Demo Nguyen Van An Long Family Name';
 const HEADER_WIDTHS = [576, 768, 992, 1024] as const;
-/** Headless Chromium has overlay scrollbars; this is the room a classic one takes. */
-const SCROLLBAR = 15;
-
 /** The boxes of the header's controls: inside the header, below the banner, none over another. */
 async function headerProblems(page: Page): Promise<string[]> {
   return page.evaluate(() => {

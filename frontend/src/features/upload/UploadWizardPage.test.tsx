@@ -1,7 +1,7 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InitUploadRequest, UploadDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import { RequirePermission } from '@/features/auth/RequirePermission';
@@ -214,7 +214,8 @@ describe('UploadWizardPage', () => {
 
     expect(screen.queryByTestId('picked-file')).not.toBeInTheDocument();
     const steps = document.querySelector('.ant-steps');
-    expect(steps && within(steps as HTMLElement).queryByText('big.png')).toBeFalsy();
+    expect(steps).not.toBeNull();
+    expect(steps?.textContent ?? '').not.toContain('big.png');
   });
 
   it('stops polling after the processing timeout and offers retry / back', async () => {
@@ -849,5 +850,89 @@ describe('UploadWizardPage', () => {
         expect(state.calls).toBe(0);
       });
     });
+  });
+});
+
+/** Answers the media queries as a window `width` px wide would. */
+function stubWindowWidth(width: number) {
+  const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => {
+      const min = /\(min-width:\s*(\d+(?:\.\d+)?)px\)/.exec(query);
+      const max = /\(max-width:\s*(\d+(?:\.\d+)?)px\)/.exec(query);
+      const matches = (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
+      return {
+        matches,
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      };
+    },
+  });
+  return () => {
+    if (original) Object.defineProperty(window, 'matchMedia', original);
+  };
+}
+
+describe('the steps of the upload wizard', () => {
+  let restore: () => void = () => undefined;
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+  });
+  afterEach(() => {
+    restore();
+    restore = () => undefined;
+  });
+
+  function openWizard(code = patient.code) {
+    server.use(
+      mock.get(`${API}/patients/${patient.id}`, () => HttpResponse.json({ ...patient, code })),
+      mock.get(`${API}/patients`, () =>
+        HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 }),
+      ),
+    );
+    return renderWithProviders(<UploadWizardPage />, {
+      route: `/upload?caseId=${patient.id}`,
+      path: '/upload',
+    });
+  }
+
+  it.each([
+    [900, 'ant-steps-vertical'],
+    [1000, 'ant-steps-horizontal'],
+  ])('at %s px the steps are %s', async (width, expected) => {
+    restore = stubWindowWidth(width);
+    openWizard();
+    await screen.findByRole('button', { name: 'Next' });
+    const steps = document.querySelector('.ant-steps');
+    expect(steps).toHaveClass(expected);
+  });
+
+  it('names the case and the file in full, with the suffix apart', async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    const code = 'SAMPLE-CXR-00000045_000';
+    const name = 'chest-radiograph-posteroanterior-view-000000000000.nii.gz';
+    openWizard(code);
+    const next = screen.getByRole('button', { name: 'Next' });
+    await waitFor(() => expect(next).toBeEnabled());
+    await user.click(next);
+    await user.upload(fileInput(), new File([new Uint8Array([1, 2, 3])], name));
+    await screen.findByTestId('picked-file');
+
+    const caseText = document.querySelector<HTMLElement>('.upload-steps__code');
+    expect(caseText?.textContent).toBe(code);
+    expect(caseText).toHaveAttribute('title', code);
+    // A line may break after each hyphen, and nowhere else.
+    expect(caseText?.querySelectorAll('wbr')).toHaveLength(2);
+    expect(caseText?.innerHTML).toContain('SAMPLE-<wbr>CXR-<wbr>00000045_000');
+
+    const fileText = document.querySelector<HTMLElement>('.upload-steps__file');
+    expect(fileText?.textContent).toBe(name);
+    expect(fileText).toHaveAttribute('title', name);
+    expect(fileText?.querySelector('.upload-steps__suffix')?.textContent).toBe('.nii.gz');
   });
 });

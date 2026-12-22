@@ -3,6 +3,7 @@ import {
   checkSliceSpacing,
   checkUploadFile,
   classifyFile,
+  fileNameParts,
   MAX_UPLOAD_BYTES,
 } from './fileValidation';
 
@@ -88,5 +89,21 @@ describe('slice spacing of an image stack', () => {
   it('refuses a partial entry instead of completing it with 1 mm', () => {
     expect(checkSliceSpacing([0.8, 0.8, null])).toEqual({ ok: false, problem: 'incomplete' });
     expect(checkSliceSpacing([null, null, 3])).toEqual({ ok: false, problem: 'incomplete' });
+  });
+});
+
+describe('fileNameParts', () => {
+  it.each([
+    ['scan.nii.gz', 'scan', '.nii.gz'],
+    ['CT.NII.GZ', 'CT', '.NII.GZ'],
+    ['x.png', 'x', '.png'],
+    ['x.jpeg', 'x', '.jpeg'],
+    ['x.dcm', 'x', '.dcm'],
+    ['photo', 'photo', ''],
+    ['archive.v2.bin', 'archive.v2', '.bin'],
+    ['.hidden', '.hidden', ''],
+  ])('splits %s into %s and %s', (name, stem, suffix) => {
+    expect(fileNameParts(name)).toEqual({ stem, suffix });
+    expect(stem + suffix).toBe(name);
   });
 });
