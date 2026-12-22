@@ -4,8 +4,8 @@ import { useCallback, useEffect, useId, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 /**
- * Asked when logging out or leaving could not save the open draft. "Back to the draft" is the safe choice: it has
- * the focus, and Escape does the same. A click outside decides nothing.
+ * Asked when logging out or leaving could not save the open draft. "Back to the draft" is the safe
+ * choice: it has the focus, and Escape does the same. A click outside decides nothing.
  */
 export function UnsavedDialog({
   kind,

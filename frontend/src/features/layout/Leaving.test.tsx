@@ -307,6 +307,40 @@ describe('Leaving a draft whose save does not work', () => {
     });
   });
 
+  describe('a caption still being typed', () => {
+    const image = { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/k1.png' };
+
+    it('asks on the browser Back when its save is refused', async () => {
+      const user = userEvent.setup();
+      serveApp({ initial: report({ keyImages: [image] }), answers: [500] });
+      const { router } = openApp({ earlierPage: true });
+      const caption = await screen.findByLabelText('Caption of key image 1');
+      await user.clear(caption);
+      await user.type(caption, 'Half a capt');
+
+      await act(() => router.navigate(-1));
+
+      expect(await screen.findByText(TITLE)).toBeInTheDocument();
+      expect(router.state.location.pathname).toMatch(/\/report$/);
+      expect(screen.getByLabelText('Caption of key image 1')).toHaveValue('Half a capt');
+    });
+
+    it('is saved before the browser Back opens the earlier page', async () => {
+      const user = userEvent.setup();
+      const seen = serveApp({ initial: report({ keyImages: [image] }) });
+      const { router } = openApp({ earlierPage: true });
+      const caption = await screen.findByLabelText('Caption of key image 1');
+      await user.clear(caption);
+      await user.type(caption, 'Typed, not left');
+
+      await act(() => router.navigate(-1));
+
+      expect(await screen.findByText('The cases page')).toBeInTheDocument();
+      expect(seen.puts[0]?.body.keyImages).toEqual([{ id: 'k1', caption: 'Typed, not left' }]);
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    });
+  });
+
   describe('the browser Back and Forward', () => {
     it('goes on to the earlier page after "Leave anyway", and Forward returns', async () => {
       const user = userEvent.setup();

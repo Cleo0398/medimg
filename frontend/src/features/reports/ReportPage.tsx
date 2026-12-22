@@ -469,7 +469,7 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
       </Card>
 
       <Card title={t('reports.keyImages.title')}>
-        <KeyImagesEditor report={report} onChange={(items) => void draft.saveKeyImages(items)} />
+        <KeyImagesEditor report={report} onChange={(items) => draft.saveKeyImages(items)} />
       </Card>
 
       <Card>

@@ -1,8 +1,9 @@
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined } from '@ant-design/icons';
 import { Button, Empty, Input, Popconfirm, Tag, Tooltip, Typography } from 'antd';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { registerUnsavedWork } from '@/features/auth/unsavedWork';
 import {
   KEY_IMAGE_CAPTION_MAX,
   KEY_IMAGE_MAX_COUNT,
@@ -63,7 +64,8 @@ export function KeyImagesEditor({
   onChange,
 }: {
   report: ReportDto;
-  onChange: (items: KeyImageOrderItem[]) => void;
+  /** Saves the change; answers whether the server has it. */
+  onChange: (items: KeyImageOrderItem[]) => Promise<boolean> | void;
 }) {
   const { t } = useTranslation();
   const showProblem = useProblemToast();
@@ -143,13 +145,37 @@ function CaptionInput({
 }: {
   initial: string;
   label: string;
-  onSave: (text: string) => void;
+  onSave: (text: string) => Promise<boolean> | void;
 }) {
   const [text, setText] = useState(initial);
-  const commit = () => {
-    const next = text.trim();
-    if (next !== initial) onSave(next);
+  const saved = useRef(initial);
+  const latest = useRef({ text, onSave });
+  useEffect(() => {
+    latest.current = { text, onSave };
+  });
+  const save = async (): Promise<boolean> => {
+    const next = latest.current.text.trim();
+    if (next === saved.current) return true;
+    const ok = (await latest.current.onSave(next)) !== false;
+    if (ok) saved.current = next;
+    return ok;
   };
+  const commit = () => {
+    void save();
+  };
+  // A caption not yet left with Enter or a click elsewhere is work a page change must save.
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  });
+  useEffect(
+    () =>
+      registerUnsavedWork({
+        isUnsaved: () => latest.current.text.trim() !== saved.current,
+        save: () => saveRef.current(),
+      }),
+    [],
+  );
   return (
     <Input
       size="small"
