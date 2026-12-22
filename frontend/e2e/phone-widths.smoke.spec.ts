@@ -288,8 +288,14 @@ for (const lang of LANGS) {
           text: Math.round(width('.ant-result .ant-alert-section')),
         };
       });
-    await expect.poll(async () => (await widths()).alert - (await widths()).body).toBe(0);
-    expect((await widths()).text).toBeGreaterThan(90);
+    // The side menu folds with an animation after the resize, so both widths are awaited.
+    await expect
+      .poll(async () => {
+        const { alert, body } = await widths();
+        return alert - body;
+      })
+      .toBe(0);
+    await expect.poll(async () => (await widths()).text).toBeGreaterThan(90);
   });
 }
 
