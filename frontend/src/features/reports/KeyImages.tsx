@@ -3,6 +3,7 @@ import { Button, Empty, Input, Popconfirm, Tag, Tooltip, Typography } from 'antd
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { registerUnsavedWork } from '@/features/auth/unsavedWork';
 import {
   KEY_IMAGE_CAPTION_MAX,
@@ -12,7 +13,6 @@ import {
   type ReportKeyImageDto,
 } from '@/api/types';
 import { useProblemToast } from '@/shared/lib/useProblemToast';
-import { sameUserSignal } from '@/features/auth/sameUser';
 import { useRemoveKeyImage } from './hooks';
 import { keyImageItems, moveKeyImage, orderedKeyImages as ordered } from './reportModel';
 

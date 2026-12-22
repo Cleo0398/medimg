@@ -1441,6 +1441,7 @@ describe('ReportPage when the user changes while a write is on its way', () => {
     rec.stop();
 
     expect(late).toEqual([]);
+    expect(document.querySelector('.ant-message-notice')).toBeNull();
   });
 
   it('reads the report again after a key image is removed when the same user gets new tokens', async () => {
