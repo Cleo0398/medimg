@@ -19,7 +19,7 @@ from tests.radiographs import (
     with_voi_lut,
 )
 from tests.reasons import rejected
-from worker.errors import RejectedUpload, UploadReason
+from worker.errors import UploadReason
 from worker.ingest.radiograph import ingest_radiograph, window
 
 
@@ -261,9 +261,8 @@ def test_too_large_is_refused_before_decoding(tmp_path):
 def test_not_dicom_is_refused(tmp_path):
     path = tmp_path / "upload"
     path.write_bytes(b"\0" * 128 + b"DICM" + b"\xff" * 64)
-    with pytest.raises(RejectedUpload, match=r"not a readable DICOM|no pixel data") as exc:
+    with rejected(UploadReason.NO_IMAGES, match="no pixel data"):
         ingest_radiograph(path, lambda _: None)
-    assert exc.value.reason in (UploadReason.UNREADABLE_FILE, UploadReason.NO_IMAGES)
 
 
 def test_undecodable_pixel_data_is_refused(tmp_path):
