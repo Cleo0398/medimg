@@ -554,6 +554,47 @@ describe('ChangePasswordPage', () => {
       expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
     });
 
+    it.each([
+      ['a server error', () => new HttpResponse(null, { status: 503 })],
+      ['a network error', () => HttpResponse.error()],
+    ])(
+      'changes nothing for the next user when the renewal fails with %s after the user changed',
+      async (_how, fail) => {
+        signIn(true);
+        passwordEndpoint();
+        let release: () => void = () => undefined;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const rec = recordRequests();
+        server.use(
+          mock.post(`${API}/auth/refresh`, async () => {
+            await held;
+            return fail();
+          }),
+        );
+        const router = renderAt('/account/password');
+        const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+        await user.click(screen.getByRole('button', { name: 'Change password' }));
+        await waitFor(() =>
+          expect(rec.all.some((r) => r.path.endsWith('/auth/refresh'))).toBe(true),
+        );
+
+        changeUser({ ...admin, passwordChangeRequired: true });
+        await quiet();
+        const from = rec.all.length;
+        release();
+        await quiet();
+        rec.stop();
+
+        expect(rec.since(from)).toEqual([]);
+        expect(screen.queryByText('Password changed')).not.toBeInTheDocument();
+        expect(document.querySelector('.ant-message-notice')).toBeNull();
+        expect(router.state.location.pathname).toBe('/account/password');
+        expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
+      },
+    );
+
     it('goes on for the same user who gets new tokens while the change is answered', async () => {
       signIn(true);
       let release: () => void = () => undefined;
