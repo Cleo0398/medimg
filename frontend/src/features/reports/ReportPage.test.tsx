@@ -686,9 +686,8 @@ describe('ReportPage', () => {
           'idle',
         ),
       );
-      await act(async () => {
-        await Promise.resolve();
-      });
+      // The cache tells React about a change from a timer, so one timer tick must pass.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
       expect(screen.getByLabelText('Caption of key image 1')).toHaveValue('Refused caption');
       expect(hasBlockingWork()).toBe(true);
     });
