@@ -813,6 +813,27 @@ test('browser Back from an unsaved draft asks, and going back to the draft keeps
   await expect(page.getByLabel('Impression')).toHaveValue('Typed before Back.');
 });
 
+test('browser Back from an unsaved draft goes on to the earlier page after "Leave anyway"', async ({
+  page,
+}) => {
+  await serve(page, 'en', doctor, reportApi(doctor, 'DRAFT', 'CASE-1'));
+  await refuseDraftSave(page);
+  await page.goto('/account/password');
+  await page.evaluate((path) => {
+    history.pushState({ usr: null, key: 'report', idx: 1 }, '', path);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, `/studies/${STUDY_ID}/report`);
+  await page.getByLabel('Impression').fill('Typed before Back.');
+  await page.goBack();
+
+  const dialog = page.locator('.unsaved-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/studies/${STUDY_ID}/report`));
+  await dialog.getByRole('button', { name: 'Leave anyway' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/account\/password/);
+});
+
 test('log out saves the text typed a moment ago before it signs out', async ({ page }) => {
   const seen: string[] = [];
   await serve(page, 'en', doctor, reportApi(doctor, 'DRAFT', 'CASE-1'));
