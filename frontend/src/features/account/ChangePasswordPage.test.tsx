@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
+import { useState, type ReactElement } from 'react';
 import { Outlet, createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/AppProviders';
@@ -15,8 +16,19 @@ import ChangePasswordPage from './ChangePasswordPage';
 
 const NEW_PASSWORD = 'Sunrise2026x';
 
+/** The page and a button that takes it away while the app stays. */
+function PageThenAway() {
+  const [shown, setShown] = useState(true);
+  return (
+    <>
+      {shown && <ChangePasswordPage />}
+      <button onClick={() => setShown(false)}>Leave the page</button>
+    </>
+  );
+}
+
 /** The real guard around the page, as in the router: every other path shows its location. */
-function renderAt(path: string, state?: unknown) {
+function renderAt(path: string, state?: unknown, page: ReactElement = <ChangePasswordPage />) {
   const router = createMemoryRouter(
     [
       { path: '/login', element: <div>login page</div> },
@@ -28,7 +40,7 @@ function renderAt(path: string, state?: unknown) {
           </RequireAuth>
         ),
         children: [
-          { path: 'account/password', element: <ChangePasswordPage /> },
+          { path: 'account/password', element: page },
           { path: '*', element: <LocationProbe /> },
         ],
       },
@@ -594,6 +606,30 @@ describe('ChangePasswordPage', () => {
         expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
       },
     );
+
+    it('still renews the session when the page was left before the change was answered', async () => {
+      signIn(true);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      passwordEndpoint(async () => {
+        await held;
+        return new HttpResponse(null, { status: 204 });
+      });
+      const refreshes = refreshEndpoint();
+      renderAt('/account/password', undefined, <PageThenAway />);
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      await waitFor(() => expect(screen.getByLabelText('New password')).toBeDisabled());
+
+      await user.click(screen.getByRole('button', { name: 'Leave the page' }));
+      release();
+
+      expect(await screen.findByText('Password changed')).toBeInTheDocument();
+      expect(refreshes).toHaveLength(1);
+      expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(false);
+    });
 
     it('goes on for the same user who gets new tokens while the change is answered', async () => {
       signIn(true);
