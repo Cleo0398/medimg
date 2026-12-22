@@ -384,24 +384,130 @@ describe('Leaving a draft whose save does not work', () => {
   });
 
   describe('discarding and signing', () => {
-    it('discards a draft with unsaved text without the question, and nothing is held after', async () => {
-      const user = userEvent.setup();
-      const seen = serveApp({ otherwise: 500 });
-      server.use(mock.delete(`${API}/reports/:id`, () => new HttpResponse(null, { status: 204 })));
-      openApp();
-      await typeImpression('Text that is thrown away.');
-      await waitFor(() => expect(seen.puts.length).toBeGreaterThan(0), SAVE_WAIT);
+    describe('after a draft is discarded', () => {
+      /** A draft with text the server refused, discarded; the delete is answered. */
+      async function discardWithUnsavedText(user: ReturnType<typeof userEvent.setup>) {
+        const seen = serveApp({ otherwise: 500 });
+        server.use(
+          mock.delete(`${API}/reports/:id`, () => {
+            seen.events.push('DELETE');
+            return new HttpResponse(null, { status: 204 });
+          }),
+        );
+        openApp();
+        await typeImpression('Text that is thrown away.');
+        await waitFor(() => expect(seen.puts.length).toBeGreaterThan(0), SAVE_WAIT);
 
-      await user.click(screen.getByRole('button', { name: /Discard draft/ }));
-      const confirm = await screen.findAllByRole('button', { name: 'Discard draft' });
-      await user.click(confirm[confirm.length - 1] as HTMLElement);
+        await user.click(screen.getByRole('button', { name: /Discard draft/ }));
+        const confirm = await screen.findAllByRole('button', { name: 'Discard draft' });
+        await user.click(confirm[confirm.length - 1] as HTMLElement);
+        await waitFor(() => expect(screen.queryByLabelText('Impression')).not.toBeInTheDocument());
+        return seen;
+      }
 
-      await waitFor(() => expect(screen.queryByLabelText('Impression')).not.toBeInTheDocument());
-      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
-      expect(hasBlockingWork()).toBe(false);
-      await goToCases(user);
-      expect(await screen.findByText('The cases page')).toBeInTheDocument();
-      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      it('asks nothing, holds nothing, and lets a link open at once', async () => {
+        const user = userEvent.setup();
+        await discardWithUnsavedText(user);
+
+        expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+        expect(hasBlockingWork()).toBe(false);
+        await goToCases(user);
+        expect(await screen.findByText('The cases page')).toBeInTheDocument();
+        expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      });
+
+      it('sends no save of the thrown away text to the deleted report', async () => {
+        const user = userEvent.setup();
+        const seen = await discardWithUnsavedText(user);
+        const puts = seen.events.filter((e) => e === 'PUT').length;
+
+        await settle();
+
+        expect(seen.events.at(-1)).toBe('DELETE');
+        expect(seen.events.filter((e) => e === 'PUT')).toHaveLength(puts);
+      });
+
+      it('lets a log-out right after go out without waiting for a save', async () => {
+        const user = userEvent.setup();
+        const seen = await discardWithUnsavedText(user);
+
+        await user.click(logoutButton());
+
+        await waitFor(() => expect(seen.events).toContain('logout'));
+        expect(seen.events.slice(seen.events.indexOf('DELETE'))).toEqual(['DELETE', 'logout']);
+      });
+    });
+
+    // The autosave can fire before the confirm under load, so only what follows the DELETE is checked.
+    const afterDelete = (events: string[]) => events.slice(events.indexOf('DELETE'));
+
+    describe('a discard that is still being answered', () => {
+      async function confirmDiscard(user: ReturnType<typeof userEvent.setup>) {
+        await user.click(screen.getByRole('button', { name: /Discard draft/ }));
+        const confirm = await screen.findAllByRole('button', { name: 'Discard draft' });
+        await user.click(confirm[confirm.length - 1] as HTMLElement);
+      }
+
+      it('sends no autosave that falls due while the delete is held', async () => {
+        const user = userEvent.setup();
+        const hold = gate();
+        const seen = serveApp();
+        server.use(
+          mock.delete(`${API}/reports/:id`, async () => {
+            seen.events.push('DELETE');
+            await hold.opened;
+            return new HttpResponse(null, { status: 204 });
+          }),
+        );
+        openApp();
+        try {
+          await typeImpression('Typed just before the discard.');
+          await confirmDiscard(user);
+          await waitFor(() => expect(seen.events).toContain('DELETE'));
+          // Longer than the pause before an autosave.
+          await new Promise((resolve) => setTimeout(resolve, 1300));
+          hold.open();
+
+          await waitFor(() =>
+            expect(screen.queryByLabelText('Impression')).not.toBeInTheDocument(),
+          );
+          await settle();
+          expect(afterDelete(seen.events)).toEqual(['DELETE']);
+        } finally {
+          hold.open();
+        }
+      });
+
+      for (const status of [500, 409] as const) {
+        it(`keeps the draft, its text and the question when the delete is refused with ${status}`, async () => {
+          const user = userEvent.setup();
+          const seen = serveApp({ otherwise: 500 });
+          server.use(
+            mock.delete(`${API}/reports/:id`, () => {
+              seen.events.push('DELETE');
+              return HttpResponse.json({ status }, { status });
+            }),
+          );
+          openApp();
+          const impression = await typeImpression('Kept after a refused discard.');
+          await confirmDiscard(user);
+          await waitFor(() => expect(seen.events).toContain('DELETE'));
+
+          // The kept text is saved again, once, after the refusal.
+          await waitFor(
+            () => expect(afterDelete(seen.events)).toEqual(['DELETE', 'PUT']),
+            SAVE_WAIT,
+          );
+          expect(screen.getByLabelText('Impression')).toBe(impression);
+          expect(impression).toHaveValue('Kept after a refused discard.');
+          await settle();
+          expect(afterDelete(seen.events)).toEqual(['DELETE', 'PUT']);
+          expect(hasBlockingWork()).toBe(true);
+          await goToCases(user);
+          expect(await screen.findByText(TITLE)).toBeInTheDocument();
+          expect(onCases()).not.toBeInTheDocument();
+        });
+      }
     });
 
     it('signs a draft with typed text, saving it as part of signing, and asks nothing', async () => {

@@ -517,16 +517,23 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
               okText={t('reports.discard.button')}
               cancelText={t('common.cancel')}
               okButtonProps={{ danger: true }}
-              onConfirm={() =>
+              onConfirm={() => {
+                // No autosave while the delete is answered: it would queue behind it.
+                draft.pause();
                 remove.mutate(report, {
                   onSuccess: () => {
                     void message.success(t('reports.discard.done'));
+                    // Nothing typed here is saved any more: the report is gone.
+                    draft.replace(report);
                     onDeleted();
                   },
-                  onError: (e) =>
-                    showProblem(e, { byStatus: { 409: t('reports.discard.changed') } }),
-                })
-              }
+                  onError: (e) => {
+                    showProblem(e, { byStatus: { 409: t('reports.discard.changed') } });
+                    // The draft stays: what was typed is saved as usual.
+                    void draft.flush();
+                  },
+                });
+              }}
             >
               <Button danger icon={<DeleteOutlined />} loading={remove.isPending}>
                 {t('reports.discard.button')}
