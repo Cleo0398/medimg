@@ -141,14 +141,36 @@ export function useDeleteReport() {
   });
 }
 
-/** Removes a key image, then reads the report again (new order, row version). */
+/**
+ * Removes a key image, then reads the report again (new order, row version). The read is not sent,
+ * and nothing is stored, once `signal` aborts (the tab no longer holds the user who removed it).
+ */
 export function useRemoveKeyImage() {
   const queryClient = useQueryClient();
   return useMutation({
     scope: REPORT_SCOPE,
-    mutationFn: async ({ report, imageId }: { report: ReportDto; imageId: Uuid }) => {
-      await reportsApi.removeKeyImage(report.id, imageId);
-      return reloadReport(queryClient, report.id);
+    mutationFn: async ({
+      report,
+      imageId,
+      signal,
+      release,
+    }: {
+      report: ReportDto;
+      imageId: Uuid;
+      signal: AbortSignal;
+      /** Stops watching the user once the removal is over. */
+      release: () => void;
+    }) => {
+      try {
+        signal.throwIfAborted();
+        await reportsApi.removeKeyImage(report.id, imageId);
+        signal.throwIfAborted();
+        const fresh = await reloadReport(queryClient, report.id);
+        signal.throwIfAborted();
+        return fresh;
+      } finally {
+        release();
+      }
     },
   });
 }

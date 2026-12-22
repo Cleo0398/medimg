@@ -1419,6 +1419,52 @@ describe('ReportPage when the user changes while a write is on its way', () => {
     expect(late).toEqual([]);
   });
 
+  it('reads the report again for no one when a key image is removed after the change', async () => {
+    const user = userEvent.setup();
+    const hold = gate();
+    const image = { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/k1.png' };
+    serve([report({ keyImages: [image] })]);
+    server.use(
+      mock.delete(`${API}/reports/:id/key-images/:imageId`, async () => {
+        await hold.opened;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const rec = recordRequests();
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Remove key image 1' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'DELETE')).toBe(true));
+
+    changeToUser(otherDoctor);
+    const late = await releaseAfterChange(rec, hold.open);
+    rec.stop();
+
+    expect(late).toEqual([]);
+  });
+
+  it('reads the report again after a key image is removed when the same user gets new tokens', async () => {
+    const user = userEvent.setup();
+    const hold = gate();
+    const image = { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/k1.png' };
+    const calls = serve([report({ keyImages: [image] })]);
+    server.use(
+      mock.delete(`${API}/reports/:id/key-images/:imageId`, async () => {
+        await hold.opened;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Remove key image 1' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove' }));
+    const readsBefore = calls.details;
+
+    renewTokens(doctor);
+    hold.open();
+
+    await waitFor(() => expect(calls.details).toBeGreaterThan(readsBefore));
+  });
+
   it('stores no amendment for the next user when it is answered after the change', async () => {
     const user = userEvent.setup();
     const hold = gate();
