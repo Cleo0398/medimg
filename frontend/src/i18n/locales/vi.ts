@@ -380,6 +380,7 @@ export const vi = {
     chooseModel: 'Mô hình',
     another: 'Tải ảnh khác',
     tryAgain: 'Thử lại',
+    chooseAnother: 'Chọn tệp khác',
     cancel: 'Huỷ tải lên',
     partsProgress: 'Đã tải {{done}}/{{total}} phần',
     progressLabel: 'Tiến độ tải lên',
@@ -393,6 +394,28 @@ export const vi = {
       partNetwork:
         'Không tải được phần {{part}} của tệp (kho lưu trữ không trả lời hợp lệ). Hãy thử lại.',
       invalidResponse: 'Máy chủ không trả về địa chỉ tải lên. Hãy thử lại.',
+    },
+    failure: {
+      wrongContent: 'Nội dung tệp không khớp với tên hoặc đuôi tệp. Hãy chọn đúng tệp.',
+      unreadableFile:
+        'Không đọc được tệp. Tệp có thể bị hỏng, bị cắt dở hoặc được lưu ở định dạng chưa hỗ trợ. Hãy xuất lại tệp.',
+      zipNotAccepted:
+        'Không dùng được tệp ZIP này. Hãy tạo ZIP thường chỉ chứa ảnh: không đặt mật khẩu, không có ZIP bên trong.',
+      noImages: 'Không tìm thấy ảnh DICOM, PNG hoặc JPG trong tệp. Hãy chọn tệp có các ảnh này.',
+      tooFewSlices:
+        'Số lát tìm thấy: {{slices}}. Cần ít nhất {{minSlices}}\u00a0lát. Hãy tải lên cả series, hoặc một series có nhiều lát hơn.',
+      slicesDiffer:
+        'Các ảnh không cùng kích thước hoặc độ sâu bit. Hãy xuất mọi lát theo cùng một cách.',
+      notAnXray:
+        'Tệp DICOM này không phải ảnh X-quang. Hãy tải lên ảnh X-quang, hoặc cả series của ảnh 3D trong một tệp ZIP.',
+      unsupportedScan:
+        'Ứng dụng chưa hỗ trợ tệp này: nhiều ảnh trong một tệp DICOM, series chụp nghiêng, hoặc nhiều khối ảnh trong một tệp. Hãy xuất lại, hoặc chọn tệp khác.',
+      imageTooLarge:
+        'Ảnh có kích thước {{width}}\u00a0×\u00a0{{height}}\u00a0điểm ảnh, vượt giới hạn {{maxMegapixels}}\u00a0megapixel. Hãy tải lên ảnh nhỏ hơn.',
+      imageTooSmall:
+        'Ảnh chỉ có {{width}}\u00a0×\u00a0{{height}}\u00a0điểm ảnh. Mỗi cạnh cần ít nhất {{minSide}}\u00a0điểm ảnh. Hãy tải lên ảnh gốc, không phải ảnh thu nhỏ.',
+      scanTooLarge:
+        'Ảnh 3D có quá nhiều tệp hoặc quá nhiều dữ liệu sau khi giải nén. Hãy chỉ tải lên một series, hoặc ảnh có độ phân giải thấp hơn.',
     },
   },
   viewer: {

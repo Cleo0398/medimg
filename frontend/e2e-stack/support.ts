@@ -94,12 +94,11 @@ export async function createCase(page: Page, code: string, note: string): Promis
   return page.url().split('/').at(-1) ?? '';
 }
 
-/** Uploads one file to the case through the wizard and waits until the server has processed it. */
-export async function upload(
+/** Starts an upload of one file to the case through the wizard and returns once it has begun. */
+export async function startUpload(
   page: Page,
   caseId: string,
   file: { name: string; mimeType: string; buffer: Buffer },
-  ready: string,
 ) {
   await page.goto(`/upload?caseId=${caseId}`);
   // Step 1 shows the case chosen from the address; step 2 takes the file.
@@ -109,16 +108,26 @@ export async function upload(
   await expect(page.getByTestId('picked-file')).toContainText(file.name);
   // The accessible name includes the icon's ("cloud-upload Upload").
   await page.getByRole('button', { name: 'Upload' }).click();
+}
+
+/** Uploads one file to the case through the wizard and waits until the server has processed it. */
+export async function upload(
+  page: Page,
+  caseId: string,
+  file: { name: string; mimeType: string; buffer: Buffer },
+  ready: string,
+) {
+  await startUpload(page, caseId, file);
   await expect(page.getByText(ready, { exact: true })).toBeVisible({ timeout: 240_000 });
 }
 
 /**
  * A small synthetic CT (int16 HU, 110 × 90 × 70 voxels of 3 mm): air around an elliptic body
  * with two lungs, a liver and a spine column, as a canonical NIfTI. The same phantom the AI
- * worker's real-model test segments; no patient data.
+ * worker's real-model test segments; no patient data. `slices` sets the number of slices (z).
  */
-export function syntheticTorsoNifti(): Buffer {
-  const [nx, ny, nz] = [110, 90, 70];
+export function syntheticTorsoNifti({ slices = 70 }: { slices?: number } = {}): Buffer {
+  const [nx, ny, nz] = [110, 90, slices];
   const spacing = 3;
   const header = Buffer.alloc(352);
   header.writeInt32LE(348, 0);

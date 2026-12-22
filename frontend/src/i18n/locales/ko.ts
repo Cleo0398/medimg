@@ -377,6 +377,7 @@ export const ko: Messages = {
     chooseModel: '모델',
     another: '다른 영상 업로드',
     tryAgain: '다시 시도',
+    chooseAnother: '다른 파일 선택',
     cancel: '업로드 취소',
     partsProgress: '업로드한 파트: {{done}} / {{total}}',
     progressLabel: '업로드 진행률',
@@ -391,6 +392,30 @@ export const ko: Messages = {
       partNetwork:
         '파일의 {{part}}번째 파트를 업로드하지 못했습니다 (저장소에서 올바른 응답이 없음). 다시 시도해 주세요.',
       invalidResponse: '서버가 업로드 URL을 반환하지 않았습니다. 다시 시도해 주세요.',
+    },
+    failure: {
+      wrongContent:
+        '파일 내용이 파일 이름이나 확장자와 일치하지 않습니다. 올바른 파일을 선택하세요.',
+      unreadableFile:
+        '파일을 읽을 수 없습니다. 파일이 손상되었거나 중간에 잘렸거나 지원하지 않는 형식으로 저장되었을 수 있습니다. 다시 내보내세요.',
+      zipNotAccepted:
+        '이 ZIP 파일은 사용할 수 없습니다. 영상만 담은 일반 ZIP 파일을 만드세요. 비밀번호가 있는 ZIP이나 ZIP 안의 ZIP은 사용할 수 없습니다.',
+      noImages:
+        '파일에서 DICOM, PNG, JPG 영상을 찾을 수 없습니다. 이 영상이 들어 있는 파일을 선택하세요.',
+      tooFewSlices:
+        '찾은 슬라이스: {{slices}}장. {{minSlices}}장 이상이 필요합니다. 시리즈 전체 또는 슬라이스가 더 많은 시리즈를 업로드하세요.',
+      slicesDiffer:
+        '영상의 크기나 비트 깊이가 서로 다릅니다. 모든 슬라이스를 같은 설정으로 내보내세요.',
+      notAnXray:
+        '이 DICOM 파일은 X선 영상이 아닙니다. X선 영상 또는 3D 영상 시리즈 전체를 ZIP 파일 하나로 업로드하세요.',
+      unsupportedScan:
+        '이 앱은 다음 파일을 지원하지 않습니다: DICOM 파일 하나에 영상이 여러 장 있는 경우, 기울어져 촬영된 시리즈, 파일 하나에 볼륨이 여러 개 있는 경우. 다시 내보내거나 다른 파일을 선택하세요.',
+      imageTooLarge:
+        '영상 크기는 {{width}}\u00a0×\u00a0{{height}}픽셀로, 상한인 {{maxMegapixels}}메가픽셀을 초과합니다. 더 작은 영상을 업로드하세요.',
+      imageTooSmall:
+        '영상 크기가 {{width}}\u00a0×\u00a0{{height}}픽셀밖에 되지 않습니다. 각 변은 {{minSide}}픽셀 이상이어야 합니다. 축소된 영상이 아닌 원본을 업로드하세요.',
+      scanTooLarge:
+        '3D 영상의 파일 수 또는 압축을 푼 뒤의 데이터 양이 너무 많습니다. 시리즈 하나만 업로드하거나 해상도를 낮추세요.',
     },
   },
   viewer: {
