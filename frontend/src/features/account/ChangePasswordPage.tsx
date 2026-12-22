@@ -82,9 +82,11 @@ export default function ChangePasswordPage() {
   const onFinish = (values: PasswordForm) => {
     const wasForced = forced;
     // The follow-ups below belong to the user who changed the password: once another user holds
-    // the tab they do not touch its session, its messages or its page.
+    // the tab they do not touch its session, its messages or its page. A renewal that fails
+    // after another user took the tab still comes back here, and is read as "offline".
     const { signal, release } = sameUserSignal();
     const afterChange = async () => {
+      if (signal.aborted) return;
       try {
         // A new access token, so nothing still carries the old "change required" state.
         await refreshAccessToken();
@@ -106,15 +108,15 @@ export default function ChangePasswordPage() {
           replace: true,
         });
     };
-    change.mutate(values, {
-      onSuccess: () => void afterChange().finally(release),
-      onError: (error) => {
-        release();
-        if (signal.aborted) return;
+    // The promise, not the call's callbacks: those do not run once the page has gone, and the
+    // watch on the user must be released then too.
+    void change
+      .mutateAsync(values)
+      .then(afterChange, (error: unknown) => {
         const fields = fieldErrorsOf(error);
         if (fields.length > 0) form.setFields(fields);
-      },
-    });
+      })
+      .finally(release);
   };
 
   const policyRule = (violation: PasswordViolation, text: string): Rule => ({
