@@ -1175,7 +1175,7 @@ for (const lang of LANGS) {
     await expect(page.locator('.resources__grid .ant-card').first()).toBeVisible();
     // The state beside a queue title comes with the settings and takes room from the title.
     await expect(page.getByText(PAUSER).first()).toBeVisible();
-    for (const width of [768, 1280]) {
+    for (const width of [768, 1248, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       // The side menu folds and opens over 0.2 s: until it has its final width the cards are
       // not the ones this width gives.

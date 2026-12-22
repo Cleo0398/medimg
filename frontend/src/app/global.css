@@ -2809,6 +2809,13 @@ body {
   white-space: normal;
 }
 
+/* A worker card can be as narrow as 320 px, less on a phone. The state then sits on a line of its
+   own under the name, and a tag that cannot break would reach past the title box, so it wraps at
+   its spaces. */
+.resources__grid .ant-card-head-title .ant-tag {
+  white-space: normal;
+}
+
 .resources__usage {
   display: grid;
   grid-template-columns: 72px 1fr;
