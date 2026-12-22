@@ -518,6 +518,13 @@ for (const lang of LANGS) {
 
     // On a wide screen the history does not scroll, so it is no keyboard stop.
     await page.setViewportSize({ width: 1280, height: 800 });
+    // The side menu opens over 0.2 s: until it has its final width the history is wider than
+    // it will be.
+    await expect
+      .poll(() => page.locator('.app-sider').evaluate((el) => el.getBoundingClientRect().width), {
+        message: 'the side menu at 1280 px',
+      })
+      .toBe(208);
     await expect
       .poll(() => region.evaluate((el) => el.scrollWidth > el.clientWidth), {
         message: 'at 1280 px',

@@ -806,10 +806,16 @@ for (const lang of LANGS) {
 const LONG_NAME = 'Dr. Demo Nguyen Van An Long Family Name';
 const HEADER_WIDTHS = [576, 768, 992, 1024] as const;
 /** The boxes of the header's controls: inside the header, below the banner, none over another. */
-async function headerProblems(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
+async function headerProblems(page: Page, menu: number): Promise<string[]> {
+  return page.evaluate((menu) => {
     const header = document.querySelector('.app-header');
     if (!header) return ['no header'];
+    const problems: string[] = [];
+    // The side menu opens and folds over 0.2 s: until it has its final width the column, header
+    // included, is not the one this width gives.
+    const sider = document.querySelector('.app-sider');
+    if (sider && Math.abs(sider.getBoundingClientRect().width - menu) > 0.5)
+      problems.push(`the side menu is ${sider.getBoundingClientRect().width} px wide, not ${menu}`);
     const box = header.getBoundingClientRect();
     const banner = document.querySelector('.demo-banner')?.getBoundingClientRect();
     const parts = [
@@ -817,7 +823,6 @@ async function headerProblems(page: Page): Promise<string[]> {
       ['account', '.app-header__account'],
       ['log out', '.app-header__actions > .ant-space-item:last-child button'],
     ] as const;
-    const problems: string[] = [];
     if (Math.round(box.height) !== 64) problems.push(`header is ${box.height} px high`);
     if (document.documentElement.scrollWidth > window.innerWidth)
       problems.push('the page scrolls sideways');
@@ -852,13 +857,13 @@ async function headerProblems(page: Page): Promise<string[]> {
       }
     }
     return problems;
-  });
+  }, menu);
 }
 
 for (const lang of LANGS) {
-  for (const [name, path] of [
-    ['a light page', `/studies/${STUDY_ID}/report`],
-    ['the viewer', `/studies/${STUDY_ID}`],
+  for (const [name, path, menuOpens] of [
+    ['a light page', `/studies/${STUDY_ID}/report`, true],
+    ['the viewer', `/studies/${STUDY_ID}`, false],
   ] as const) {
     test(`header: a long name keeps the controls inside on ${name} (${lang})`, async ({ page }) => {
       // The longest role name, so the role is the widest thing next to the name.
@@ -868,13 +873,19 @@ for (const lang of LANGS) {
       await expect(page.locator('.app-header__account')).toBeVisible();
       for (const width of HEADER_WIDTHS) {
         await page.setViewportSize({ width, height: HEIGHT });
-        await expect.poll(() => headerProblems(page), { message: `at ${width} px` }).toEqual([]);
+        await expect
+          .poll(() => headerProblems(page, menuOpens && width >= 992 ? 208 : 64), {
+            message: `at ${width} px`,
+          })
+          .toEqual([]);
       }
       await page.addStyleTag({ content: `html { padding-right: ${SCROLLBAR}px; }` });
       for (const width of HEADER_WIDTHS) {
         await page.setViewportSize({ width, height: HEIGHT });
         await expect
-          .poll(() => headerProblems(page), { message: `at ${width} px with a scrollbar` })
+          .poll(() => headerProblems(page, menuOpens && width >= 992 ? 208 : 64), {
+            message: `at ${width} px with a scrollbar`,
+          })
           .toEqual([]);
       }
       await page.setViewportSize({ width: 576, height: HEIGHT });
@@ -1166,6 +1177,13 @@ for (const lang of LANGS) {
     await expect(page.getByText(PAUSER).first()).toBeVisible();
     for (const width of [768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
+      // The side menu folds and opens over 0.2 s: until it has its final width the cards are
+      // not the ones this width gives.
+      await expect
+        .poll(() => page.locator('.app-sider').evaluate((el) => el.getBoundingClientRect().width), {
+          message: `the side menu at ${width} px`,
+        })
+        .toBe(width >= 992 ? 208 : 64);
       await expect
         .poll(
           () =>
