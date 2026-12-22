@@ -580,7 +580,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('ends on the sign-in page after "Log out anyway", with no second question', async () => {
       const user = userEvent.setup();
-      serveApp({ otherwise: 500 });
+      const seen = serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Out.');
       fireEvent.click(logoutButton());
@@ -588,7 +588,7 @@ describe('Leaving a draft whose save does not work', () => {
 
       await user.click(screen.getByRole('button', { name: 'Log out anyway' }));
 
-      await signedOut();
+      await signedOut(seen);
       expect(screen.queryByRole('button', { name: LEAVE_PAGE })).not.toBeInTheDocument();
     });
   });
@@ -626,6 +626,53 @@ describe('Leaving a draft whose save does not work', () => {
       await settle();
       expect(seen.events).toEqual(['PUT']);
       expect(document.querySelector('.ant-message-notice-error')).toBeNull();
+    });
+  });
+
+  describe('when the tab goes on to another user after a sign-out', () => {
+    it('shows no sign and asks nothing of the next user after a log-out that waited for its save', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const seen = serveApp({ holds: [hold.opened] });
+      const { router } = openApp();
+      await typeImpression('Mine.');
+      await user.click(logoutButton());
+      await waitFor(() => expect(seen.puts).toHaveLength(1));
+
+      hold.open();
+      await signedOut(seen);
+      act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
+      await act(() => router.navigate('/cases'));
+      await settle();
+
+      expect(messageShown()).toBeNull();
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      await user.click(logoutButton());
+      await signedOut(seen, 2);
+      expect(seen.events).toEqual(['PUT', 'logout', 'logout']);
+    });
+
+    it('opens no page and sends nothing when the server ends the session during a held page change', async () => {
+      const user = userEvent.setup();
+      const hold = gate();
+      const seen = serveApp({ holds: [hold.opened] });
+      openApp();
+      await typeImpression('Mine.');
+      await goToCases(user);
+      await waitFor(() => expect(seen.puts).toHaveLength(1));
+
+      act(() => {
+        const { refreshToken, user: signedIn } = useAuthStore.getState();
+        useAuthStore.getState().expire({ refreshToken, userId: signedIn?.id ?? null });
+      });
+      hold.open();
+      await settle();
+      act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
+      await settle();
+
+      expect(onCases()).not.toBeInTheDocument();
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      expect(seen.events).toEqual(['PUT']);
     });
   });
 

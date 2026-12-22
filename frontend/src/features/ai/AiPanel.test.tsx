@@ -11,10 +11,19 @@ import {
 import type { CreatePredictionRequest, PredictionDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import i18n from '@/i18n';
-import { renderWithProviders } from '@/test/render';
+import { currentQueryClient, renderWithProviders } from '@/test/render';
+import { queryKeys } from '@/api/queryKeys';
+import {
+  changeUser,
+  held,
+  recordRequests,
+  releaseAfterChange,
+  renewTokens,
+} from '@/test/userChange';
 import {
   ctStudy,
   donePrediction,
+  doctor,
   SEG_JOB_ID,
   segModel,
   segPrediction,
@@ -559,6 +568,128 @@ describe('AiPanel', () => {
 
     expect(await screen.findByText(i18n.t('ai.cancelConflict'))).toBeInTheDocument();
     expect(i18n.t('ai.cancelConflict')).not.toMatch(/ended|finished|done/i);
+  });
+
+  it('leaves the run of the next user alone when a cancel is answered after the user changed', async () => {
+    const user = userEvent.setup();
+    streamMock.mockResolvedValue(undefined);
+    const response = held();
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+      mock.get(`${API}/predictions/${JOB_ID}`, () =>
+        HttpResponse.json(prediction({ status: 'RUNNING', progress: 30 })),
+      ),
+      mock.post(`${API}/predictions/${JOB_ID}/cancel`, async () => {
+        await response.gate;
+        return HttpResponse.json(prediction({ status: 'CANCELLED' }));
+      }),
+    );
+    const rec = recordRequests();
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+    await user.click(await screen.findByRole('button', { name: /Cancel job/ }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    changeUser();
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    expect(
+      currentQueryClient().getQueryData<PredictionDto>(queryKeys.predictions.detail(JOB_ID))
+        ?.status,
+    ).not.toBe('CANCELLED');
+  });
+
+  it('says nothing about a refused cancel that is answered after the user changed', async () => {
+    const user = userEvent.setup();
+    streamMock.mockResolvedValue(undefined);
+    const response = held();
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+      mock.get(`${API}/predictions/${JOB_ID}`, () =>
+        HttpResponse.json(prediction({ status: 'RUNNING', progress: 30 })),
+      ),
+      mock.post(`${API}/predictions/${JOB_ID}/cancel`, async () => {
+        await response.gate;
+        return HttpResponse.json(
+          { status: 409, title: 'Conflict', detail: `Job ${JOB_ID} is already DONE` },
+          { status: 409 },
+        );
+      }),
+    );
+    const rec = recordRequests();
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+    await user.click(await screen.findByRole('button', { name: /Cancel job/ }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    changeUser();
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    expect(screen.queryByText(i18n.t('ai.cancelConflict'))).not.toBeInTheDocument();
+  });
+
+  it('leaves the run of the next user alone when a retry is answered after the user changed', async () => {
+    const user = userEvent.setup();
+    streamMock.mockResolvedValue(undefined);
+    const response = held();
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+      mock.get(`${API}/predictions/${JOB_ID}`, () =>
+        HttpResponse.json(prediction({ status: 'FAILED', error: 'Worker crashed' })),
+      ),
+      mock.post(`${API}/predictions/${JOB_ID}/retry`, async () => {
+        await response.gate;
+        return HttpResponse.json(prediction({ status: 'QUEUED' }));
+      }),
+    );
+    const rec = recordRequests();
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+    await user.click(await screen.findByRole('button', { name: /Retry job/ }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    changeUser();
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    expect(
+      currentQueryClient().getQueryData<PredictionDto>(queryKeys.predictions.detail(JOB_ID))
+        ?.status,
+    ).not.toBe('QUEUED');
+  });
+
+  it('still says the status changed when the same user gets new tokens during a cancel', async () => {
+    const user = userEvent.setup();
+    streamMock.mockResolvedValue(undefined);
+    const response = held();
+    server.use(
+      mock.get(`${API}/models`, () => HttpResponse.json([model])),
+      mock.get(`${API}/studies/${study.id}/predictions`, () => HttpResponse.json([])),
+      mock.get(`${API}/predictions/${JOB_ID}`, () =>
+        HttpResponse.json(prediction({ status: 'RUNNING', progress: 30 })),
+      ),
+      mock.post(`${API}/predictions/${JOB_ID}/cancel`, async () => {
+        await response.gate;
+        return HttpResponse.json(prediction({ status: 'CANCELLED' }));
+      }),
+    );
+    renderWithProviders(<Harness initialJobId={JOB_ID} />);
+    await user.click(await screen.findByRole('button', { name: /Cancel job/ }));
+
+    renewTokens(doctor);
+    response.release();
+
+    await waitFor(() =>
+      expect(
+        currentQueryClient().getQueryData<PredictionDto>(queryKeys.predictions.detail(JOB_ID))
+          ?.status,
+      ).toBe('CANCELLED'),
+    );
   });
 
   it('says only a failed or cancelled run can be retried when a retry is refused', async () => {

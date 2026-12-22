@@ -9,6 +9,14 @@ import { admin, adminUser, listedDoctor, page, secondAdmin, tokens } from '@/tes
 import { BUNDLES } from '@/test/bundles';
 import { findModal } from '@/test/modal';
 import { renderWithProviders } from '@/test/render';
+import {
+  changeUser,
+  held,
+  nextAdmin,
+  recordRequests,
+  releaseAfterChange,
+  renewTokens,
+} from '@/test/userChange';
 import { API, server } from '@/test/server';
 import UsersPage from './UsersPage';
 
@@ -22,12 +30,18 @@ interface Backend {
   activeAdmins?: number;
 }
 
+interface BackendOptions {
+  /** Every write is recorded at once but answered only after this promise settles. */
+  hold?: Promise<void>;
+}
+
 /** A stateful `/admin/users` API over `users`. */
-function usersBackend(users: AdminUserDto[]): Backend {
+function usersBackend(users: AdminUserDto[], { hold }: BackendOptions = {}): Backend {
   const b: Backend = { users: users.map((u) => ({ ...u })), listUrls: [], bodies: [] };
   const record = async (request: Request, path: string) => {
     const text = await request.text();
     b.bodies.push({ method: request.method, path, body: text ? (JSON.parse(text) as Json) : null });
+    await hold;
   };
   const find = (id: unknown) => b.users.find((u) => u.id === id);
   server.use(
@@ -653,4 +667,111 @@ describe('UsersPage when the session refresh is held back', () => {
       expect(useAuthStore.getState().sessionExpired).toBe(false);
     },
   );
+});
+
+describe('UsersPage when the user changes while a write is on its way', () => {
+  /** After the change, nothing of the first administrator's write shows or is sent. */
+  async function expectNothingLeft(
+    rec: ReturnType<typeof recordRequests>,
+    release: () => void,
+    texts: string[],
+    passwords: string[],
+  ) {
+    changeUser(nextAdmin);
+    const late = await releaseAfterChange(rec, release);
+    rec.stop();
+    expect(late).toEqual([]);
+    for (const text of texts) expect(screen.queryByText(text)).not.toBeInTheDocument();
+    for (const password of passwords) {
+      expect(screen.queryByDisplayValue(password)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByText('Temporary password')).not.toBeInTheDocument();
+  }
+
+  it('shows no message and no password for an account that is created after the change', async () => {
+    const user = userEvent.setup();
+    const response = held();
+    usersBackend([adminUser()], { hold: response.gate });
+    const rec = recordRequests();
+    renderUsers();
+    await rowOf('admin');
+    await user.click(screen.getByRole('button', { name: 'New user' }));
+    const dialog = await findModal('New user');
+    await user.type(within(dialog).getByLabelText('Username'), 'new.tech');
+    await user.type(within(dialog).getByLabelText('Full name'), 'New Technician');
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Technician' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Create user' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    await expectNothingLeft(rec, response.release, ['User new.tech created'], ['Tmp-7Qx9-Lm2p']);
+  });
+
+  it('shows no message for an account that is saved after the change', async () => {
+    const user = userEvent.setup();
+    const response = held();
+    usersBackend([adminUser(), listedDoctor], { hold: response.gate });
+    const rec = recordRequests();
+    renderUsers();
+    const row = await rowOf('doctor');
+    await user.click(within(row).getByRole('button', { name: 'Edit' }));
+    const dialog = await findModal('Edit doctor');
+    await user.type(within(dialog).getByLabelText('Full name'), ' Jr');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'PUT')).toBe(true));
+
+    await expectNothingLeft(rec, response.release, ['User doctor saved'], []);
+  });
+
+  it('shows no message for an account that is locked after the change', async () => {
+    const user = userEvent.setup();
+    const response = held();
+    usersBackend([adminUser(), listedDoctor], { hold: response.gate });
+    const rec = recordRequests();
+    renderUsers();
+    const row = await rowOf('doctor');
+    await user.click(within(row).getByRole('button', { name: 'Lock' }));
+    const confirm = await findModal('Lock doctor?');
+    await user.click(within(confirm).getByRole('button', { name: 'Lock' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    await expectNothingLeft(rec, response.release, ['doctor is locked'], []);
+  });
+
+  it('shows no password for a reset that is answered after the change', async () => {
+    const user = userEvent.setup();
+    const response = held();
+    usersBackend([adminUser(), listedDoctor], { hold: response.gate });
+    const rec = recordRequests();
+    renderUsers();
+    const row = await rowOf('doctor');
+    await user.click(within(row).getByRole('button', { name: 'Reset password' }));
+    const confirm = await findModal('Reset the password of doctor?');
+    await user.click(within(confirm).getByRole('button', { name: 'Reset password' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    await expectNothingLeft(
+      rec,
+      response.release,
+      ['New temporary password of doctor:'],
+      ['Reset-4Kd8-Pw3z'],
+    );
+  });
+});
+
+describe('UsersPage when the same user gets new tokens while a write is on its way', () => {
+  it('still shows the message of a lock', async () => {
+    const user = userEvent.setup();
+    const response = held();
+    usersBackend([adminUser(), listedDoctor], { hold: response.gate });
+    renderUsers();
+    const row = await rowOf('doctor');
+    await user.click(within(row).getByRole('button', { name: 'Lock' }));
+    const confirm = await findModal('Lock doctor?');
+    await user.click(within(confirm).getByRole('button', { name: 'Lock' }));
+
+    renewTokens(admin);
+    response.release();
+
+    expect(await screen.findByText('doctor is locked')).toBeInTheDocument();
+  });
 });

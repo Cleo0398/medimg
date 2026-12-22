@@ -27,7 +27,13 @@ import {
   technician,
   tokens,
 } from '@/test/fixtures';
-import { renderWithProviders } from '@/test/render';
+import { currentQueryClient, renderWithProviders } from '@/test/render';
+import {
+  changeUser as changeToUser,
+  recordRequests,
+  releaseAfterChange,
+  renewTokens,
+} from '@/test/userChange';
 import { API, server } from '@/test/server';
 import { hasBlockingWork, saveUnsavedWork } from '@/features/auth/unsavedWork';
 import ReportPage from './ReportPage';
@@ -864,15 +870,15 @@ describe('ReportPage', () => {
 
     it('stores no report for the new user from a save that was answered late', async () => {
       const hold = gate();
-      const { calls, view } = await typeAndHoldSave(hold);
+      const { calls } = await typeAndHoldSave(hold);
 
       await changeUser();
-      expect(view.queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+      expect(currentQueryClient().getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
       hold.open();
       await waitFor(() => expect(calls.updateAnswered).toBe(1));
       await settle();
 
-      expect(view.queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+      expect(currentQueryClient().getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
     });
 
     it('reads no report for the new user after a save that failed late', async () => {
@@ -883,7 +889,7 @@ describe('ReportPage', () => {
         holdFirstSave: hold.opened,
         failHeldSave: true,
       });
-      const view = openGuarded();
+      openGuarded();
       await user.click(await screen.findByRole('button', { name: 'Move key image 1 down' }));
       await waitFor(() => expect(calls.updated).toHaveLength(1));
 
@@ -894,7 +900,7 @@ describe('ReportPage', () => {
       await settle();
 
       expect(calls.details).toBe(readsBefore);
-      expect(view.queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+      expect(currentQueryClient().getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
     });
 
     it('goes on with the rest of the text, with the new token, when the same user gets new tokens', async () => {
@@ -952,10 +958,10 @@ describe('ReportPage', () => {
       async function openDialog(options: ServeOptions = {}) {
         const user = userEvent.setup();
         const calls = serve([report({ impression: 'Cardiomegaly.' })], options);
-        const { queryClient } = openGuarded();
+        openGuarded();
         await user.click(await screen.findByRole('button', { name: button }));
         const dialog = await findModal(title);
-        return { user, calls, dialog, queryClient };
+        return { user, calls, dialog };
       }
 
       it.each([
@@ -995,7 +1001,7 @@ describe('ReportPage', () => {
         'shows and stores nothing for the next user when the confirmed request is %s late',
         async (_how, refuseConfirmed) => {
           const hold = gate();
-          const { user, calls, dialog, queryClient } = await openDialog({
+          const { user, calls, dialog } = await openDialog({
             holdConfirmed: hold.opened,
             refuseConfirmed,
           });
@@ -1010,7 +1016,9 @@ describe('ReportPage', () => {
 
           expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
           expect(calls.details).toBe(readsBefore);
-          expect(queryClient.getQueryData(queryKeys.reports.detail('rep-1'))).toBeUndefined();
+          expect(
+            currentQueryClient().getQueryData(queryKeys.reports.detail('rep-1')),
+          ).toBeUndefined();
           expect(sent(calls)).toHaveLength(1);
         },
       );
@@ -1372,5 +1380,157 @@ describe('a report call answered with a conflict', () => {
     expect(await screen.findByText(i18n.t('reports.sign.conflict'))).toBeInTheDocument();
     expect(screen.getByText('Stale row version')).toHaveAttribute('lang', 'en');
     expect(i18n.t('reports.sign.conflict')).not.toMatch(/not signed|sign again/i);
+  });
+});
+
+describe('ReportPage when the user changes while a write is on its way', () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+  });
+
+  /** Everything of the new draft that the next user's cache must not hold. */
+  function expectNoDraft(id: string) {
+    const cache = currentQueryClient();
+    expect(cache.getQueryData(queryKeys.reports.detail(id))).toBeUndefined();
+    const listed = cache.getQueryData<Array<{ id: string }>>(queryKeys.studies.reports(study.id));
+    expect((listed ?? []).map((r) => r.id)).not.toContain(id);
+  }
+
+  it('stores no draft for the next user when the creation is answered after the change', async () => {
+    const user = userEvent.setup();
+    const hold = gate();
+    serve([]);
+    server.use(
+      mock.post(`${API}/studies/${study.id}/reports`, async () => {
+        await hold.opened;
+        return HttpResponse.json(report({ id: 'rep-new' }), { status: 201 });
+      }),
+    );
+    const rec = recordRequests();
+    open();
+    await user.click(await screen.findByRole('button', { name: /Create report/ }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    changeToUser(otherDoctor);
+    const late = await releaseAfterChange(rec, hold.open);
+    rec.stop();
+
+    expectNoDraft('rep-new');
+    expect(late).toEqual([]);
+  });
+
+  it('reads the report again for no one when a key image is removed after the change', async () => {
+    const user = userEvent.setup();
+    const hold = gate();
+    const image = { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/k1.png' };
+    serve([report({ keyImages: [image] })]);
+    server.use(
+      mock.delete(`${API}/reports/:id/key-images/:imageId`, async () => {
+        await hold.opened;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const rec = recordRequests();
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Remove key image 1' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'DELETE')).toBe(true));
+
+    changeToUser(otherDoctor);
+    const late = await releaseAfterChange(rec, hold.open);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    expect(document.querySelector('.ant-message-notice')).toBeNull();
+  });
+
+  it('reads the report again after a key image is removed when the same user gets new tokens', async () => {
+    const user = userEvent.setup();
+    const hold = gate();
+    const image = { id: 'k1', caption: 'PA view', position: 0, uploaded: true, url: '/k1.png' };
+    const calls = serve([report({ keyImages: [image] })]);
+    server.use(
+      mock.delete(`${API}/reports/:id/key-images/:imageId`, async () => {
+        await hold.opened;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Remove key image 1' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove' }));
+    const readsBefore = calls.details;
+
+    renewTokens(doctor);
+    hold.open();
+
+    await waitFor(() => expect(calls.details).toBeGreaterThan(readsBefore));
+  });
+
+  it('stores no amendment for the next user when it is answered after the change', async () => {
+    const user = userEvent.setup();
+    const hold = gate();
+    serve([finalReport()]);
+    server.use(
+      mock.post(`${API}/reports/:id/amend`, async () => {
+        await hold.opened;
+        return HttpResponse.json(report({ id: 'rep-2', version: 2 }), { status: 201 });
+      }),
+    );
+    const rec = recordRequests();
+    open();
+    await user.click(await screen.findByRole('button', { name: /Create amendment/ }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    changeToUser(otherDoctor);
+    const late = await releaseAfterChange(rec, hold.open);
+    rec.stop();
+
+    expectNoDraft('rep-2');
+    expect(late).toEqual([]);
+  });
+});
+
+describe('ReportPage when the same user gets new tokens while a write is on its way', () => {
+  it('stores the draft that was created meanwhile', async () => {
+    const user = userEvent.setup();
+    const hold = gate();
+    serve([]);
+    server.use(
+      mock.post(`${API}/studies/${study.id}/reports`, async () => {
+        await hold.opened;
+        return HttpResponse.json(report({ id: 'rep-new' }), { status: 201 });
+      }),
+    );
+    useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+    open();
+    await user.click(await screen.findByRole('button', { name: /Create report/ }));
+
+    renewTokens(doctor);
+    hold.open();
+
+    await waitFor(() =>
+      expect(currentQueryClient().getQueryData(queryKeys.reports.detail('rep-new'))).toBeDefined(),
+    );
+  });
+
+  it('stores the draft when only the page was left before the answer', async () => {
+    const user = userEvent.setup();
+    const hold = gate();
+    serve([]);
+    server.use(
+      mock.post(`${API}/studies/${study.id}/reports`, async () => {
+        await hold.opened;
+        return HttpResponse.json(report({ id: 'rep-new' }), { status: 201 });
+      }),
+    );
+    const view = open();
+    await user.click(await screen.findByRole('button', { name: /Create report/ }));
+
+    view.unmount();
+    hold.open();
+
+    await waitFor(() =>
+      expect(currentQueryClient().getQueryData(queryKeys.reports.detail('rep-new'))).toBeDefined(),
+    );
   });
 });

@@ -3,6 +3,7 @@ import { Button, Empty, Input, Popconfirm, Tag, Tooltip, Typography } from 'antd
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { registerUnsavedWork } from '@/features/auth/unsavedWork';
 import {
   KEY_IMAGE_CAPTION_MAX,
@@ -72,7 +73,17 @@ export function KeyImagesEditor({
   const remove = useRemoveKeyImage();
   const images = ordered(report);
   const ids = images.map((k) => k.id);
-  const onError = (e: unknown) => showProblem(e);
+  const removeImage = (imageId: string) => {
+    const { signal, release } = sameUserSignal();
+    remove.mutate(
+      { report, imageId, signal, release },
+      {
+        onError: (e) => {
+          if (!signal.aborted) showProblem(e);
+        },
+      },
+    );
+  };
 
   return (
     <div className="key-images-editor">
@@ -120,7 +131,7 @@ export function KeyImagesEditor({
                   okText={t('reports.keyImages.delete')}
                   cancelText={t('common.cancel')}
                   okButtonProps={{ danger: true }}
-                  onConfirm={() => remove.mutate({ report, imageId: k.id }, { onError })}
+                  onConfirm={() => removeImage(k.id)}
                 >
                   <Button
                     size="small"

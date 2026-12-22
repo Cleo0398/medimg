@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { http as mock, HttpResponse } from 'msw';
 import { Outlet, createMemoryRouter, RouterProvider } from 'react-router';
 import type { ReactElement } from 'react';
@@ -77,6 +77,19 @@ describe('RequireAuth', () => {
     expect(router.state.location.state).toEqual({ from: '/admin/users?status=LOCKED' });
   });
 
+  it('names the user whose session the server ended, so that only they return to the page', async () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+    const router = renderAt('/cases/c1');
+    await screen.findByTestId('location');
+
+    act(() => {
+      useAuthStore.getState().expire({ refreshToken: 'ref', userId: doctor.id });
+    });
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(router.state.location.state).toEqual({ from: '/cases/c1', user: doctor.id });
+  });
+
   it.each(['/dashboard', '/cases', '/admin/users', '/studies/x/report'])(
     'keeps a user who must change their password on the password page (%s)',
     (path) => {
@@ -85,7 +98,7 @@ describe('RequireAuth', () => {
         .setSession(tokens('acc', 'ref', { ...doctor, passwordChangeRequired: true }));
       const router = renderAt(path);
       expect(router.state.location.pathname).toBe('/account/password');
-      expect(router.state.location.state).toEqual({ from: path });
+      expect(router.state.location.state).toEqual({ from: path, user: doctor.id });
     },
   );
 
@@ -110,7 +123,7 @@ describe('RequireAuth', () => {
     const router = renderAt('/cases');
 
     expect(await screen.findByTestId('location')).toHaveTextContent('/account/password');
-    expect(router.state.location.state).toEqual({ from: '/cases' });
+    expect(router.state.location.state).toEqual({ from: '/cases', user: doctor.id });
     expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
   });
 
@@ -159,7 +172,7 @@ describe('RequireAuth', () => {
       ),
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/login');
-    expect(router.state.location.state).toEqual({ from: '/cases' });
+    expect(router.state.location.state).toEqual({ from: '/cases', user: doctor.id });
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     expect(refreshCalls).toBe(0);
     expect(useAuthStore.getState().refreshToken).toBeNull();
