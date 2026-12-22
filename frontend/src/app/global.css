@@ -162,8 +162,9 @@ body {
   outline-offset: -2px;
 }
 
-/* One line at every width: the tagline gives way first, then the end of the user's name. The
-   language picker, the avatar, the role, the arrow and Log out stay whole. */
+/* The tagline is never more than one line: it gives way first, then the end of the user's name.
+   Below 576 px it has a row of its own; from 576 to 1099 px it is hidden; from 1100 px it is shown
+   only whole. The language picker, the avatar, the role, the arrow and Log out stay whole. */
 .app-header__tagline {
   flex: 1 1 0;
   min-width: 0;
@@ -232,10 +233,33 @@ body {
   font-weight: 500;
 }
 
-/* From 576 to 767 px only a letter or two of the tagline would be left. */
-@media (min-width: 576px) and (max-width: 767px) {
+/* From 576 to 1099 px there is not reliably room for the whole tagline beside the controls. The
+   controls then keep to the right edge on their own. */
+@media (min-width: 576px) and (max-width: 1099px) {
   .app-header__tagline {
     display: none;
+  }
+
+  .app-header__actions {
+    margin-inline-start: auto;
+  }
+}
+
+/* From 1100 px the tagline is shown only whole. A flex container puts text that does not fit on
+   a second line, below the 22 px box, where the overflow clip hides all of it. */
+@media (min-width: 1100px) {
+  .app-header__tagline {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    height: 22px;
+    line-height: 22px;
+  }
+
+  /* One line high, so a tagline that does not fit starts below the box, not at its top. */
+  .app-header__tagline::before {
+    content: '';
+    height: 100%;
   }
 }
 
