@@ -13,6 +13,14 @@ import { useAuthStore } from '@/features/auth/authStore';
 import { admin, tokens } from '@/test/fixtures';
 import { findModal } from '@/test/modal';
 import { renderWithProviders } from '@/test/render';
+import {
+  changeUser,
+  held,
+  nextAdmin,
+  recordRequests,
+  releaseAfterChange,
+  renewTokens,
+} from '@/test/userChange';
 import { API, server } from '@/test/server';
 import ResourcesPage from './ResourcesPage';
 import { millisBetween, percentOf, workerState } from './resources';
@@ -960,5 +968,85 @@ describe('resource helpers', () => {
     expect(millisBetween('2026-12-01T10:00:10Z', Date.parse('2026-12-01T10:00:05Z'))).toBe(0);
     expect(millisBetween(null, 0)).toBeNull();
     expect(millisBetween('not a time', 0)).toBeNull();
+  });
+});
+
+describe('ResourcesPage when the user changes while a write is on its way', () => {
+  it('shows no message for a pause that is answered after the change', async () => {
+    const user = userEvent.setup();
+    settingsBackend();
+    const response = held();
+    server.use(
+      mock.put(`${API}/admin/workers/settings/:queue`, async () => {
+        await response.gate;
+        return HttpResponse.json(queueSettings({ paused: true, version: 1 }));
+      }),
+    );
+    const rec = recordRequests();
+    renderWith(resources());
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    await within(card).findByText('Running', { selector: '.ant-tag span' });
+    await user.click(within(card).getByRole('button', { name: /Pause queue/ }));
+    const confirm = await findModal('Pause the AI queue?');
+    await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'PUT')).toBe(true));
+
+    changeUser(nextAdmin);
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(screen.queryByText('AI queue paused')).not.toBeInTheDocument();
+    expect(late).toEqual([]);
+  });
+
+  it('shows no message for a memory guard that is saved after the change', async () => {
+    const user = userEvent.setup();
+    settingsBackend();
+    const response = held();
+    server.use(
+      mock.put(`${API}/admin/workers/settings/:queue`, async () => {
+        await response.gate;
+        return HttpResponse.json(queueSettings({ minFreeMemoryBytes: 6 * GB, version: 1 }));
+      }),
+    );
+    const rec = recordRequests();
+    renderWith(resources());
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    const input = await within(card).findByLabelText(/Minimum free memory/);
+    await user.type(input, '6');
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'PUT')).toBe(true));
+
+    changeUser(nextAdmin);
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(screen.queryByText('AI settings saved')).not.toBeInTheDocument();
+    expect(late).toEqual([]);
+  });
+});
+
+describe('ResourcesPage when the same user gets new tokens while a write is on its way', () => {
+  it('still shows the message of a pause', async () => {
+    const user = userEvent.setup();
+    settingsBackend();
+    const response = held();
+    server.use(
+      mock.put(`${API}/admin/workers/settings/:queue`, async () => {
+        await response.gate;
+        return HttpResponse.json(queueSettings({ paused: true, version: 1 }));
+      }),
+    );
+    renderWith(resources());
+    const card = await screen.findByRole('region', { name: 'AI jobs' });
+    await within(card).findByText('Running', { selector: '.ant-tag span' });
+    await user.click(within(card).getByRole('button', { name: /Pause queue/ }));
+    const confirm = await findModal('Pause the AI queue?');
+    await user.click(within(confirm).getByRole('button', { name: 'Pause' }));
+
+    renewTokens(admin);
+    response.release();
+
+    expect(await screen.findByText('AI queue paused')).toBeInTheDocument();
   });
 });

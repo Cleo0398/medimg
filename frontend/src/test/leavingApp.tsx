@@ -9,7 +9,7 @@ import { RequireAuth } from '@/features/auth/RequireAuth';
 import AppLayout from '@/features/layout/AppLayout';
 import ReportPage from '@/features/reports/ReportPage';
 import { doctor, patient, report, study, tokens } from './fixtures';
-import { createTestQueryClient, LocationProbe } from './render';
+import { createTestQueryClient, LocationProbe, sessionProviders } from './render';
 import { API, server } from './server';
 
 export type Answer = 'ok' | 500 | 409;
@@ -137,7 +137,7 @@ export function openApp({ earlierPage = false }: { earlierPage?: boolean } = {})
     },
   );
   const view = render(
-    <AppProviders queryClient={createTestQueryClient()}>
+    <AppProviders {...sessionProviders(createTestQueryClient())}>
       <RouterProvider router={router} />
     </AppProviders>,
   );

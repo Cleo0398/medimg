@@ -22,7 +22,15 @@ import {
   tokens,
 } from '@/test/fixtures';
 import i18n from '@/i18n';
-import { renderWithProviders } from '@/test/render';
+import { currentQueryClient, renderWithProviders } from '@/test/render';
+import { queryKeys } from '@/api/queryKeys';
+import {
+  changeUser,
+  held,
+  recordRequests,
+  releaseAfterChange,
+  renewTokens,
+} from '@/test/userChange';
 import { API, server } from '@/test/server';
 import { findModal } from '@/test/modal';
 
@@ -320,6 +328,165 @@ describe('2D annotations in the viewer', () => {
     expect(outline?.getAttribute('d')?.startsWith(`M${(OFFSET.x + 100 * SCALE).toFixed(1)},`)).toBe(
       true,
     );
+  });
+
+  it('keeps a drawing that is answered after the user changed out of the next cache', async () => {
+    const user = userEvent.setup();
+    serve(study, []);
+    const response = held();
+    server.use(
+      mock.post(`${API}/studies/${study.id}/annotations`, async () => {
+        await response.gate;
+        return HttpResponse.json(annotation({ id: 'late-1', studyId: study.id }), { status: 201 });
+      }),
+    );
+    const rec = recordRequests();
+    const { layer, background } = await open(study);
+    await pickTool(user, 'Draw a rectangle');
+    fireEvent.pointerDown(background(), { ...at(100, 100), button: 0 });
+    fireEvent.pointerMove(layer(), at(300, 250));
+    fireEvent.pointerUp(layer(), at(300, 250));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    changeUser();
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    const listed = currentQueryClient().getQueryData<AnnotationDto[]>(
+      queryKeys.studies.annotations(study.id),
+    );
+    expect((listed ?? []).map((a) => a.id)).not.toContain('late-1');
+  });
+
+  it('says nothing about a refused drawing that is answered after the user changed', async () => {
+    const user = userEvent.setup();
+    serve(study, []);
+    const response = held();
+    server.use(
+      mock.post(`${API}/studies/${study.id}/annotations`, async () => {
+        await response.gate;
+        return HttpResponse.json({ status: 409, detail: 'Gone' }, { status: 409 });
+      }),
+    );
+    const rec = recordRequests();
+    const { layer, background } = await open(study);
+    await pickTool(user, 'Draw a rectangle');
+    fireEvent.pointerDown(background(), { ...at(100, 100), button: 0 });
+    fireEvent.pointerMove(layer(), at(300, 250));
+    fireEvent.pointerUp(layer(), at(300, 250));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    changeUser();
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    expect(
+      screen.queryByText(
+        'This annotation was changed or deleted by someone else; the list has been reloaded.',
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps a move that is answered after the user changed out of the next cache', async () => {
+    const user = userEvent.setup();
+    serve(study, [annotation()]);
+    const response = held();
+    server.use(
+      mock.put(`${API}/annotations/:id`, async () => {
+        await response.gate;
+        return HttpResponse.json(annotation({ id: 'ann-1', label: 'Moved by A', version: 1 }));
+      }),
+    );
+    const rec = recordRequests();
+    const { layer } = await open(study);
+    await openAnnotationsTab(user);
+    await screen.findByRole('button', { name: 'Edit Nodule' });
+    const hit = layer().querySelector(
+      '[data-annotation-id="ann-1"] .annotation-shape__hit',
+    ) as Element;
+    fireEvent.pointerDown(hit, { ...at(100, 150), button: 0 });
+    fireEvent.pointerMove(layer(), at(150, 150));
+    fireEvent.pointerUp(layer(), at(150, 150));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'PUT')).toBe(true));
+
+    changeUser();
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    const listed = currentQueryClient().getQueryData<AnnotationDto[]>(
+      queryKeys.studies.annotations(study.id),
+    );
+    expect((listed ?? []).map((a) => a.label)).not.toContain('Moved by A');
+  });
+
+  it('says nothing about a conflict that is answered after the user changed', async () => {
+    const user = userEvent.setup();
+    serve(study, [annotation()]);
+    const response = held();
+    server.use(
+      mock.put(`${API}/annotations/:id`, async () => {
+        await response.gate;
+        return HttpResponse.json({ status: 409, detail: 'Stale version' }, { status: 409 });
+      }),
+    );
+    const rec = recordRequests();
+    const { layer } = await open(study);
+    await openAnnotationsTab(user);
+    await screen.findByRole('button', { name: 'Edit Nodule' });
+    const hit = layer().querySelector(
+      '[data-annotation-id="ann-1"] .annotation-shape__hit',
+    ) as Element;
+    fireEvent.pointerDown(hit, { ...at(100, 150), button: 0 });
+    fireEvent.pointerMove(layer(), at(150, 150));
+    fireEvent.pointerUp(layer(), at(150, 150));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'PUT')).toBe(true));
+
+    changeUser();
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    expect(
+      screen.queryByText(
+        'This annotation was changed or deleted by someone else; the list has been reloaded.',
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it('still warns about a conflict when the same user gets new tokens meanwhile', async () => {
+    const user = userEvent.setup();
+    serve(study, [annotation()]);
+    const response = held();
+    server.use(
+      mock.put(`${API}/annotations/:id`, async () => {
+        await response.gate;
+        return HttpResponse.json({ status: 409, detail: 'Stale version' }, { status: 409 });
+      }),
+    );
+    const rec = recordRequests();
+    const { layer } = await open(study);
+    await openAnnotationsTab(user);
+    await screen.findByRole('button', { name: 'Edit Nodule' });
+    const hit = layer().querySelector(
+      '[data-annotation-id="ann-1"] .annotation-shape__hit',
+    ) as Element;
+    fireEvent.pointerDown(hit, { ...at(100, 150), button: 0 });
+    fireEvent.pointerMove(layer(), at(150, 150));
+    fireEvent.pointerUp(layer(), at(150, 150));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'PUT')).toBe(true));
+
+    renewTokens(doctor);
+    response.release();
+    rec.stop();
+
+    expect(
+      await screen.findByText(
+        'This annotation was changed or deleted by someone else; the list has been reloaded.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('lets a technician draw but not change a doctor’s annotation', async () => {
