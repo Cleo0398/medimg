@@ -262,5 +262,8 @@ export function useDraftAutosave(report: ReportDto) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [unsaved]);
 
-  return { values, change, state, error, flush, reload, replace, saveKeyImages };
+  /** Holds back the autosave that is due, for an action that decides what happens to the draft. */
+  const pause = useCallback(() => clearTimer(), []);
+
+  return { values, change, state, error, flush, pause, reload, replace, saveKeyImages };
 }
