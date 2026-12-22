@@ -1,9 +1,13 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http as mock, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { useAuthStore } from '@/features/auth/authStore';
 import { setLanguage } from '@/i18n';
 import { finalReport, report, tokens } from '@/test/fixtures';
+import { findModal } from '@/test/modal';
+import { API, server } from '@/test/server';
+import { hasBlockingWork } from '@/features/auth/unsavedWork';
 import {
   gate,
   goToCases,
@@ -376,6 +380,61 @@ describe('Leaving a draft whose save does not work', () => {
       expect(await screen.findByText('The cases page')).toBeInTheDocument();
       expect(router.state.location.pathname).toBe('/cases');
       expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('discarding and signing', () => {
+    it('discards a draft with unsaved text without the question, and nothing is held after', async () => {
+      const user = userEvent.setup();
+      const seen = serveApp({ otherwise: 500 });
+      server.use(mock.delete(`${API}/reports/:id`, () => new HttpResponse(null, { status: 204 })));
+      openApp();
+      await typeImpression('Text that is thrown away.');
+      await waitFor(() => expect(seen.puts.length).toBeGreaterThan(0), SAVE_WAIT);
+
+      await user.click(screen.getByRole('button', { name: /Discard draft/ }));
+      const confirm = await screen.findAllByRole('button', { name: 'Discard draft' });
+      await user.click(confirm[confirm.length - 1] as HTMLElement);
+
+      await waitFor(() => expect(screen.queryByLabelText('Impression')).not.toBeInTheDocument());
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      expect(hasBlockingWork()).toBe(false);
+      await goToCases(user);
+      expect(await screen.findByText('The cases page')).toBeInTheDocument();
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    });
+
+    it('signs a draft with typed text, saving it as part of signing, and asks nothing', async () => {
+      const user = userEvent.setup();
+      const seen = serveApp();
+      server.use(
+        mock.post(`${API}/reports/:id/finalize`, () => {
+          seen.events.push('finalize');
+          return HttpResponse.json(
+            report({
+              status: 'FINAL',
+              rowVersion: 2,
+              impression: 'Typed, then signed.',
+              signedBy: { id: 'u1', fullName: 'Dr. Demo' },
+              signedAt: '2026-11-25T11:00:00Z',
+            }),
+          );
+        }),
+      );
+      openApp();
+      await typeImpression('Typed, then signed.');
+
+      await user.click(screen.getByRole('button', { name: /Sign and finalize/ }));
+      const dialog = await findModal('Sign and finalize this report?');
+      await user.click(within(dialog).getByRole('button', { name: 'Sign' }));
+
+      expect(await screen.findByText('Signed report, version 1')).toBeInTheDocument();
+      expect(seen.puts.at(-1)?.body.impression).toBe('Typed, then signed.');
+      // The text reached the server before the signature did.
+      expect(seen.events.indexOf('finalize')).toBeGreaterThan(seen.events.lastIndexOf('PUT'));
+      expect(seen.events).toContain('finalize');
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      expect(hasBlockingWork()).toBe(false);
     });
   });
 
