@@ -7,7 +7,10 @@ import { useAuthStore } from '@/features/auth/authStore';
 import i18n from '@/i18n';
 import { formatDateTime } from '@/shared/lib/format';
 import { doctor, patient, researcher, tokens } from '@/test/fixtures';
+import { RequireAuth } from '@/features/auth/RequireAuth';
 import { renderWithProviders } from '@/test/render';
+import { nextUser, quiet, recordRequests } from '@/test/userChange';
+import { act } from '@testing-library/react';
 import { API, server } from '@/test/server';
 import CasesListPage from './CasesListPage';
 
@@ -414,5 +417,58 @@ describe('CasesListPage expired pictures', () => {
     ).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(calls).toBe(2);
+  });
+});
+
+describe('CasesListPage when the user changes while a case is created', () => {
+  it('opens no case and shows no message for the next user', async () => {
+    const user = userEvent.setup();
+    useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+    serveList(patient);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      mock.post(`${API}/patients`, async () => {
+        await held;
+        return HttpResponse.json({ ...patient, id: 'new-case', code: 'CASE-NEW' }, { status: 201 });
+      }),
+    );
+    const rec = recordRequests();
+    const { router } = renderWithProviders(
+      <RequireAuth>
+        <CasesListPage />
+      </RequireAuth>,
+      {
+        route: '/cases',
+        path: '/cases',
+        extraRoutes: [{ path: '/', element: <div>The dashboard</div> }],
+      },
+    );
+    await user.click(
+      (await screen.findAllByRole('button', { name: /New case/ }))[0] as HTMLElement,
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    act(() => useAuthStore.getState().clear());
+    await screen.findByText(/^\/login$/);
+    await quiet();
+    const from = rec.all.length;
+    release();
+    await quiet();
+
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/login$/);
+    expect(document.querySelector('.ant-message-notice')).toBeNull();
+    act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', nextUser)));
+    await act(() => router.navigate('/'));
+    await quiet();
+
+    expect(screen.getByText('The dashboard')).toBeInTheDocument();
+    expect(document.querySelector('.ant-message-notice')).toBeNull();
+    expect(rec.since(from)).toEqual([]);
+    rec.stop();
   });
 });
