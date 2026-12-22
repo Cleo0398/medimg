@@ -523,3 +523,152 @@ test('another user stored in another tab, then the held 400 with field errors, s
   await expect(page.getByText(nurse.fullName).first()).toBeVisible();
   await nothingShown();
 });
+
+type RefusedFile = {
+  code: string;
+  numbers: Record<string, number>;
+  error: string;
+  /** The text of the page for it, as the message file words it, numbers filled in. */
+  text: string;
+  sentence: boolean;
+};
+
+/** The codes whose English sentence stays below the text, with the message key of each. */
+const WITH_SENTENCE = [
+  ['UNREADABLE_FILE', 'unreadableFile'],
+  ['ZIP_NOT_ACCEPTED', 'zipNotAccepted'],
+  ['SLICES_DIFFER', 'slicesDiffer'],
+  ['NOT_AN_XRAY', 'notAnXray'],
+  ['UNSUPPORTED_SCAN', 'unsupportedScan'],
+  ['SCAN_TOO_LARGE', 'scanTooLarge'],
+] as const;
+
+/** The refusal with the longest text of the codes that keep the sentence, in `lang`. */
+function longestWithSentence(lang: Lang): RefusedFile {
+  const failure = MESSAGES[lang].upload.failure;
+  const [code, key] = WITH_SENTENCE.reduce((a, b) =>
+    failure[b[1]].length > failure[a[1]].length ? b : a,
+  );
+  return {
+    code,
+    numbers: {},
+    error: `The file could not be used: ${'x'.repeat(40)} is not a supported format`,
+    text: failure[key],
+    sentence: true,
+  };
+}
+
+/** The refusal that fills three numbers into its text; its sentence is not shown. */
+function withNumbers(lang: Lang): RefusedFile {
+  const numbers = { width: 12345, height: 54321, maxMegapixels: 50 };
+  const text = MESSAGES[lang].upload.failure.imageTooLarge.replace(
+    /\{\{(\w+)\}\}/g,
+    (_, name: keyof typeof numbers) => new Intl.NumberFormat(lang).format(numbers[name]),
+  );
+  return {
+    code: 'IMAGE_TOO_LARGE',
+    numbers,
+    error: 'Image is larger than 50 megapixels',
+    text,
+    sentence: false,
+  };
+}
+
+/** The upload runs on a mocked API and ends as FAILED with `refused`; the page is at 320 px. */
+async function openRefusedUpload(page: Page, lang: Lang, refused: RefusedFile) {
+  const m = MESSAGES[lang];
+  const failed = {
+    uploadId: UPLOAD_ID,
+    status: 'FAILED',
+    error: refused.error,
+    errorReason: { code: refused.code, numbers: refused.numbers },
+    studyId: null,
+    progress: 30,
+    inputType: 'IMAGE_2D',
+  };
+  await serve(page, lang, doctor, {
+    [`GET /api/v1/patients/${PATIENT_ID}`]: { json: patient },
+    'GET /api/v1/patients': { json: page0([patient]) },
+    'GET /api/v1/models': { json: [] },
+    'POST /api/v1/uploads/init': {
+      status: 201,
+      json: {
+        uploadId: UPLOAD_ID,
+        files: [
+          {
+            fileId: 'f1',
+            name: 'scan.png',
+            putUrl: `/medimg/uploads/${UPLOAD_ID}/f1/scan.png?X-Amz-Signature=e2e`,
+            expiresAt: '2030-01-01T00:00:00Z',
+          },
+        ],
+      },
+    },
+    [`POST /api/v1/uploads/${UPLOAD_ID}/complete`]: { status: 202, json: failed },
+    [`GET /api/v1/uploads/${UPLOAD_ID}`]: { json: failed },
+  });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(`/upload?caseId=${PATIENT_ID}`);
+  await page.getByRole('button', { name: m.common.next }).click();
+  await page.locator('input[type=file]').setInputFiles({
+    name: LONG_FILE_NAME,
+    mimeType: 'image/png',
+    buffer: syntheticChestXray(64),
+  });
+  await page.getByRole('button', { name: m.upload.start }).click();
+}
+
+for (const lang of LANGS) {
+  for (const [what, refusal] of [
+    ['the longest text with the sentence below', longestWithSentence],
+    ['a text with numbers', withNumbers],
+  ] as const) {
+    test(`a refused file shows ${what}, whole, and Choose another file on a phone (${lang})`, async ({
+      page,
+    }) => {
+      const m = MESSAGES[lang];
+      const refused = refusal(lang);
+      await openRefusedUpload(page, lang, refused);
+
+      const alert = page.locator('.ant-alert-error');
+      await expect(alert).toContainText(refused.text);
+      if (refused.sentence) {
+        await expect(alert.getByText(m.errors.detail)).toBeVisible();
+        await expect(alert.locator('[lang="en"]')).toHaveText(refused.error);
+      } else {
+        await expect(alert.locator('[lang="en"]')).toHaveCount(0);
+        await expect(alert).not.toContainText(refused.error);
+      }
+      await expect(page.getByRole('button', { name: m.upload.tryAgain })).toHaveCount(0);
+      const another = page.getByRole('button', { name: m.upload.chooseAnother });
+      await expect(another).toBeVisible();
+
+      for (const width of PHONES) {
+        await page.setViewportSize({ width, height: 720 });
+        await expectNoSidewaysScroll(page, width);
+        const box = await alert.boundingBox();
+        expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+        // Whole: no part of the text or the sentence is cut off inside its own box.
+        expect(
+          await alert.evaluate((el) =>
+            [el, ...el.querySelectorAll<HTMLElement>('*')].every(
+              (node) => node.scrollWidth <= node.clientWidth + 1,
+            ),
+          ),
+        ).toBe(true);
+        await another.scrollIntoViewIfNeeded();
+        const button = await another.boundingBox();
+        expect(button && button.x >= 0 && button.x + button.width <= width).toBe(true);
+        expect(button && button.height >= 31.5).toBe(true);
+        expect(await another.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+
+      await page.setViewportSize({ width: 320, height: 720 });
+      await another.click();
+      // The file step is open again with nothing picked, and the refusal is gone.
+      await expect(page.locator('input[type=file]')).toHaveCount(1);
+      await expect(page.getByTestId('picked-file')).toHaveCount(0);
+      await expect(alert).toHaveCount(0);
+    });
+  }
+}
