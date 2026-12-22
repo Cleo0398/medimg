@@ -10,6 +10,7 @@ import i18n from '@/i18n';
 import { admin, doctor, tokens } from '@/test/fixtures';
 import { createTestQueryClient, LocationProbe } from '@/test/render';
 import { API, server } from '@/test/server';
+import { changeUser, quiet, recordRequests, renewTokens } from '@/test/userChange';
 import ChangePasswordPage from './ChangePasswordPage';
 
 const NEW_PASSWORD = 'Sunrise2026x';
@@ -468,6 +469,98 @@ describe('ChangePasswordPage', () => {
       expect(sent).toEqual(['ref', 'T9']);
       expect(router.state.location.pathname).not.toBe('/login');
       expect(useAuthStore.getState().passwordChangedSignIn).toBe(false);
+    });
+
+    it('changes nothing for the next user when the change is answered after the user changed', async () => {
+      signIn(true);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      passwordEndpoint(async () => {
+        await held;
+        return new HttpResponse(null, { status: 204 });
+      });
+      refreshEndpoint();
+      const rec = recordRequests();
+      const router = renderAt('/account/password');
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      await waitFor(() => expect(rec.all.some((r) => r.path.endsWith('/me/password'))).toBe(true));
+
+      changeUser({ ...admin, passwordChangeRequired: true });
+      await quiet();
+      const from = rec.all.length;
+      release();
+      await quiet();
+      rec.stop();
+
+      expect(rec.since(from)).toEqual([]);
+      expect(screen.queryByText('Password changed')).not.toBeInTheDocument();
+      expect(document.querySelector('.ant-message-notice')).toBeNull();
+      expect(router.state.location.pathname).toBe('/account/password');
+      expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
+    });
+
+    it('changes nothing for the next user when the renewal is answered after the user changed', async () => {
+      signIn(true);
+      passwordEndpoint();
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const rec = recordRequests();
+      server.use(
+        mock.post(`${API}/auth/refresh`, async () => {
+          await held;
+          return HttpResponse.json(
+            tokens('acc-2', 'ref-2', { ...doctor, passwordChangeRequired: false }),
+          );
+        }),
+      );
+      const router = renderAt('/account/password');
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      await waitFor(() => expect(rec.all.some((r) => r.path.endsWith('/auth/refresh'))).toBe(true));
+
+      changeUser({ ...admin, passwordChangeRequired: true });
+      await quiet();
+      const from = rec.all.length;
+      release();
+      await quiet();
+      rec.stop();
+
+      // The session the late renewal made for the first user is ended on the server: the only request.
+      expect(rec.since(from).map((r) => `${r.method} ${r.path}`)).toEqual([
+        'POST /api/v1/auth/logout',
+      ]);
+      expect(screen.queryByText('Password changed')).not.toBeInTheDocument();
+      expect(document.querySelector('.ant-message-notice')).toBeNull();
+      expect(router.state.location.pathname).toBe('/account/password');
+      expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
+    });
+
+    it('goes on for the same user who gets new tokens while the change is answered', async () => {
+      signIn(true);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      passwordEndpoint(async () => {
+        await held;
+        return new HttpResponse(null, { status: 204 });
+      });
+      refreshEndpoint();
+      renderAt('/account/password');
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      await waitFor(() => expect(screen.getByLabelText('New password')).toBeDisabled());
+
+      renewTokens({ ...doctor, passwordChangeRequired: true });
+      release();
+
+      expect(await screen.findByTestId('location')).toHaveTextContent('/dashboard');
+      expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(false);
     });
 
     it('asks to sign in again when the server ended the session with the change', async () => {
