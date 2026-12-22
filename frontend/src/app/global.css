@@ -3499,6 +3499,9 @@ body {
     display: block;
     font-size: 13px;
     line-height: 20px;
+    /* In a narrow alert the label may be wider than its box: it wraps rather than sticking out. */
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .problem-body__label + .problem-body__sentence {
