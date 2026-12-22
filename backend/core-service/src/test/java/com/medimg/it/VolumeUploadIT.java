@@ -290,6 +290,146 @@ class VolumeUploadIT extends IntegrationTest {
         assertThat(initWithSpacing(tech, patientId, "slices.zip", List.of(0.01, 20, 3.5)).status()).isEqualTo(201);
     }
 
+    @Test
+    void aFailureWithAReasonReachesTheApiAndIsStoredAsAnObject() throws Exception {
+        String tech = login("tech");
+        String uploadId = startZipUpload(tech);
+
+        ingestResult(uploadId, 1, "FAILED", Map.of("error", "Series has 5 slices; at least 20 are needed",
+                "retryable", "false", "reason", "TOO_FEW_SLICES", "reasonNumbers", "{\"slices\":5,\"minSlices\":20}"));
+
+        JsonNode failed = awaitFailed(tech, uploadId);
+        assertThat(failed.get("error").asString()).isEqualTo("Series has 5 slices; at least 20 are needed");
+        assertThat(failed.get("errorReason").get("code").asString()).isEqualTo("TOO_FEW_SLICES");
+        assertThat(failed.get("errorReason").get("numbers").get("slices").asInt()).isEqualTo(5);
+        assertThat(failed.get("errorReason").get("numbers").get("minSlices").asInt()).isEqualTo(20);
+        assertThat(jdbc.queryForObject("select jsonb_typeof(error_numbers) from upload_session where id = ?::uuid",
+                String.class, uploadId)).isEqualTo("object");
+        assertThat(jdbc.queryForObject("select error_numbers->>'slices' from upload_session where id = ?::uuid",
+                String.class, uploadId)).isEqualTo("5");
+        assertThat(jdbc.queryForObject("select error_code from upload_session where id = ?::uuid",
+                String.class, uploadId)).isEqualTo("TOO_FEW_SLICES");
+    }
+
+    @Test
+    void aReasonIsKeptOnlyWithTheLastAttempt() throws Exception {
+        String tech = login("tech");
+        String uploadId = startZipUpload(tech);
+
+        ingestResult(uploadId, 1, "FAILED", Map.of("error", "Could not read the file", "retryable", "true",
+                "reason", "UNREADABLE_FILE"));
+        awaitIngestMessage(uploadId, 2);
+        JsonNode retrying = get("/uploads/" + uploadId, tech).body();
+        assertThat(retrying.get("status").asString()).isEqualTo("UPLOADED");
+        assertThat(retrying.get("errorReason").isNull()).isTrue();
+
+        ingestResult(uploadId, 2, "FAILED", Map.of("error", "Could not read the file", "retryable", "false",
+                "reason", "UNREADABLE_FILE"));
+
+        JsonNode failed = awaitFailed(tech, uploadId);
+        assertThat(failed.get("errorReason").get("code").asString()).isEqualTo("UNREADABLE_FILE");
+        assertThat(failed.get("errorReason").get("numbers").isEmpty()).isTrue();
+        assertThat(jdbc.queryForObject("select error_numbers is null from upload_session where id = ?::uuid",
+                Boolean.class, uploadId)).isTrue();
+    }
+
+    @Test
+    void aReasonThatCannotBeTrustedFailsTheUploadWithTheSentenceAlone() throws Exception {
+        String tech = login("tech");
+        Map<String, Map<String, String>> refused = Map.of(
+                "unknown code", Map.of("reason", "SOMETHING_ELSE"),
+                "number as text", Map.of("reason", "TOO_FEW_SLICES", "reasonNumbers", "{\"slices\":\"5\",\"minSlices\":20}"),
+                "number over a billion", Map.of("reason", "TOO_FEW_SLICES",
+                        "reasonNumbers", "{\"slices\":1000000001,\"minSlices\":20}"));
+
+        for (Map.Entry<String, Map<String, String>> sent : refused.entrySet()) {
+            String uploadId = startZipUpload(tech);
+            Map<String, String> fields = new java.util.HashMap<>(sent.getValue());
+            fields.put("error", "Series has 5 slices");
+            fields.put("retryable", "false");
+
+            ingestResult(uploadId, 1, "FAILED", fields);
+
+            JsonNode failed = awaitFailed(tech, uploadId);
+            assertThat(failed.get("error").asString()).as(sent.getKey()).isEqualTo("Series has 5 slices");
+            assertThat(failed.get("errorReason").isNull()).as(sent.getKey()).isTrue();
+            assertThat(jdbc.queryForObject("select error_code is null from upload_session where id = ?::uuid",
+                    Boolean.class, uploadId)).as(sent.getKey()).isTrue();
+        }
+    }
+
+    @Test
+    void rowsFromBeforeTheReasonAndFromALaterVersionReadWithoutOne() throws Exception {
+        String tech = login("tech");
+        String before = startZipUpload(tech);
+        String later = startZipUpload(tech);
+        jdbc.update("update upload_session set status = 'FAILED', error = 'Old sentence' where id = ?::uuid", before);
+        jdbc.update("update upload_session set status = 'FAILED', error = 'New sentence', error_code = 'SOME_FUTURE_CODE', "
+                + "error_numbers = '{\"count\": 3}'::jsonb where id = ?::uuid", later);
+
+        JsonNode oldRow = get("/uploads/" + before, tech).body();
+        JsonNode futureRow = get("/uploads/" + later, tech).body();
+
+        assertThat(oldRow.get("error").asString()).isEqualTo("Old sentence");
+        assertThat(oldRow.get("errorReason").isNull()).isTrue();
+        assertThat(futureRow.get("error").asString()).isEqualTo("New sentence");
+        assertThat(futureRow.get("errorReason").isNull()).isTrue();
+    }
+
+    @Test
+    void aRowWrittenByPostgresqlWithSpacesIsRead() throws Exception {
+        String tech = login("tech");
+        String uploadId = startZipUpload(tech);
+        jdbc.update("update upload_session set status = 'FAILED', error = 'Sentence', error_code = 'TOO_FEW_SLICES', "
+                + "error_numbers = '{\"slices\":5,\"minSlices\":20}'::jsonb where id = ?::uuid", uploadId);
+
+        JsonNode failed = get("/uploads/" + uploadId, tech).body();
+
+        assertThat(failed.get("errorReason").get("numbers").get("slices").asInt()).isEqualTo(5);
+        assertThat(failed.get("errorReason").get("numbers").get("minSlices").asInt()).isEqualTo(20);
+    }
+
+    @Test
+    void refusalsOfTheServiceItselfCarryTheirReason() throws Exception {
+        String tech = login("tech");
+        String patientId = createCase(tech);
+
+        JsonNode wrongContent = startVolumeUpload(tech, patientId, "fake.nii.gz", png(300, 300), "application/gzip");
+        assertThat(wrongContent.get("errorReason").get("code").asString()).isEqualTo("WRONG_CONTENT");
+
+        byte[] emptyZip = new byte[22];
+        emptyZip[0] = 'P';
+        emptyZip[1] = 'K';
+        emptyZip[2] = 5;
+        emptyZip[3] = 6;
+        JsonNode noImages = startVolumeUpload(tech, patientId, "empty.zip", emptyZip, "application/zip");
+        assertThat(noImages.get("status").asString()).isEqualTo("FAILED");
+        assertThat(noImages.get("errorReason").get("code").asString()).isEqualTo("NO_IMAGES");
+
+        String smallId = startVolumeUpload(tech, patientId, "small.png", png(100, 400), "image/png").get("uploadId").asString();
+        JsonNode small = awaitFailed(tech, smallId);
+        assertThat(small.get("errorReason").get("code").asString()).isEqualTo("IMAGE_TOO_SMALL");
+        assertThat(small.get("errorReason").get("numbers").get("width").asInt()).isEqualTo(100);
+        assertThat(small.get("errorReason").get("numbers").get("height").asInt()).isEqualTo(400);
+        assertThat(small.get("errorReason").get("numbers").get("minSide").asInt()).isEqualTo(256);
+        assertThat(jdbc.queryForObject("select jsonb_typeof(error_numbers) from upload_session where id = ?::uuid",
+                String.class, smallId)).isEqualTo("object");
+    }
+
+    /** A ZIP upload that has been handed to the ingest worker; returns its id. */
+    private String startZipUpload(String token) throws Exception {
+        String uploadId = startVolumeUpload(token, createCase(token), "series.zip", TestFiles.zip(), "application/zip")
+                .get("uploadId").asString();
+        awaitIngestMessage(uploadId, 1);
+        return uploadId;
+    }
+
+    private JsonNode awaitFailed(String token, String uploadId) {
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> "FAILED".equals(get("/uploads/" + uploadId, token).body().get("status").asString()));
+        return get("/uploads/" + uploadId, token).body();
+    }
+
     private Response initWithSpacing(String token, String patientId, String name, List<Number> spacing) {
         String contentType = name.endsWith(".zip") ? "application/zip" : "application/octet-stream";
         return post("/uploads/init", token, Map.of("patientId", patientId, "sliceSpacingMm", spacing,
