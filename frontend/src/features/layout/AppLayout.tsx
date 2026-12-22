@@ -29,7 +29,7 @@ import {
   Typography,
   type MenuProps,
 } from 'antd';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router';
 import { primaryRole, selectPasswordChangeRequired, useAuthStore } from '@/features/auth/authStore';
@@ -84,6 +84,7 @@ export default function AppLayout() {
   const mustChangePassword = useAuthStore(selectPasswordChangeRequired);
   const { signOut, busy, spinning, asking, stay, leave } = useSignOut();
   const logoutButton = useRef<HTMLButtonElement>(null);
+  const nameId = useId();
   const can = useCan();
   const role = primaryRole(user);
 
@@ -115,6 +116,12 @@ export default function AppLayout() {
   ];
 
   const accountItems: MenuProps['items'] = [
+    {
+      key: 'who',
+      label: user?.fullName ?? user?.username,
+      disabled: true,
+      className: 'app-header__who',
+    },
     { key: 'password', icon: <KeyOutlined />, label: t('header.changePassword') },
     { key: 'about', icon: <InfoCircleOutlined />, label: t('header.about') },
     { type: 'divider' },
@@ -192,11 +199,14 @@ export default function AppLayout() {
                       type="text"
                       className="app-header__account"
                       aria-label={t('header.account')}
+                      aria-describedby={nameId}
                       title={t('header.account')}
                     >
                       <Space size={8}>
                         <Avatar size="small" icon={<UserOutlined />} />
-                        <span className="app-header__user">{user?.fullName ?? user?.username}</span>
+                        <span id={nameId} className="app-header__user">
+                          {user?.fullName ?? user?.username}
+                        </span>
                         {role && <Tag color="cyan">{t(`roles.${role}`)}</Tag>}
                         <DownOutlined />
                       </Space>

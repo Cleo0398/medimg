@@ -384,7 +384,8 @@ describe('Log out with a draft open', () => {
 
     it('returns the focus to the Log out button when the dialog came from the account menu', async () => {
       const user = userEvent.setup();
-      serveApp({ answers: [500] });
+      // Opening the menu can take longer than the autosave pause, so the first saves are all refused.
+      serveApp({ answers: [500, 500, 500] });
       openApp();
       await typeImpression('From the menu.');
       await logoutFromMenu(user);

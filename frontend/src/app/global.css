@@ -162,8 +162,81 @@ body {
   outline-offset: -2px;
 }
 
+/* One line at every width: the tagline gives way first, then the end of the user's name. The
+   language picker, the avatar, the role, the arrow and Log out stay whole. */
+.app-header__tagline {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-inline-end: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-header__actions {
+  flex: 0 1 auto;
+  flex-wrap: nowrap !important;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.app-header__actions > .ant-space-item {
+  flex-shrink: 0;
+}
+
+.app-header__actions > .ant-space-item:has(.app-header__account) {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-header__account.ant-btn {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.app-header__account .ant-space {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-header__account .ant-space-item {
+  flex-shrink: 0;
+}
+
+.app-header__account .ant-space-item:has(> .app-header__user) {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
 .app-header__user {
+  display: inline-block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
   font-weight: 500;
+}
+
+/* The full name, first line of the account menu: text, not a choice. */
+.ant-dropdown-menu-item.app-header__who.ant-dropdown-menu-item-disabled,
+.ant-dropdown-menu-item.app-header__who.ant-dropdown-menu-item-disabled:hover {
+  color: var(--ant-color-text);
+  cursor: default;
+  max-width: min(320px, calc(100vw - 32px));
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+/* From 576 to 767 px only a letter or two of the tagline would be left. */
+@media (min-width: 576px) and (max-width: 767px) {
+  .app-header__tagline {
+    display: none;
+  }
 }
 
 .app-content {
@@ -2782,42 +2855,10 @@ body {
   }
   .app-header__tagline {
     flex: 1 1 100%;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    margin-inline-end: 0;
   }
   .app-header__actions {
-    max-width: 100%;
-    min-width: 0;
-  }
-  .app-header__actions > .ant-space-item:has(.app-header__account) {
-    min-width: 0;
-    max-width: 100%;
-  }
-  .app-header__account.ant-btn {
-    max-width: 100%;
-    min-width: 0;
-  }
-  .app-header__account .ant-space {
-    min-width: 0;
-    max-width: 100%;
-  }
-  .app-header__account .ant-space-item {
-    flex-shrink: 0;
-  }
-  .app-header__account .ant-space-item:has(> .app-header__user) {
-    flex-shrink: 1;
-    min-width: 0;
-  }
-  .app-header__user {
-    display: inline-block;
-    max-width: 100%;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    vertical-align: bottom;
+    flex-wrap: wrap !important;
   }
   /* Toolbars wrap, the viewer grows with its content, pages lose some padding. */
   .viewer-toolbar__opacity {
