@@ -474,7 +474,7 @@ describe('Leaving a draft whose save does not work', () => {
 
     it('ends on the sign-in page after "Log out anyway", with no second question', async () => {
       const user = userEvent.setup();
-      serveApp({ otherwise: 500 });
+      const seen = serveApp({ otherwise: 500 });
       openApp();
       await typeImpression('Out.');
       fireEvent.click(logoutButton());
@@ -482,7 +482,7 @@ describe('Leaving a draft whose save does not work', () => {
 
       await user.click(screen.getByRole('button', { name: 'Log out anyway' }));
 
-      await signedOut();
+      await signedOut(seen);
       expect(screen.queryByRole('button', { name: LEAVE_PAGE })).not.toBeInTheDocument();
     });
   });
@@ -534,7 +534,7 @@ describe('Leaving a draft whose save does not work', () => {
       await waitFor(() => expect(seen.puts).toHaveLength(1));
 
       hold.open();
-      await signedOut();
+      await signedOut(seen);
       act(() => useAuthStore.getState().setSession(tokens('acc-b', 'ref-b', otherDoctor)));
       await act(() => router.navigate('/cases'));
       await settle();
@@ -542,7 +542,7 @@ describe('Leaving a draft whose save does not work', () => {
       expect(messageShown()).toBeNull();
       expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
       await user.click(logoutButton());
-      await signedOut();
+      await signedOut(seen, 2);
       expect(seen.events).toEqual(['PUT', 'logout', 'logout']);
     });
 
