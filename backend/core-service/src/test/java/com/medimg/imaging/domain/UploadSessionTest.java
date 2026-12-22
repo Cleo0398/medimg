@@ -5,9 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.medimg.imaging.domain.Study.InputType;
 import com.medimg.imaging.domain.UploadSession.FailureOutcome;
@@ -124,6 +126,102 @@ class UploadSessionTest {
 
         assertThat(upload.isTerminal()).isTrue();
         assertThat(upload.getAttempt()).isEqualTo((short) 1);
+    }
+
+    @Test
+    void aFinalFailureKeepsItsReasonAndNumbers() {
+        upload.markUploadedForIngest(IngestInput.ZIP, NOW);
+
+        upload.failAttempt("Too few slices", UploadFailureReason.TOO_FEW_SLICES, Map.of("minSlices", 20L, "slices", 8L),
+                false, 3, NOW);
+
+        assertThat(upload.getStatus()).isEqualTo(Status.FAILED);
+        assertThat(upload.failureReason()).contains(UploadFailureReason.TOO_FEW_SLICES);
+        assertThat(upload.getErrorCode()).isEqualTo("TOO_FEW_SLICES");
+        assertThat(upload.getErrorNumbers()).isEqualTo("{\"slices\":8,\"minSlices\":20}");
+        assertThat(upload.failureNumbers()).containsEntry("slices", 8L).containsEntry("minSlices", 20L).hasSize(2);
+    }
+
+    @Test
+    void aReasonWithoutNumbersStoresNone() {
+        upload.markUploadedForIngest(IngestInput.ZIP, NOW);
+
+        upload.failAttempt("No images", UploadFailureReason.NO_IMAGES, Map.of(), false, 3, NOW);
+
+        assertThat(upload.getErrorCode()).isEqualTo("NO_IMAGES");
+        assertThat(upload.getErrorNumbers()).isNull();
+        assertThat(upload.failureNumbers()).isEmpty();
+    }
+
+    @Test
+    void aFailureAttemptThatIsRetriedStoresNoReason() {
+        upload.markUploadedForIngest(IngestInput.ZIP, NOW);
+
+        FailureOutcome outcome = upload.failAttempt("Unreadable", UploadFailureReason.UNREADABLE_FILE, Map.of(), true, 3, NOW);
+
+        assertThat(outcome).isEqualTo(FailureOutcome.RETRY_SCHEDULED);
+        assertThat(upload.getErrorCode()).isNull();
+        assertThat(upload.failureReason()).isEmpty();
+    }
+
+    @Test
+    void aFailureWithoutAReasonStoresNone() {
+        upload.markUploadedForIngest(IngestInput.ZIP, NOW);
+
+        upload.failAttempt("S3 timeout", false, 3, NOW);
+
+        assertThat(upload.getErrorCode()).isNull();
+        assertThat(upload.getErrorNumbers()).isNull();
+        assertThat(upload.failureReason()).isEmpty();
+    }
+
+    @Test
+    void theNumbersMustBeExactlyTheOnesTheReasonNames() {
+        upload.markUploadedForIngest(IngestInput.ZIP, NOW);
+
+        assertThatThrownBy(() -> upload.markFailed("x", UploadFailureReason.TOO_FEW_SLICES, Map.of("slices", 8L), NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> upload.markFailed("x", UploadFailureReason.NO_IMAGES, Map.of("slices", 8L), NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(upload.getStatus()).isEqualTo(Status.UPLOADED);
+    }
+
+    @Test
+    void aReasonIsClearedWhenTheUploadIsDone() {
+        upload.markUploadedForIngest(IngestInput.ZIP, NOW);
+        ReflectionTestUtils.setField(upload, "errorCode", "NO_IMAGES");
+        ReflectionTestUtils.setField(upload, "errorNumbers", "{}");
+
+        upload.recordProgress(10, NOW);
+        upload.markIngested(InputType.IMAGE_STACK, NOW);
+
+        assertThat(upload.getErrorCode()).isNull();
+        assertThat(upload.getErrorNumbers()).isNull();
+    }
+
+    @Test
+    void storedNumbersAreReadAsTheDatabaseWritesThem() {
+        ReflectionTestUtils.setField(upload, "errorCode", "TOO_FEW_SLICES");
+        ReflectionTestUtils.setField(upload, "errorNumbers", "{\"slices\": 8, \"minSlices\": 20}");
+
+        assertThat(upload.failureNumbers()).containsEntry("slices", 8L).containsEntry("minSlices", 20L).hasSize(2);
+    }
+
+    @Test
+    void aCodeThisVersionDoesNotKnowIsNoReason() {
+        ReflectionTestUtils.setField(upload, "errorCode", "SOMETHING_NEW");
+        ReflectionTestUtils.setField(upload, "errorNumbers", "{\"x\":1}");
+
+        assertThat(upload.failureReason()).isEmpty();
+    }
+
+    @Test
+    void numbersThatCannotBeReadAreNone() {
+        ReflectionTestUtils.setField(upload, "errorCode", "TOO_FEW_SLICES");
+        for (String stored : new String[] {"[1,2]", "{\"slices\":\"8\"}", "{\"slices\":-1}", "not json", "{\"slices\":99999999999}", ""}) {
+            ReflectionTestUtils.setField(upload, "errorNumbers", stored);
+            assertThat(upload.failureNumbers()).as(stored).isEmpty();
+        }
     }
 
     @Test

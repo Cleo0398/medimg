@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from worker.errors import BadInputError
+from worker.errors import RejectedUpload, UploadReason
 from worker.ingest.volume import thumbnail_png
 from worker.pipelines.base import ProgressCallback
 
@@ -70,7 +70,9 @@ def _read(path: Path):
             warnings.simplefilter("ignore")
             return pydicom.dcmread(path, force=not has_magic)
     except Exception as exc:  # pydicom raises many types on non-DICOM input
-        raise BadInputError(f"not a readable DICOM file: {exc}") from exc
+        raise RejectedUpload(
+            UploadReason.UNREADABLE_FILE, f"not a readable DICOM file: {exc}"
+        ) from exc
 
 
 def _int(ds, keyword: str, default: int) -> int:
@@ -84,36 +86,51 @@ def _validate(ds) -> str:
     """Header checks, before any pixel is decoded. Returns the modality."""
     modality = str(ds.get("Modality", "") or "").strip().upper() or "OT"
     if modality in SERIES_MODALITIES:
-        raise BadInputError(
+        raise RejectedUpload(
+            UploadReason.NOT_AN_XRAY,
             f"this DICOM file is a single {modality} slice; "
-            "upload the whole series as a ZIP of its DICOM files"
+            "upload the whole series as a ZIP of its DICOM files",
         )
     if modality not in RADIOGRAPH_MODALITIES:
         allowed = ", ".join(sorted(RADIOGRAPH_MODALITIES))
-        raise BadInputError(
-            f"DICOM modality {modality} is not supported as a 2D image (supported: {allowed})"
+        raise RejectedUpload(
+            UploadReason.NOT_AN_XRAY,
+            f"DICOM modality {modality} is not supported as a 2D image (supported: {allowed})",
         )
     if "PixelData" not in ds:
-        raise BadInputError("the DICOM file has no pixel data (it is not an image)")
+        raise RejectedUpload(
+            UploadReason.NO_IMAGES, "the DICOM file has no pixel data (it is not an image)"
+        )
     frames = _int(ds, "NumberOfFrames", 1)
     if frames > 1:
-        raise BadInputError(
-            f"multi-frame DICOM ({frames} frames) is not supported; upload a single-frame image"
+        raise RejectedUpload(
+            UploadReason.UNSUPPORTED_SCAN,
+            f"multi-frame DICOM ({frames} frames) is not supported; upload a single-frame image",
         )
     rows, columns = _int(ds, "Rows", 0), _int(ds, "Columns", 0)
     if min(rows, columns) < MIN_SIDE:
-        raise BadInputError(
-            f"the image is {columns}x{rows} pixels; at least {MIN_SIDE} pixels per side are needed"
+        raise RejectedUpload(
+            UploadReason.IMAGE_TOO_SMALL,
+            f"the image is {columns}x{rows} pixels; at least {MIN_SIDE} pixels per side are needed",
+            width=columns,
+            height=rows,
+            minSide=MIN_SIDE,
         )
     if rows * columns > MAX_PIXELS:
-        raise BadInputError(
+        raise RejectedUpload(
+            UploadReason.IMAGE_TOO_LARGE,
             f"the image has {rows * columns / 1e6:.0f} million pixels; "
-            f"at most {MAX_PIXELS / 1e6:.0f} million are accepted"
+            f"at most {MAX_PIXELS / 1e6:.0f} million are accepted",
+            width=columns,
+            height=rows,
+            maxMegapixels=MAX_PIXELS // 1_000_000,
         )
     samples = _int(ds, "SamplesPerPixel", 1)
     photometric = str(ds.get("PhotometricInterpretation", "") or "").upper()
     if samples not in (1, 3) or photometric == "PALETTE COLOR":
-        raise BadInputError(f"unsupported DICOM colour model {photometric or '?'}")
+        raise RejectedUpload(
+            UploadReason.UNREADABLE_FILE, f"unsupported DICOM colour model {photometric or '?'}"
+        )
     return modality
 
 
@@ -125,7 +142,9 @@ def _decode(ds) -> np.ndarray:
     except Exception as exc:  # missing codec, corrupt stream, inconsistent header, ...
         syntax = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
         name = getattr(syntax, "name", None) or str(syntax or "unknown transfer syntax")
-        raise BadInputError(f"cannot decode the DICOM pixel data ({name}): {exc}") from exc
+        raise RejectedUpload(
+            UploadReason.UNREADABLE_FILE, f"cannot decode the DICOM pixel data ({name}): {exc}"
+        ) from exc
     del ds.PixelData  # the encoded copy is no longer needed (up to 100 MB)
     return pixels
 
@@ -268,7 +287,7 @@ def encode_png(gray: np.ndarray) -> bytes:
 def ingest_radiograph(
     path: Path, progress: ProgressCallback, parsed: int = 40, rendered: int = 70
 ) -> Radiograph:
-    """Validate, decode and render one DICOM file. Raises BadInputError with a readable reason."""
+    """Validate, decode and render one DICOM file. Raises RejectedUpload with a readable reason."""
     ds = _read(path)
     modality = _validate(ds)
     spacing = _spacing(ds)

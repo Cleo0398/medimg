@@ -7,8 +7,9 @@ import numpy as np
 import pytest
 import SimpleITK as sitk
 
+from tests.reasons import rejected
 from tests.volumes import AXIAL, CORONAL, SAGITTAL, SeriesSpec, oblique, series_zip, write_series
-from worker.errors import BadInputError
+from worker.errors import UploadReason
 from worker.ingest import dicom
 from worker.ingest.workload import ingest_zip
 from worker.messages import IngestResultType
@@ -104,20 +105,20 @@ def test_largest_series_wins_and_is_counted(tmp_path):
 
 
 def test_too_few_slices_is_rejected(tmp_path):
-    with pytest.raises(BadInputError, match="19 slices"):
+    with rejected(UploadReason.TOO_FEW_SLICES, match="19 slices", slices=19, minSlices=20):
         ingest(tmp_path, SeriesSpec(slices=19))
 
 
 def test_zip_without_dicom_is_rejected(tmp_path):
     archive = tmp_path / "upload"
     archive.write_bytes(series_zip(tmp=tmp_path, extra=[("a.txt", b"x" * 300)]))
-    with pytest.raises(BadInputError, match="no DICOM image"):
+    with rejected(UploadReason.NO_IMAGES, match="no DICOM image"):
         ingest_zip(archive, tmp_path / "work", lambda _: None)
 
 
 def test_gantry_tilt_is_rejected(tmp_path):
     spec = SeriesSpec(lateral_step=(0.0, 0.5, 0.0))  # 0.5 mm per 2.5 mm slice ~ 11 degrees
-    with pytest.raises(BadInputError, match="gantry-tilted"):
+    with rejected(UploadReason.UNSUPPORTED_SCAN, match="gantry-tilted"):
         ingest(tmp_path, spec)
 
 

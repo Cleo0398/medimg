@@ -6,8 +6,9 @@ import zipfile
 
 import pytest
 
+from tests.reasons import rejected
 from tests.volumes import zip_files
-from worker.errors import BadInputError
+from worker.errors import UploadReason
 from worker.ingest.archive import ZipLimits, extract_members, is_clutter
 
 
@@ -59,33 +60,33 @@ def test_is_clutter(name, clutter):
 )
 def test_rejects_zip_slip_and_absolute_paths(tmp_path, name):
     archive = write(tmp_path, zip_files([("ok.dcm", b"x"), (name, b"y")]))
-    with pytest.raises(BadInputError, match="unsafe path"):
+    with rejected(UploadReason.ZIP_NOT_ACCEPTED, match="unsafe path"):
         extract_members(archive, tmp_path / "out")
     assert not (tmp_path / "evil.dcm").exists()
 
 
 def test_rejects_too_many_entries(tmp_path):
     archive = write(tmp_path, zip_files((f"{i}.dcm", b"x") for i in range(6)))
-    with pytest.raises(BadInputError, match="6 entries"):
+    with rejected(UploadReason.SCAN_TOO_LARGE, match="6 entries"):
         extract_members(archive, tmp_path / "out", ZipLimits(max_entries=5))
 
 
 def test_rejects_archives_expanding_past_the_limit(tmp_path):
     archive = write(tmp_path, zip_files([("big.dcm", b"\0" * 10_000)]))
-    with pytest.raises(BadInputError, match="expands"):
+    with rejected(UploadReason.SCAN_TOO_LARGE, match="expands"):
         extract_members(archive, tmp_path / "out", ZipLimits(max_total_bytes=5_000))
 
 
 def test_rejects_nested_zip_by_name(tmp_path):
     archive = write(tmp_path, zip_files([("inner.ZIP", b"anything")]))
-    with pytest.raises(BadInputError, match="nested ZIP"):
+    with rejected(UploadReason.ZIP_NOT_ACCEPTED, match="nested ZIP"):
         extract_members(archive, tmp_path / "out")
 
 
 def test_rejects_nested_zip_by_content(tmp_path):
     inner = zip_files([("x.dcm", b"x")])
     archive = write(tmp_path, zip_files([("series/disguised.dcm", inner)]))
-    with pytest.raises(BadInputError, match="nested ZIP"):
+    with rejected(UploadReason.ZIP_NOT_ACCEPTED, match="nested ZIP"):
         extract_members(archive, tmp_path / "out")
 
 
@@ -95,12 +96,12 @@ def test_rejects_symlinks(tmp_path):
         info = zipfile.ZipInfo("link.dcm")
         info.external_attr = (stat.S_IFLNK | 0o777) << 16
         zf.writestr(info, "/etc/passwd")
-    with pytest.raises(BadInputError, match="symbolic link"):
+    with rejected(UploadReason.ZIP_NOT_ACCEPTED, match="symbolic link"):
         extract_members(write(tmp_path, buf.getvalue()), tmp_path / "out")
 
 
 def test_rejects_non_zip(tmp_path):
-    with pytest.raises(BadInputError, match="not a valid ZIP"):
+    with rejected(UploadReason.UNREADABLE_FILE, match="not a valid ZIP"):
         extract_members(write(tmp_path, b"PK\x03\x04 truncated"), tmp_path / "out")
 
 
@@ -108,5 +109,12 @@ def test_rejects_corrupt_member(tmp_path):
     data = bytearray(zip_files([("a.dcm", b"A" * 1000)]))
     payload_at = data.index(b"a.dcm") + len("a.dcm")
     data[payload_at + 2] ^= 0xFF  # flip a byte of the deflate stream
-    with pytest.raises(BadInputError):
+    with rejected(UploadReason.UNREADABLE_FILE):
+        extract_members(write(tmp_path, bytes(data)), tmp_path / "out")
+
+
+def test_rejects_encrypted_archives(tmp_path):
+    data = bytearray(zip_files([("a.dcm", b"secret")]))
+    data[data.index(b"PK\x01\x02") + 8] |= 0x1  # the encryption flag of the central entry
+    with rejected(UploadReason.ZIP_NOT_ACCEPTED, match="encrypted"):
         extract_members(write(tmp_path, bytes(data)), tmp_path / "out")

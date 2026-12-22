@@ -2,6 +2,8 @@ package com.medimg.imaging.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.assertj.core.api.Assertions.entry;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.Test;
 
 import com.medimg.imaging.application.FileTypeDetector.FileType;
 import com.medimg.imaging.application.ImageNormalizer.InvalidImageException;
+import com.medimg.imaging.domain.UploadFailureReason;
 import com.medimg.imaging.application.ImageNormalizer.Normalized;
 
 class ImageNormalizerTest {
@@ -77,6 +80,37 @@ class ImageNormalizerTest {
 
         assertThatThrownBy(() -> ImageNormalizer.normalize2d("not an image".getBytes(StandardCharsets.UTF_8), 256))
                 .isInstanceOf(InvalidImageException.class).hasMessageContaining("not a PNG or JPEG");
+    }
+
+    @Test
+    void everyRefusalNamesItsReason() throws IOException {
+        ByteArrayOutputStream small = new ByteArrayOutputStream();
+        ImageIO.write(rgb(100, 400), "png", small);
+        byte[] dicom = new byte[300];
+        System.arraycopy("DICM".getBytes(StandardCharsets.US_ASCII), 0, dicom, 128, 4);
+
+        InvalidImageException tooSmall = refused(small.toByteArray());
+        assertThat(tooSmall.reason()).isEqualTo(UploadFailureReason.IMAGE_TOO_SMALL);
+        assertThat(tooSmall.numbers()).containsOnly(entry("width", 100L), entry("height", 400L), entry("minSide", 256L));
+
+        InvalidImageException tooLarge = refused(pngHeaderOnly(10_000, 5_001));
+        assertThat(tooLarge.reason()).isEqualTo(UploadFailureReason.IMAGE_TOO_LARGE);
+        assertThat(tooLarge.numbers()).containsOnly(entry("width", 10_000L), entry("height", 5_001L),
+                entry("maxMegapixels", 50L));
+
+        assertThat(refused(dicom).reason()).isEqualTo(UploadFailureReason.WRONG_CONTENT);
+        assertThat(refused("not an image".getBytes(StandardCharsets.UTF_8)).reason())
+                .isEqualTo(UploadFailureReason.WRONG_CONTENT);
+        ByteArrayOutputStream whole = new ByteArrayOutputStream();
+        ImageIO.write(rgb(300, 300), "png", whole);
+        InvalidImageException cutOff = refused(Arrays.copyOf(whole.toByteArray(), 100));
+        assertThat(cutOff.reason()).isEqualTo(UploadFailureReason.UNREADABLE_FILE);
+        assertThat(cutOff.numbers()).isEmpty();
+        assertThat(refused(pngHeaderOnly(10_000, 5_000)).reason()).isEqualTo(UploadFailureReason.UNREADABLE_FILE);
+    }
+
+    private static InvalidImageException refused(byte[] file) {
+        return catchThrowableOfType(InvalidImageException.class, () -> ImageNormalizer.normalize2d(file, 256));
     }
 
     @Test

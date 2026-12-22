@@ -23,6 +23,35 @@ class IngestResultConsumerTest {
     }
 
     @Test
+    void readsTheReasonAndItsNumbersAsText() {
+        IngestResult r = IngestResultConsumer.parse(Map.of("uploadId", uploadId.toString(), "attempt", "1",
+                "type", "FAILED", "error", "Too few", "reason", "TOO_FEW_SLICES",
+                "reasonNumbers", "{\"slices\":8,\"minSlices\":20}"));
+
+        assertThat(r.reason()).isEqualTo("TOO_FEW_SLICES");
+        assertThat(r.reasonNumbers()).isEqualTo("{\"slices\":8,\"minSlices\":20}");
+    }
+
+    @Test
+    void aMessageWithoutAReasonHasNone() {
+        IngestResult r = IngestResultConsumer.parse(Map.of("uploadId", uploadId.toString(), "attempt", "1",
+                "type", "FAILED", "error", "Too few"));
+
+        assertThat(r.reason()).isNull();
+        assertThat(r.reasonNumbers()).isNull();
+    }
+
+    @Test
+    void aBrokenReasonDoesNotMakeTheMessageUnreadable() {
+        IngestResult r = IngestResultConsumer.parse(Map.of("uploadId", uploadId.toString(), "attempt", "1",
+                "type", "FAILED", "error", "Too few", "reason", "\u0000not a code", "reasonNumbers", "{{{"));
+
+        assertThat(r.type()).isEqualTo(IngestResult.Type.FAILED);
+        assertThat(r.reason()).isEqualTo("\u0000not a code");
+        assertThat(r.reasonNumbers()).isEqualTo("{{{");
+    }
+
+    @Test
     void optionalFieldsDefault() {
         IngestResult r = IngestResultConsumer.parse(Map.of("uploadId", uploadId.toString(), "attempt", "1",
                 "type", "DONE", "payload", "{}"));

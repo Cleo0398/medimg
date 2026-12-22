@@ -3,6 +3,7 @@ package com.medimg.imaging.application;
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.medimg.imaging.domain.Study;
@@ -42,9 +43,15 @@ public final class ImagingDtos {
 
     /**
      * {@code progress} is 0-100; {@code inputType} is null until the file type has been recognised (for a ZIP, by the
-     * ingest worker once it is done).
+     * ingest worker once it is done). {@code errorReason} is set only for a failure a user can fix, with a code this
+     * version knows; the client then shows its own text and else the {@code error} sentence.
      */
-    public record UploadDto(UUID uploadId, String status, int progress, String inputType, String error, UUID studyId) {
+    public record UploadDto(UUID uploadId, String status, int progress, String inputType, String error,
+                            ErrorReason errorReason, UUID studyId) {
+    }
+
+    /** {@code numbers} holds the whole numbers the code names, by name. */
+    public record ErrorReason(String code, Map<String, Long> numbers) {
     }
 
     /**

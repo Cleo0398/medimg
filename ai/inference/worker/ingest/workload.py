@@ -24,7 +24,7 @@ import nibabel as nib
 
 from worker import messages
 from worker.control import Control
-from worker.errors import BadInputError
+from worker.errors import RejectedUpload, UploadReason
 from worker.geometry import ras_affine_from_lps
 from worker.ingest import dicom
 from worker.ingest.archive import ZipLimits, ZipMember, extract_members
@@ -75,9 +75,10 @@ def ingest_dicom_series(
     first = geometry.slices[0]
     count = dicom.uniform_slice_count(geometry)
     if first.rows * first.columns * count > MAX_VOXELS:
-        raise BadInputError(
+        raise RejectedUpload(
+            UploadReason.SCAN_TOO_LARGE,
             f"the series has {first.rows * first.columns * count / 1e6:.0f} million voxels; "
-            f"at most {MAX_VOXELS / 1e6:.0f} million are accepted"
+            f"at most {MAX_VOXELS / 1e6:.0f} million are accepted",
         )
     progress(PROGRESS_PARSED)
 
@@ -107,8 +108,9 @@ class ZipContent:
         """The more numerous usable kind; a tie goes to DICOM, which carries real geometry."""
         if not self.dicom and not self.images:
             ignored = f" ({self.other} other files ignored)" if self.other else ""
-            raise BadInputError(
-                f"the ZIP contains no DICOM image slices and no PNG/JPEG images{ignored}"
+            raise RejectedUpload(
+                UploadReason.NO_IMAGES,
+                f"the ZIP contains no DICOM image slices and no PNG/JPEG images{ignored}",
             )
         if len(self.dicom) >= len(self.images):
             return IngestResultType.DICOM_SERIES
@@ -158,9 +160,12 @@ def ingest_zip(
             extra={"ignored": len(content.dicom)},
         )
         if len(content.images) < MIN_IMAGES:
-            raise BadInputError(
+            raise RejectedUpload(
+                UploadReason.TOO_FEW_SLICES,
                 f"the ZIP has {len(content.dicom)} DICOM slices and {len(content.images)} "
-                f"PNG/JPEG images; a 3D volume needs at least {MIN_IMAGES} slices of one kind"
+                f"PNG/JPEG images; a 3D volume needs at least {MIN_IMAGES} slices of one kind",
+                slices=max(len(content.dicom), len(content.images)),
+                minSlices=MIN_IMAGES,
             )
     return ingest_image_stack(content.images, progress, slice_spacing, parsed=PROGRESS_PARSED)
 

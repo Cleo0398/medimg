@@ -30,6 +30,18 @@ class FileTypeDetectorTest {
     }
 
     @Test
+    void anEmptyZipIsNotAFullOne() {
+        byte[] empty = new byte[22];
+        empty[0] = 'P';
+        empty[1] = 'K';
+        empty[2] = 5;
+        empty[3] = 6;
+
+        assertThat(FileTypeDetector.detect(empty)).isEqualTo(FileType.EMPTY_ZIP);
+        assertThat(FileTypeDetector.detect(TestFiles.zip())).isEqualTo(FileType.ZIP);
+    }
+
+    @Test
     void detectsNiftiFromHeaderSizeAndMagicInEitherByteOrder() {
         assertThat(FileTypeDetector.detect(TestFiles.nifti1(ByteOrder.LITTLE_ENDIAN))).isEqualTo(FileType.NIFTI);
         assertThat(FileTypeDetector.detect(TestFiles.nifti1(ByteOrder.BIG_ENDIAN))).isEqualTo(FileType.NIFTI);
