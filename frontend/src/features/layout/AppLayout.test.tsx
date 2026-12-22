@@ -215,6 +215,14 @@ describe('AppLayout', () => {
     expect(items.slice(1).map((i) => i.getAttribute('aria-disabled'))).not.toContain('true');
   });
 
+  it('describes the account button with the full name, which stays its own name', () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    renderWithProviders(<AppLayout />, { route: '/cases' });
+
+    const account = screen.getByRole('button', { name: 'Account menu' });
+    expect(account).toHaveAccessibleDescription('Dr. Demo');
+  });
+
   it('opens the password page from the account menu', async () => {
     const user = userEvent.setup();
     useAuthStore.getState().setSession(tokens('acc', 'ref'));

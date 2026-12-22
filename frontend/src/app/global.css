@@ -167,6 +167,7 @@ body {
 .app-header__tagline {
   flex: 1 1 0;
   min-width: 0;
+  margin-inline-end: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -220,9 +221,11 @@ body {
 }
 
 /* The full name, first line of the account menu: text, not a choice. */
-.ant-dropdown-menu-item.app-header__who.ant-dropdown-menu-item-disabled {
+.ant-dropdown-menu-item.app-header__who.ant-dropdown-menu-item-disabled,
+.ant-dropdown-menu-item.app-header__who.ant-dropdown-menu-item-disabled:hover {
   color: var(--ant-color-text);
   cursor: default;
+  max-width: min(320px, calc(100vw - 32px));
   height: auto;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -2852,6 +2855,7 @@ body {
   }
   .app-header__tagline {
     flex: 1 1 100%;
+    margin-inline-end: 0;
   }
   .app-header__actions {
     flex-wrap: wrap !important;

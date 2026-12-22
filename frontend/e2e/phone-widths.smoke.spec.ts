@@ -654,6 +654,13 @@ async function headerProblems(page: Page): Promise<string[]> {
         problems.push(`${name} is outside vertically`);
       if (banner && r.top < banner.bottom - 0.5) problems.push(`${name} is under the banner`);
     }
+    const account = header.querySelector('.app-header__account')?.getBoundingClientRect();
+    for (const selector of ['.ant-avatar', '.ant-tag', '.anticon-down']) {
+      const r = header.querySelector(`.app-header__account ${selector}`)?.getBoundingClientRect();
+      if (!r || !account) problems.push(`no ${selector} in the account button`);
+      else if (r.left < account.left - 0.5 || r.right > account.right + 0.5)
+        problems.push(`${selector} is outside the account button`);
+    }
     for (let i = 0; i < rects.length; i += 1) {
       for (let j = i + 1; j < rects.length; j += 1) {
         const [a, ra] = rects[i] as [string, DOMRect];
@@ -672,7 +679,8 @@ for (const lang of LANGS) {
     ['the viewer', `/studies/${STUDY_ID}`],
   ] as const) {
     test(`header: a long name keeps the controls inside on ${name} (${lang})`, async ({ page }) => {
-      const who = { ...doctor, fullName: LONG_NAME };
+      // The longest role name, so the role is the widest thing next to the name.
+      const who = { ...doctor, fullName: LONG_NAME, roles: ['RESEARCHER'] };
       await serve(page, lang, who, reportApi(who, 'DRAFT', 'CASE-1'));
       await page.goto(path);
       await expect(page.locator('.app-header__account')).toBeVisible();
@@ -690,6 +698,55 @@ for (const lang of LANGS) {
       await page.setViewportSize({ width: 576, height: HEIGHT });
       await page.locator('.app-header .lang-select').click();
       await expect(page.getByRole('listbox').first()).toBeVisible();
+    });
+  }
+}
+
+const HUNDRED_NAME = `Dr. ${'Nguyen '.repeat(14)}Van`.slice(0, 100);
+
+for (const lang of LANGS) {
+  for (const [name, path] of [
+    ['a light page', `/studies/${STUDY_ID}/report`],
+    ['the viewer', `/studies/${STUDY_ID}`],
+  ] as const) {
+    test(`header: the account menu stays inside the window and under 320 px (${lang}, ${name})`, async ({
+      page,
+    }) => {
+      for (const [fullName, width, limit] of [
+        [LONG_NAME, 320, 320],
+        [HUNDRED_NAME, 768, 320],
+        [HUNDRED_NAME, 1280, 320],
+      ] as const) {
+        const who = { ...doctor, fullName };
+        await serve(page, lang, who, reportApi(who, 'DRAFT', 'CASE-1'));
+        await page.setViewportSize({ width, height: HEIGHT });
+        await page.goto(path);
+        await page.locator('.app-header__account').click();
+        const menu = page.locator('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu');
+        await expect(menu).toBeVisible();
+        // The menu scales in; its box is only final once that has ended.
+        await page.waitForTimeout(500);
+        await expect
+          .poll(
+            () =>
+              menu.evaluate((el, max) => {
+                const r = el.getBoundingClientRect();
+                return (
+                  r.left >= 0 &&
+                  r.right <= window.innerWidth &&
+                  (el.querySelector('.app-header__who') as HTMLElement).offsetWidth <= max
+                );
+              }, limit),
+            { message: `${fullName.length} characters at ${width} px` },
+          )
+          .toBe(true);
+        const colour = () =>
+          menu.locator('.app-header__who').evaluate((el) => getComputedStyle(el).color);
+        const before = await colour();
+        await menu.locator('.app-header__who').hover();
+        expect(await colour()).toBe(before);
+        await page.keyboard.press('Escape');
+      }
     });
   }
 }
