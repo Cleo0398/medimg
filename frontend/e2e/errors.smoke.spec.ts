@@ -659,12 +659,15 @@ for (const lang of LANGS) {
         await another.scrollIntoViewIfNeeded();
         const button = await another.boundingBox();
         expect(button && button.x >= 0 && button.x + button.width <= width).toBe(true);
-        expect(button && button.height >= 31.5).toBe(true);
+        // Below 576 px the button is full width and 40 px high.
+        expect(button && Math.abs(button.height - 40) <= 0.5).toBe(true);
+        expect(button && box && Math.abs(button.width - box.width) <= 1).toBe(true);
         expect(await another.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       }
 
       await page.setViewportSize({ width: 320, height: 720 });
       await another.click();
+      await expect(page.locator('.ant-upload-drag :focus')).toHaveCount(1);
       // The file step is open again with nothing picked, and the refusal is gone.
       await expect(page.locator('input[type=file]')).toHaveCount(1);
       await expect(page.getByTestId('picked-file')).toHaveCount(0);
