@@ -35,6 +35,7 @@ import { sameUserSignal } from '@/features/auth/sameUser';
 import { DEFAULT_THRESHOLD, isSegmentationModel } from '@/features/ai/findings';
 import { PausedNote } from '@/features/workers/PausedNote';
 import { ProblemBody } from '@/shared/components/ProblemBody';
+import { uploadFailureParts } from './uploadFailure';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { CasePicker } from './CasePicker';
@@ -328,7 +329,7 @@ function doneKey(inputType: InputType | null, kind: UploadKind) {
 }
 
 function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessStepProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
 
   if (flow.phase === 'done' && flow.studyId) {
@@ -366,6 +367,30 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
   }
 
   if (flow.phase === 'failed') {
+    // A known reason is read before the button that does what it says. The same file would fail
+    // again, so the only way on is another file.
+    const own =
+      flow.failure?.kind === 'processing' &&
+      uploadFailureParts(t, i18n.language, {
+        error: flow.failure.detail,
+        errorReason: flow.failure.reason,
+      }).text !== null;
+    if (flow.failure && own) {
+      return (
+        <Result
+          status="error"
+          title={t('upload.phases.failed')}
+          extra={
+            <div className="inline-column">
+              <FailureAlert failure={flow.failure} kind={flow.kind} />
+              <Button type="primary" onClick={onRestart}>
+                {t('upload.chooseAnother')}
+              </Button>
+            </div>
+          }
+        />
+      );
+    }
     return (
       <Result
         status="error"
@@ -441,7 +466,7 @@ const FAILURE_STYLE = {
 } as const;
 
 function FailureAlert({ failure, kind }: { failure: UploadFailure; kind: UploadKind }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   switch (failure.kind) {
     case 'request':
       return <ProblemAlert error={failure.error} style={FAILURE_STYLE} />;
@@ -458,18 +483,21 @@ function FailureAlert({ failure, kind }: { failure: UploadFailure; kind: UploadK
           }
         />
       );
-    case 'processing':
+    case 'processing': {
+      const { text, detail } = uploadFailureParts(t, i18n.language, {
+        error: failure.detail,
+        errorReason: failure.reason,
+      });
       return (
         <Alert
           type="error"
           showIcon
           style={FAILURE_STYLE}
-          title={t('upload.errors.processing')}
-          description={
-            failure.detail ? <ProblemBody detail={failure.detail} fields={[]} /> : undefined
-          }
+          title={text ?? t('upload.errors.processing')}
+          description={detail ? <ProblemBody detail={detail} fields={[]} /> : undefined}
         />
       );
+    }
     case 'timeout':
       return <Alert type="error" showIcon style={FAILURE_STYLE} title={t(TIMEOUT_KEYS[kind])} />;
     case 'invalidResponse':

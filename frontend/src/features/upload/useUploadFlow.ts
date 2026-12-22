@@ -8,6 +8,7 @@ import {
   type CompleteUploadRequest,
   type InputType,
   type UploadDto,
+  type UploadErrorReason,
   type Uuid,
   type Vec3,
 } from '@/api/types';
@@ -38,7 +39,7 @@ export type UploadPhase =
 export type UploadFailure =
   | { kind: 'request'; error: unknown }
   | { kind: 'part'; partNumber: number; status: number | null }
-  | { kind: 'processing'; detail: string | null }
+  | { kind: 'processing'; detail: string | null; reason: UploadErrorReason | null }
   | { kind: 'timeout' }
   | { kind: 'invalidResponse' };
 
@@ -114,7 +115,7 @@ export function useUploadFlow() {
   if (state.phase === 'processing' && upload?.status === 'DONE') phase = 'done';
   if (state.phase === 'processing' && upload?.status === 'FAILED') {
     phase = 'failed';
-    failure = { kind: 'processing', detail: upload.error };
+    failure = { kind: 'processing', detail: upload.error, reason: upload.errorReason ?? null };
   }
   if (state.phase === 'processing' && poll.isError) {
     phase = 'failed';

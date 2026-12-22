@@ -276,6 +276,115 @@ describe('UploadWizardPage', () => {
     expect(screen.getByText(i18n.t('errors.detail'))).toBeInTheDocument();
   });
 
+  describe('when core says why the file was refused', () => {
+    const refused = (error: string, errorReason: UploadDto['errorReason']) => ({
+      ...processing,
+      status: 'FAILED' as const,
+      error,
+      errorReason,
+    });
+
+    it('says it in the language of the page, with the English sentence below where it helps', async () => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      server.use(
+        ...uploadHandlers({
+          poll: () =>
+            refused('The ZIP file is protected by a password', {
+              code: 'ZIP_NOT_ACCEPTED',
+              numbers: {},
+            }),
+        }),
+      );
+
+      await startUpload(user);
+
+      expect(await screen.findByText('Upload failed')).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          'This ZIP file cannot be used. Make a plain ZIP with only the images: no password, no ZIP inside it.',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('The server could not process the file')).not.toBeInTheDocument();
+      expect(screen.getByText('The ZIP file is protected by a password')).toHaveAttribute(
+        'lang',
+        'en',
+      );
+    });
+
+    it('shows no sentence below for a code whose text says it all', async () => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      server.use(
+        ...uploadHandlers({
+          poll: () =>
+            refused('The ZIP file holds 8 slices, 20 are needed', {
+              code: 'TOO_FEW_SLICES',
+              numbers: { slices: 8, minSlices: 20 },
+            }),
+        }),
+      );
+
+      await startUpload(user);
+
+      expect(
+        await screen.findByText(
+          'Slices found: 8. At least 20 are needed. Upload the whole series, or one with more slices.',
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText('The ZIP file holds 8 slices, 20 are needed'),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(i18n.t('errors.detail'))).not.toBeInTheDocument();
+    });
+
+    it('offers only the choice of another file, after the text, and it leads back to the file', async () => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      server.use(
+        ...uploadHandlers({
+          poll: () => refused('x', { code: 'NO_IMAGES', numbers: {} }),
+        }),
+      );
+
+      await startUpload(user);
+
+      const choose = await screen.findByRole('button', { name: 'Choose another file' });
+      expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument();
+      const text = screen.getByText(
+        'No DICOM, PNG or JPG images were found in the file. Choose a file that has them.',
+      );
+      expect(text.compareDocumentPosition(choose) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      await user.click(choose);
+
+      await waitFor(() => expect(screen.queryByText('Upload failed')).not.toBeInTheDocument());
+      expect(fileInput()).toBeInTheDocument();
+    });
+
+    it("keeps today's page for an unknown code", async () => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      server.use(
+        ...uploadHandlers({
+          poll: () =>
+            refused('Something new went wrong', {
+              code: 'SOMETHING_NEW',
+              numbers: {},
+            } as unknown as UploadDto['errorReason']),
+        }),
+      );
+
+      await startUpload(user);
+
+      expect(await screen.findByText('The server could not process the file')).toBeInTheDocument();
+      expect(screen.getByText('Something new went wrong')).toHaveAttribute('lang', 'en');
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Choose another file' })).not.toBeInTheDocument();
+    });
+  });
+
   it('shows a ProblemDetail returned when completing the upload', async () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
     const user = userEvent.setup();

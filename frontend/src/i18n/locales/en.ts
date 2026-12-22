@@ -380,6 +380,7 @@ export const en: Messages = {
     chooseModel: 'Model',
     another: 'Upload another image',
     tryAgain: 'Try again',
+    chooseAnother: 'Choose another file',
     cancel: 'Cancel upload',
     partsProgress: 'Parts uploaded: {{done}} of {{total}}',
     progressLabel: 'Upload progress',
@@ -395,6 +396,29 @@ export const en: Messages = {
       partNetwork:
         'Part {{part}} of the file could not be uploaded (no valid answer from storage). Please try again.',
       invalidResponse: 'The server returned no upload URL. Please try again.',
+    },
+    failure: {
+      wrongContent:
+        'The content of the file does not match its name or extension. Choose the right file.',
+      unreadableFile:
+        'The file could not be read. It may be damaged, cut off or saved in a format we do not read. Export it again.',
+      zipNotAccepted:
+        'This ZIP file cannot be used. Make a plain ZIP with only the images: no password, no ZIP inside it.',
+      noImages: 'No DICOM, PNG or JPG images were found in the file. Choose a file that has them.',
+      tooFewSlices:
+        'Slices found: {{slices}}. At least {{minSlices}} are needed. Upload the whole series, or one with more slices.',
+      slicesDiffer:
+        'The images are not all the same size or bit depth. Export all slices the same way.',
+      notAnXray:
+        'This DICOM file is not an X-ray. Upload an X-ray, or the whole series of a 3D scan as one ZIP file.',
+      unsupportedScan:
+        'The app does not support this file: several images in one DICOM file, a tilted series, or several volumes in one file. Export it again, or choose another file.',
+      imageTooLarge:
+        'The image is {{width}}\u00a0×\u00a0{{height}}\u00a0pixels, over the limit of {{maxMegapixels}}\u00a0megapixels. Upload a smaller image.',
+      imageTooSmall:
+        'The image is only {{width}}\u00a0×\u00a0{{height}}\u00a0pixels. Each side must be at least {{minSide}}\u00a0pixels. Upload the original, not a thumbnail.',
+      scanTooLarge:
+        'The scan has too many files or too much data once unpacked. Upload one series only, or a lower resolution.',
     },
   },
   viewer: {
