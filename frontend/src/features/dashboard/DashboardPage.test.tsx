@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -271,6 +271,80 @@ describe('DashboardPage', () => {
     );
     // Tomorrow may sit in the next month's panel; when shown, it is disabled.
     if (tomorrow) expect(tomorrow.className).toContain('ant-picker-cell-disabled');
+  });
+
+  /** Opens the calendar on a January range, moves the second panel to March, and reads it back. */
+  async function moveToMarch(user: ReturnType<typeof userEvent.setup>) {
+    const [picker] = screen.getAllByRole('textbox', { name: 'Custom period' });
+    await user.click(picker as HTMLElement);
+    const month = () => document.querySelectorAll('.ant-picker-month-btn')[1]?.textContent;
+    await waitFor(() => expect(month()).toBe('Feb'));
+    const next = document.querySelectorAll<HTMLElement>('.ant-picker-header-next-btn');
+    await user.click(next[next.length - 1] as HTMLElement);
+    await waitFor(() => expect(month()).toBe('Mar'));
+    return month;
+  }
+
+  it('keeps the month the user moved to when the figures arrive', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      mock.get(`${API}/dashboard`, async () => {
+        await gate;
+        return HttpResponse.json(dashboard());
+      }),
+    );
+    renderDashboard('/dashboard?from=2026-01-01&to=2026-01-15');
+    const month = await moveToMarch(user);
+
+    release();
+    await screen.findByText('New cases');
+    expect(month()).toBe('Mar');
+  });
+
+  it('keeps the month the user moved to when the settings arrive', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let figuresAsked = false;
+    server.use(
+      mock.get(`${API}/settings`, async () => {
+        await gate;
+        return HttpResponse.json({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      }),
+      mock.get(`${API}/dashboard`, () => {
+        figuresAsked = true;
+        return HttpResponse.json(dashboard());
+      }),
+    );
+    renderDashboard('/dashboard?from=2026-01-01&to=2026-01-15');
+    const month = await moveToMarch(user);
+
+    release();
+    // The figures are only asked for once the settings are in, so the page has rendered again.
+    await waitFor(() => expect(figuresAsked).toBe(true));
+    await screen.findByText('New cases');
+    expect(month()).toBe('Mar');
+  });
+
+  it('shows the new dates when the range changes outside the calendar', async () => {
+    dashboardEndpoint();
+    const { router } = renderDashboard('/dashboard?from=2026-01-01&to=2026-01-15');
+    await screen.findByText('New cases');
+    const dates = () =>
+      screen
+        .getAllByRole('textbox', { name: 'Custom period' })
+        .map((el) => (el as HTMLInputElement).value);
+    expect(dates()).toEqual(['01/01/2026', '15/01/2026']);
+
+    await act(() => router.navigate('/dashboard?from=2026-02-03&to=2026-02-20'));
+
+    await waitFor(() => expect(dates()).toEqual(['03/02/2026', '20/02/2026']));
   });
 
   it('draws the daily chart and the label chart lazily, with tables for screen readers', async () => {

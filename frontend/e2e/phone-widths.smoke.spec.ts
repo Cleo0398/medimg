@@ -519,12 +519,20 @@ const ENABLED_DAY = '.ant-picker-cell-in-view:not(.ant-picker-cell-disabled)';
 /**
  * The period field opens a calendar that stays inside the window with part of the second month
  * showing; a later month can be reached, a start day is chosen in the upper month and an end day
- * in the lower one, and the field then shows both dates whole.
+ * in the lower one, and the field then shows both dates whole. `loaded` starts waiting for the
+ * page's data before each reload and is awaited after it, so the calendar is opened only after the
+ * page's data has arrived.
  */
-async function expectCalendarWorks(page: Page, open: () => Promise<void>) {
+async function expectCalendarWorks(
+  page: Page,
+  open: () => Promise<void>,
+  loaded?: () => Promise<unknown>,
+) {
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: HEIGHT });
+    const arrived = loaded?.();
     await page.reload();
+    await arrived;
     await open();
     await expect(page.locator(OPEN_CALENDAR)).toBeVisible();
     const container = await settledBox(page, CONTAINER);
@@ -626,13 +634,17 @@ for (const lang of LANGS) {
     await serve(page, lang, admin, {
       ...authApi(admin),
       'GET /api/v1/dashboard': dashboardBody(UPLOAD_ID, STUDY_ID),
+      // The zone the server counts days in: the browser's own, so the allowed days match.
+      'GET /api/v1/settings': { zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
     });
     await page.goto(`/dashboard?from=${day(9)}&to=${day(3)}`);
     await expect(page.locator('.stat-card')).toHaveCount(5);
     await expectFitsPhones(page, lang, '.dashboard__range');
 
-    await expectCalendarWorks(page, () =>
-      page.locator('.dashboard__range .ant-picker-range input').first().click(),
+    await expectCalendarWorks(
+      page,
+      () => page.locator('.dashboard__range .ant-picker-range input').first().click(),
+      () => page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/dashboard'),
     );
   });
 }
