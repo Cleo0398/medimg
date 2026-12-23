@@ -1545,7 +1545,11 @@ body {
   display: grid;
   /* The AI panel fits the findings table's fixed label and score widths and the review buttons. */
   grid-template-columns: 96px minmax(0, 1fr) 412px;
-  height: calc(100vh - var(--banner-h) - 64px);
+  /* The window less the banner and the header as measured. The second line reads the visible
+     area where the browser has it, so a tablet's toolbar does not hide the viewer's bottom; on a
+     desktop both lines give the same height. */
+  height: calc(100vh - var(--banner-h) - var(--header-h));
+  height: calc(100dvh - var(--banner-h) - var(--header-h));
   background: var(--viewer-bg);
   color: #d5e1ea;
   position: relative;
