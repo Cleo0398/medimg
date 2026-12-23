@@ -45,6 +45,11 @@ class MetricsConfig {
     }
 
     @Bean
+    MeterFilter denyJvmInfoMeter() {
+        return MeterFilter.deny(id -> id.getName().equals("jvm.info")); // its version label looks like an address
+    }
+
+    @Bean
     MeterFilter denySecurityMeters() {
         return MeterFilter.denyNameStartsWith("spring.security");
     }

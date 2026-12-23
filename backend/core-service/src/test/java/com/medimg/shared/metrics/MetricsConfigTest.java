@@ -53,14 +53,18 @@ class MetricsConfigTest {
     void theNoisyDefaultMetersAreDenied() {
         MeterRegistry registry = new SimpleMeterRegistry();
         registry.config().meterFilter(config.denyLettuceMeters()).meterFilter(config.denyRepositoryMeters())
-                .meterFilter(config.denyDiskMeters()).meterFilter(config.denySecurityMeters());
+                .meterFilter(config.denyDiskMeters()).meterFilter(config.denySecurityMeters())
+                .meterFilter(config.denyJvmInfoMeter());
 
         for (String name : new String[] {"lettuce.command.completion", "spring.data.repository.invocations",
-                "disk.free", "spring.security.filterchains"}) {
+                "disk.free", "spring.security.filterchains",
+                "jvm.info"}) {
             registry.counter(name).increment();
             assertThat(registry.find(name).counter()).as(name).isNull();
         }
         registry.counter("jvm.memory.used");
+        registry.counter("jvm.information");
         assertThat(registry.find("jvm.memory.used").counter()).isNotNull();
+        assertThat(registry.find("jvm.information").counter()).isNotNull();
     }
 }

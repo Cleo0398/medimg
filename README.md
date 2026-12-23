@@ -386,8 +386,9 @@ has no jobs still has its series, at 0.
 `medimg_stream_length` is worth watching: the streams are not trimmed, so their length only grows.
 
 Labels hold only closed sets and model codes and versions. Nothing a user typed, no identifier and no address ever
-becomes a label, and a test reads the whole scrape to prove it. The default Lettuce, repository, disk and security
-meters are switched off, and the HTTP server metrics use the route template (`/api/v1/patients/{id}`), never the path.
+becomes a label, and a test reads the whole scrape to prove it. The default Lettuce, repository, disk, security and
+JVM info meters are switched off, and the HTTP server metrics use the route template (`/api/v1/patients/{id}`), never
+the path.
 
 ## Data and licences
 
