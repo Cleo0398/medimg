@@ -147,6 +147,9 @@ export const en: Messages = {
     resources: 'Resources',
     collapse: 'Collapse menu',
     expand: 'Expand menu',
+    openMenu: 'Open menu',
+    closeMenu: 'Close menu',
+    mainMenu: 'Main menu',
   },
   header: {
     language: 'Language',

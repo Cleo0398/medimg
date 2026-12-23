@@ -146,6 +146,9 @@ export const vi = {
     resources: 'Tài nguyên',
     collapse: 'Thu gọn menu',
     expand: 'Mở rộng menu',
+    openMenu: 'Mở menu',
+    closeMenu: 'Đóng menu',
+    mainMenu: 'Menu chính',
   },
   header: {
     language: 'Ngôn ngữ',

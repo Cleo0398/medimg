@@ -147,6 +147,9 @@ export const ja: Messages = {
     resources: 'リソース',
     collapse: 'メニューを閉じる',
     expand: 'メニューを開く',
+    openMenu: 'メニューを開く',
+    closeMenu: 'メニューを閉じる',
+    mainMenu: 'メインメニュー',
   },
   header: {
     language: '言語',

@@ -18,6 +18,7 @@ import {
   type Lang,
 } from './fixtures/languages';
 import { dashboardBody } from './fixtures/dashboard';
+import { expectMenuClosed, expectMenuOpen } from './fixtures/phoneMenu';
 import { DIMS, generateSyntheticStudy, LABELS, SPACING } from './fixtures/synthetic';
 
 test.use({ viewport: { width: 320, height: 720 } });
@@ -741,7 +742,7 @@ for (const lang of LANGS) {
 
 for (const lang of LANGS) {
   for (const width of [1100, 900]) {
-    test(`the cases list fits beside the rail at ${width} px with the note under the code (${lang})`, async ({
+    test(`the cases list fits at ${width} px with the note under the code (${lang})`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 800 });
@@ -940,4 +941,100 @@ test('the new report page keeps Korean words whole at 320 px', async ({ page }) 
   await expect(page.getByText(MESSAGES.ko.reports.languageNote)).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expectNoSplitWords(page);
+});
+
+const PHONE_WIDTHS = [320, 375, 768] as const;
+
+/** Each page the phone menu replaces the side column on, opened and drawn. */
+const PHONE_PAGES = {
+  dashboard: async (page: Page, lang: Lang) => {
+    await serve(
+      page,
+      lang,
+      { ...authApi, 'GET /api/v1/dashboard': dashboardBody(JOB_ID, STUDY_ID) },
+      new Map(),
+    );
+    await page.goto('/dashboard');
+    await expect(page.locator('.stat-card')).toHaveCount(5);
+  },
+  'the cases list': async (page: Page, lang: Lang) => {
+    await mockCases(page, lang);
+    await page.goto('/cases');
+    await expect(page.getByRole('link', { name: 'CASE-E2E' })).toBeVisible();
+  },
+  'a case page': async (page: Page, lang: Lang) => {
+    await mockXray(page, lang);
+    await page.goto(`/cases/${PATIENT_ID}`);
+    await expect(page.locator('.study-card__body')).toBeVisible();
+  },
+  'the X-ray viewer': async (page: Page, lang: Lang) => {
+    await mockXray(page, lang);
+    await page.goto(`/studies/${STUDY_ID}`);
+    await expect(page.locator('.stack-table .finding-label').first()).toBeVisible();
+  },
+  'the CT viewer': async (page: Page, lang: Lang) => {
+    await mockCt(page, lang);
+    await page.goto(`/studies/${CT_STUDY_ID}`);
+    await expect(page.getByTestId('mpr-crosshair')).toContainText(/LPS/, { timeout: 60_000 });
+  },
+} as const;
+
+for (const lang of LANGS) {
+  for (const [name, open] of Object.entries(PHONE_PAGES)) {
+    test(`${name} starts at the left edge with no side menu at 320, 375 and 768 px (${lang})`, async ({
+      page,
+    }) => {
+      // Load at the widest and narrow step by step: the layout that is left behind is wider than
+      // the one asked for, so a reading that passes cannot be the old one.
+      await page.setViewportSize({ width: 768, height: 720 });
+      await open(page, lang);
+      for (const width of [...PHONE_WIDTHS].reverse()) {
+        await page.setViewportSize({ width, height: 720 });
+        await expect(page.locator('.app-sider'), `no side menu at ${width} px`).toHaveCount(0);
+        await expect
+          .poll(
+            () => page.locator('.app-content').evaluate((el) => el.getBoundingClientRect().left),
+            {
+              message: `the page starts at the left edge at ${width} px`,
+            },
+          )
+          .toBe(0);
+        await expect
+          .poll(
+            () =>
+              page.evaluate(
+                () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              ),
+            { message: `the page scrolls sideways at ${width} px` },
+          )
+          .toBeLessThanOrEqual(0);
+      }
+    });
+  }
+}
+
+test('the phone menu opens over the X-ray viewer and leaves it as it was (en)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  await mockXray(page, 'en');
+  await page.goto(`/studies/${STUDY_ID}`);
+  await expect(page.locator('.stack-table .finding-label').first()).toBeVisible();
+  const canvas = await page.locator('canvas').first().elementHandle();
+  if (!canvas) throw new Error('the viewer has no canvas');
+  const panel = page.locator('.viewer-page__ai');
+  const panelShown = await panel.isVisible();
+
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await expectMenuOpen(page);
+  const dialog = page.getByRole('dialog', { name: 'Main menu' });
+  // The menu is the app's dark navigation, outside the viewer's own theme.
+  await expect(dialog).toHaveCSS('background-color', 'rgb(11, 35, 51)');
+  await expect(page.locator('.app-main--viewer .app-nav-drawer')).toHaveCount(0);
+
+  await page.keyboard.press('Escape');
+  await expectMenuClosed(page);
+  expect(await canvas.evaluate((el) => el.isConnected)).toBe(true);
+  expect(await panel.isVisible()).toBe(panelShown);
+  await expect(page.locator('canvas').first()).toBeVisible();
 });
