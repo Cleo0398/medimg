@@ -498,6 +498,18 @@ jobs:
         run: pipx run check-jsonschema==0.40.0 --builtin-schema vendor.github-workflows .github/workflows/*.yml
       - name: Dependency verification stays on
         run: python3 deploy/ci/check-dependency-verification.py --self-test && python3 deploy/ci/check-dependency-verification.py
+      # Every base and compose image must keep publishing linux/arm64 at its tag, so the arm64 builds
+      # and the ARM host do not break on a tag that dropped it.
+      - name: Base and compose images are published for amd64 and arm64
+        timeout-minutes: 5
+        run: |
+          python3 deploy/ci/check-image-platforms.py --self-test
+          python3 deploy/ci/check-image-platforms.py \
+            --compose deploy/docker-compose.yml \
+            --compose deploy/docker-compose.ct-restart.yml \
+            --dockerfile backend/core-service/Dockerfile \
+            --dockerfile frontend/Dockerfile \
+            --dockerfile ai/inference/Dockerfile
 
   frontend:
     needs: changes
