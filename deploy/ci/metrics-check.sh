@@ -7,6 +7,7 @@
 #      return a metrics body), on port 8081 of the host (nothing listens, curl exit 7), and on core's
 #      published port 8080 (401 or 403, with no token, a doctor token and an admin token).
 # Usage: metrics-check.sh <compose-file> <application.yml> [web-url] [core-url]
+#          METRICS_CHECK_EXTRA, if set, holds more options for check-metrics.py (the stream trim checks).
 #          web-url   default http://localhost:8088      core-url   default http://localhost:8080
 #          The demo password is DEMO_PASSWORD from the environment, else the default in application.yml.
 # Needs bash, curl, jq and docker compose; the checker needs python3.
@@ -23,6 +24,8 @@ core=${4:-http://localhost:8080}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 checker=$here/check-metrics.py
 compose=(docker compose -f "$compose_file" --profile full)
+
+read -ra extra <<< "${METRICS_CHECK_EXTRA:-}"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -60,7 +63,7 @@ while :; do
   rc=0
   if scrape; then
     python3 "$checker" "$work/scrape.txt" --seconds "$seconds" --bytes "$bytes" --seeds "$work/seeds.txt" \
-      --model cxr-multilabel > "$work/report.txt" || rc=$?
+      --model cxr-multilabel "${extra[@]}" > "$work/report.txt" || rc=$?
   else
     echo "the scrape failed" > "$work/report.txt"; rc=3
   fi
