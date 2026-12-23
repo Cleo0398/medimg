@@ -228,6 +228,57 @@ body {
   outline-offset: -2px;
 }
 
+/* Keyboard focus rings on light surfaces: the app's teal at 2 px, which keeps 3:1 on every light
+   surface and next to the filled buttons. Only the colour and width of a ring that is drawn
+   change; nothing gains an outline it did not have. antd's focus selectors are as specific as
+   five classes, so these two declarations carry `!important`. The dark side menu, the phone menu
+   and the viewer keep their own rings. */
+:is(:focus-visible, :focus-visible *):not(
+  .viewer-theme,
+  .viewer-theme *,
+  .app-sider,
+  .app-sider *,
+  .app-nav-drawer,
+  .app-nav-drawer *
+) {
+  outline-color: var(--teal-500) !important;
+  outline-width: 2px !important;
+}
+
+/* The rings antd draws around the focused control: checkbox, radio, tab, segmented item and the
+   pagination jumpers. They are named so that no other ancestor of the focused control is
+   matched. */
+:is(
+    .ant-checkbox,
+    .ant-radio,
+    .ant-radio-button-wrapper,
+    .ant-tabs-tab,
+    .ant-segmented-item,
+    .ant-pagination-jump-prev,
+    .ant-pagination-jump-next
+  ):has(:focus-visible):not(
+    .viewer-theme,
+    .viewer-theme *,
+    .app-sider,
+    .app-sider *,
+    .app-nav-drawer,
+    .app-nav-drawer *
+  ) {
+  outline-color: var(--teal-500) !important;
+  outline-width: 2px !important;
+}
+
+/* On a filled button the ring is the colour of the fill, so a 2 px gap keeps it a line of its
+   own. */
+.ant-btn.ant-btn-variant-solid:not(:disabled):focus-visible:not(
+    .viewer-theme,
+    .viewer-theme *,
+    .app-sider *,
+    .app-nav-drawer *
+  ) {
+  outline-offset: 2px;
+}
+
 /* The root loses its open class as soon as the menu closes, so a mask that is still fading out
    never takes a tap meant for the page or covers the question that may open next. */
 .app-nav-drawer:not(.ant-drawer-open) .ant-drawer-mask {
