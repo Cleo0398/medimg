@@ -51,4 +51,20 @@ describe('demo banner styles', () => {
     expect(media).toContain('white-space: normal;');
     expect(media).toContain('line-height: 1.25;');
   });
+
+  it('takes opaque system colours and a line under forced colours', () => {
+    const start = css.indexOf('@media (forced-colors: active)');
+    expect(start).toBeGreaterThan(-1);
+    const media = css.slice(start, css.indexOf('\n}\n', start));
+    const body = /\.demo-banner \{([^}]*)\}/.exec(media)?.[1] ?? '';
+    const declarations = body
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    expect(declarations).toEqual([
+      'background-color: Canvas;',
+      'color: CanvasText;',
+      'border-bottom: 1px solid CanvasText;',
+    ]);
+  });
 });
