@@ -7,7 +7,16 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { DARK_RING, expectBelowHeader, expectOnlyRing, note, tabTo } from './fixtures/focusRing';
+import {
+  DARK_HALO,
+  DARK_RING,
+  expectBelowHeader,
+  expectNoRing,
+  expectOnlyRing,
+  handleLook,
+  note,
+  tabTo,
+} from './fixtures/focusRing';
 import { generateSyntheticStudy, LABELS, DIMS, SPACING, voxelToLps } from './fixtures/synthetic';
 
 const SCREENSHOTS = path.resolve(import.meta.dirname, '../test-results/screenshots');
@@ -597,4 +606,50 @@ test("the viewer's toolbar button and the side menu's fold button show their own
   const fold = page.locator('.app-sider__trigger');
   await tabTo(page, fold);
   await expectOnlyRing(page, { colour: DARK_RING, offset: '-2px' });
+});
+
+test('each handle of a clipping range and a structure opacity handle show the light teal ring by keyboard', async ({
+  page,
+}) => {
+  await openMpr(page);
+  await page.getByRole('tab', { name: '3D' }).click();
+  await expect(page.getByTestId('clip-x')).toBeVisible({ timeout: 30_000 });
+  const [from, to] = await page.getByTestId('clip-x').getByRole('slider').all();
+  if (!from || !to) throw new Error('the clipping range has no two handles');
+
+  const shows = (handle: typeof from, ring: string, halo: string) =>
+    expect
+      .poll(async () => {
+        const look = await handleLook(handle);
+        return [look.ring, look.halo];
+      })
+      .toEqual([ring, halo]);
+  // At rest the ring is the track's colour and there is no halo.
+  const resting = async (handle: typeof from) => {
+    const look = await handleLook(handle);
+    expect([look.ringWidth, look.haloWidth]).toEqual([2, 0]);
+  };
+
+  await tabTo(page, to);
+  await page.keyboard.press('End');
+  await expect(to).toHaveAttribute('aria-valuenow', (await to.getAttribute('aria-valuemax')) ?? '');
+  await shows(to, DARK_RING, DARK_HALO);
+  const last = await handleLook(to);
+  expect(last.surface).toBe('#0d1620');
+  expect(last.contrastSurface).toBeGreaterThanOrEqual(3);
+  expect(last.clippedBy, 'nothing cuts the ring at the end of the range').toBeNull();
+  await resting(from);
+
+  await page.keyboard.press('Shift+Tab');
+  await expect(from).toBeFocused();
+  await shows(from, DARK_RING, DARK_HALO);
+  await resting(to);
+
+  const structure = page.getByRole('slider', { name: /opacity of/i }).first();
+  await tabTo(page, structure);
+  await page.keyboard.press('End');
+  await shows(structure, DARK_RING, DARK_HALO);
+  const look = await handleLook(structure);
+  expect(look.clippedBy, 'nothing cuts the ring in the structures list').toBeNull();
+  await expectNoRing(page);
 });

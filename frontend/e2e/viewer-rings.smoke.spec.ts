@@ -2,19 +2,31 @@
  * Real-browser check of the keyboard focus rings on the viewer (production build, mocked API and
  * storage). On the viewer's dark surfaces the ring reached by Tab is the light teal at 2 px and
  * keeps 3:1 against the surface it is drawn on; the filled "Run AI" button and the controls the
- * panel's edge would cut get their own gap; a mouse press or a tap shows no ring. Focus is always
- * reached with the Tab key, so `:focus-visible` applies.
+ * panel's edge would cut get their own gap; a mouse press or a tap shows no ring. A slider handle
+ * focused from the keyboard and a focused field show the same light teal, and a press, a drag or a
+ * tap on a handle keeps antd's colour. Focus is always reached with the Tab key, so
+ * `:focus-visible` applies.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
+  DARK_HALO,
   DARK_RING,
+  ERROR_BORDER,
+  LIGHT_RING,
+  PRESS_HALO,
+  PRESS_RING,
+  REST_BORDER,
+  contrastRatio,
   expectBelowHeader,
   expectNoRing,
   expectOnlyRing,
+  fieldLook,
+  handleLook,
   note,
   ringsOnPage,
   tabTo,
   tabWithin,
+  toHex,
 } from './fixtures/focusRing';
 import { syntheticChestXray } from './fixtures/png';
 
@@ -292,5 +304,251 @@ test.describe('on a touch screen', () => {
     await item.tap();
     await expect(item).toHaveClass(/ant-segmented-item-selected/);
     await expectNoRing(page);
+  });
+
+  test('a tap on the opacity handle keeps antd ring', async ({ page }) => {
+    await mockBackend(page);
+    await page.goto(`/studies/${STUDY_ID}`);
+    const handle = page.getByRole('slider', { name: OPACITY });
+    await expect(handle).toBeVisible();
+    await handle.tap();
+    await expectHandle(handle, { ring: PRESS_RING, halo: PRESS_HALO });
+    await expectNoRing(page);
+  });
+});
+
+const OPACITY = 'Heatmap opacity';
+
+/** The slider handle's ring and halo, polled because antd eases them in over 0.2 s. */
+async function expectHandle(
+  handle: Locator,
+  { ring, halo, size }: { ring: string; halo: string; size?: number },
+) {
+  await expect
+    .poll(async () => {
+      const look = await handleLook(handle);
+      return { ring: look.ring, halo: look.halo, haloWidth: look.haloWidth, size: look.size };
+    })
+    .toEqual({ ring, halo, haloWidth: 6, size: size ?? 12 });
+  return handleLook(handle);
+}
+
+const model = (page: Page) => page.getByRole('combobox', { name: 'Model', exact: true });
+const wrapperOf = (page: Page, field: Locator) =>
+  page.locator('.ant-select, .ant-input-number, .ant-input-affix-wrapper', { has: field }).first();
+
+test('the layer opacity handle shows the light teal ring by keyboard', async ({ page }) => {
+  await openViewer(page);
+  const handle = page.getByRole('slider', { name: OPACITY });
+  await tabTo(page, handle);
+  const look = await expectHandle(handle, { ring: DARK_RING, halo: DARK_HALO });
+  expect(look.ringWidth).toBe(2.5);
+  expect(look.surface).toBe('#0d1620');
+  expect(look.contrastSurface).toBeGreaterThanOrEqual(3);
+  expect(look.contrastFill).toBeGreaterThanOrEqual(3);
+  expect(look.clippedBy, 'nothing cuts the ring').toBeNull();
+  await expect(page.locator('.ant-tooltip:not(.ant-tooltip-hidden)')).toContainText('%');
+  test.info().annotations.push({
+    type: 'ring',
+    description: `handle: ${look.ringWidth}px ${look.ring}, halo ${look.haloWidth}px ${look.halo}, ${look.contrastSurface.toFixed(2)}:1 on ${look.surface}, ${look.contrastFill.toFixed(2)}:1 on the fill`,
+  });
+
+  const before = Number(await handle.getAttribute('aria-valuenow'));
+  await page.keyboard.press('ArrowRight');
+  await expect(handle).toHaveAttribute('aria-valuenow', String(Number((before + 0.05).toFixed(2))));
+  await expect(handle).toBeFocused();
+  await expectHandle(handle, { ring: DARK_RING, halo: DARK_HALO });
+  await page.keyboard.press('ArrowLeft');
+  await expect(handle).toHaveAttribute('aria-valuenow', String(before));
+  await expectHandle(handle, { ring: DARK_RING, halo: DARK_HALO });
+  await expectNoRing(page);
+});
+
+test('hover, press and drag on a handle keep antd ring', async ({ page }) => {
+  await openViewer(page);
+  const handle = page.getByRole('slider', { name: OPACITY });
+  await handle.hover();
+  await expectHandle(handle, { ring: PRESS_RING, halo: PRESS_HALO });
+  const before = await handle.getAttribute('aria-valuenow');
+  await page.mouse.down();
+  await expectHandle(handle, { ring: PRESS_RING, halo: PRESS_HALO });
+  const box = await handle.boundingBox();
+  if (!box) throw new Error('the handle has no size');
+  await page.mouse.move(box.x + box.width / 2 + 20, box.y + box.height / 2, { steps: 5 });
+  await expect(handle).not.toHaveAttribute('aria-valuenow', before ?? '');
+  await expectHandle(handle, { ring: PRESS_RING, halo: PRESS_HALO });
+  await page.mouse.up();
+  await expectHandle(handle, { ring: PRESS_RING, halo: PRESS_HALO });
+  await expectNoRing(page);
+});
+
+test('a key after a press on the handle shows the light teal ring', async ({ page }) => {
+  await openViewer(page);
+  const handle = page.getByRole('slider', { name: OPACITY });
+  await handle.click();
+  const before = await handle.getAttribute('aria-valuenow');
+  await page.keyboard.press('ArrowLeft');
+  await expect(handle).not.toHaveAttribute('aria-valuenow', before ?? '');
+  await expectHandle(handle, { ring: DARK_RING, halo: DARK_HALO });
+});
+
+test('a press on the rail keeps antd ring', async ({ page }) => {
+  await openViewer(page);
+  const handle = page.getByRole('slider', { name: OPACITY });
+  const before = await handle.getAttribute('aria-valuenow');
+  const rail = page.locator('.viewer-toolbar .ant-slider-rail');
+  const box = await rail.boundingBox();
+  if (!box) throw new Error('the rail has no size');
+  await page.mouse.click(box.x + box.width / 4, box.y + box.height / 2);
+  await expect(handle).not.toHaveAttribute('aria-valuenow', before ?? '');
+  await expect(handle).toBeFocused();
+  await expectHandle(handle, { ring: PRESS_RING, halo: PRESS_HALO });
+  await expectNoRing(page);
+});
+
+test('the model list shows the light teal border, open and closed', async ({ page }) => {
+  await openViewer(page);
+  const field = model(page);
+  const box = wrapperOf(page, field);
+  const border = (colour: string) =>
+    expect.poll(async () => (await fieldLook(box)).colour).toBe(colour);
+
+  await tabTo(page, field);
+  await border(DARK_RING);
+  const look = await fieldLook(box);
+  expect(look.width).toBe('1px');
+  expect(contrastRatio(toHex(look.colour), '#0d1620')).toBeGreaterThanOrEqual(3);
+  await expectNoRing(page);
+  await page.keyboard.press('ArrowDown');
+  await expect(box).toHaveClass(/ant-select-open/);
+  await border(DARK_RING);
+  await page.keyboard.press('Escape');
+  await expect(box).not.toHaveClass(/ant-select-open/);
+  await expect(field).toBeFocused();
+  await border(DARK_RING);
+  await page.keyboard.press('Shift+Tab');
+  await border(REST_BORDER);
+
+  await box.click();
+  await border(DARK_RING);
+  await page.keyboard.press('Escape');
+});
+
+test('the threshold field shows the light teal border by keyboard', async ({ page }) => {
+  await openViewer(page);
+  const field = page.locator('#ai-threshold');
+  const box = wrapperOf(page, field);
+  const border = (colour: string) =>
+    expect.poll(async () => (await fieldLook(box)).colour).toBe(colour);
+
+  await tabTo(page, field);
+  await border(DARK_RING);
+  expect((await fieldLook(box)).width).toBe('1px');
+  const before = Number(await field.inputValue());
+  await page.keyboard.press('ArrowUp');
+  await expect(field).toHaveValue((before + 0.05).toFixed(2));
+  await border(DARK_RING);
+  await expectNoRing(page);
+  await page.keyboard.press('Shift+Tab');
+  await border(REST_BORDER);
+});
+
+test("the header's language list shows the border, and its list is dark", async ({ page }) => {
+  await openViewer(page);
+  const field = page.getByRole('combobox', { name: 'Language' });
+  const box = wrapperOf(page, field);
+  await tabTo(page, field);
+  await expect.poll(async () => (await fieldLook(box)).colour).toBe(DARK_RING);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.lang-select__list')).toHaveClass(/viewer-theme/);
+  await page.keyboard.press('Escape');
+});
+
+test('in the review dialog the fields show the border, and an emptied label keeps the error colour', async ({
+  page,
+}) => {
+  await openViewer(page);
+  await tabTo(page, page.getByRole('button', { name: 'Edit Pleural thickening' }));
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).not.toHaveClass(/ant-zoom-/);
+  const label = page.getByRole('textbox', { name: /Corrected label/ });
+  const labelBox = dialog.locator('.ant-input-affix-wrapper', { has: label });
+  await expect(label).toBeFocused();
+  await expect.poll(async () => (await fieldLook(labelBox)).colour).toBe(DARK_RING);
+  const look = await fieldLook(labelBox);
+  expect(contrastRatio(toHex(look.colour), '#142231')).toBeGreaterThanOrEqual(3);
+  expect(contrastRatio(toHex(look.colour), '#0d1620')).toBeGreaterThanOrEqual(3);
+
+  const note = page.getByRole('textbox', { name: 'Note' });
+  const noteBox = dialog.locator('.ant-input-affix-wrapper, .ant-input-textarea-affix-wrapper', {
+    has: note,
+  });
+  await tabWithin(page, note);
+  await expect.poll(async () => (await fieldLook(noteBox.first())).colour).toBe(DARK_RING);
+  await page.keyboard.type('x');
+  await expect.poll(async () => (await fieldLook(noteBox.first())).colour).toBe(DARK_RING);
+  await page.keyboard.press('Shift+Tab');
+  await expect(label).toBeFocused();
+
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Backspace');
+  await expect(labelBox).toHaveClass(/ant-input-status-error/);
+  await expect.poll(async () => (await fieldLook(labelBox)).colour).toBe(ERROR_BORDER);
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('Enter a label')).toBeVisible();
+  await expect(label).toBeFocused();
+  await expect.poll(async () => (await fieldLook(labelBox)).colour).toBe(ERROR_BORDER);
+  await expectNoRing(page);
+  await page.keyboard.press('Escape');
+});
+
+test('a field on a light page keeps its focus border', async ({ page }) => {
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (!url.pathname.startsWith('/api/')) return route.fallback();
+    return route.fulfill({ status: 404, json: { status: 404 } });
+  });
+  await page.addInitScript(() => localStorage.setItem('medimg.lang', 'en'));
+  await page.goto('/login');
+  const field = page.getByRole('textbox', { name: 'Username' });
+  await expect(field).toBeVisible();
+  await tabTo(page, field);
+  const box = page.locator('.ant-input-affix-wrapper', { has: field });
+  await expect.poll(async () => (await fieldLook(box)).colour).toBe(LIGHT_RING);
+  const look = await fieldLook(box);
+  expect({ colour: look.colour, width: look.width, outline: look.outline }).toEqual({
+    colour: LIGHT_RING,
+    width: '1px',
+    outline: 'none',
+  });
+  await expect
+    .poll(async () => (await fieldLook(box)).shadow)
+    .toBe('rgba(2, 68, 62, 0.3) 0px 0px 0px 2px');
+  await expectNoRing(page);
+});
+
+test.describe('forced colours', () => {
+  test('a focused slider handle and focused fields still show their focus', async ({ page }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await openViewer(page);
+    for (const target of [model(page), page.locator('#ai-threshold')]) {
+      const box = wrapperOf(page, target);
+      const rest = (await fieldLook(box)).colour;
+      await tabTo(page, target);
+      await expect.poll(async () => (await fieldLook(box)).colour).not.toBe(rest);
+    }
+    const handle = page.getByRole('slider', { name: OPACITY });
+    await tabTo(page, handle);
+    await expect
+      .poll(async () =>
+        handle.evaluate((el) => {
+          const after = getComputedStyle(el, '::after');
+          return `${after.outlineStyle} ${after.outlineWidth}`;
+        }),
+      )
+      .toBe('solid 2px');
   });
 });
