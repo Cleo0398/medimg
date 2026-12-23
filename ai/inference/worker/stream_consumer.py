@@ -6,6 +6,7 @@ Ordering guarantees, for every workload:
   job in this consumer's PEL and it is reprocessed on restart (core ignores stale or duplicate
   results).
 - Cancelled jobs (when the workload supports cancellation) are ACKed without a result.
+- core-service trims these streams; the worker never trims them.
 
 What a job is and what processing it means is up to the `Workload`; this module owns the
 stream mechanics only.
