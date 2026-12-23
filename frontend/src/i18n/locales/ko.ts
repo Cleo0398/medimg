@@ -147,6 +147,9 @@ export const ko: Messages = {
     resources: '리소스',
     collapse: '메뉴 접기',
     expand: '메뉴 펼치기',
+    openMenu: '메뉴 열기',
+    closeMenu: '메뉴 닫기',
+    mainMenu: '메인 메뉴',
   },
   header: {
     language: '언어',

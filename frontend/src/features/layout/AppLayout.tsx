@@ -5,6 +5,7 @@ import {
   KeyOutlined,
   LogoutOutlined,
   InfoCircleOutlined,
+  MenuOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import {
@@ -27,12 +28,14 @@ import { primaryRole, useAuthStore } from '@/features/auth/authStore';
 import { CHANGE_PASSWORD_PATH } from '@/features/auth/redirects';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { NO_OVERRIDE, viewerTheme } from '@/app/viewerTheme';
+import { useMediaQuery } from '@/shared/lib/useMediaQuery';
 import { LanguageSwitch } from './LanguageSwitch';
+import { NavDrawer } from './NavDrawer';
 import { Brand, NavMenu } from './NavMenu';
 import { UnsavedDialog } from './UnsavedDialog';
 import { LeaveGuardContext } from '@/features/auth/leaveGuard';
 import { useLeaving } from './useLeaving';
-import { useNavEntries } from './useNavEntries';
+import { NARROW_SCREEN, useNavEntries } from './useNavEntries';
 import { useWorkspaceStore } from './workspaceStore';
 
 export function DemoBanner() {
@@ -52,7 +55,31 @@ export default function AppLayout() {
   const { signOut, confirmLeave, busy, spinning, asking, stay, leave } = useLeaving();
   const logoutButton = useRef<HTMLButtonElement>(null);
   const nameId = useId();
+  // Read at the first render, so a phone never paints the side column before it is dropped.
+  const narrow = useMediaQuery(NARROW_SCREEN);
   const { items: menuItems, selected } = useNavEntries();
+  const hasEntries = menuItems !== undefined && menuItems.length > 0;
+
+  // The phone menu is open for one history entry: any move to another one closes it (a link, Back,
+  // a change of the query), and so does a wide window.
+  const drawerId = useId();
+  const [menuOpenAt, setMenuOpenAt] = useState<string | null>(null);
+  if (menuOpenAt !== null && (!narrow || menuOpenAt !== location.key)) {
+    setMenuOpenAt(null);
+  }
+  const menuOpen = narrow && menuOpenAt === location.key;
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  // Whatever closes the menu, focus goes back to its button; it is gone when the window widened.
+  useEffect(() => {
+    if (wasOpen.current && !menuOpen) menuButton.current?.focus();
+    wasOpen.current = menuOpen;
+  }, [menuOpen]);
+  const closeMenu = () => setMenuOpenAt(null);
+  const chooseFromMenu = (path: string) => {
+    closeMenu();
+    void navigate(path);
+  };
   const role = primaryRole(user);
 
   // The viewer is one dark workspace with its navigation folded; the report page is not part of it.
@@ -60,8 +87,7 @@ export default function AppLayout() {
   const viewerNavOpen = useWorkspaceStore((s) => s.viewerNavOpen);
   const setViewerNavOpen = useWorkspaceStore((s) => s.setViewerNavOpen);
   const resetWorkspace = useWorkspaceStore((s) => s.resetWorkspace);
-  const [belowLg, setBelowLg] = useState(false);
-  const collapsed = belowLg || (isViewer && !viewerNavOpen);
+  const collapsed = isViewer && !viewerNavOpen;
   useEffect(() => {
     if (!isViewer) resetWorkspace();
   }, [isViewer, resetWorkspace]);
@@ -88,35 +114,58 @@ export default function AppLayout() {
     <Layout className="app-shell">
       <DemoBanner />
       <Layout className="app-shell__main">
-        <Layout.Sider
-          className="app-sider"
-          width={208}
-          breakpoint="lg"
-          collapsedWidth={64}
-          collapsed={collapsed}
-          onBreakpoint={setBelowLg}
-          trigger={null}
-        >
-          <Brand />
-          <NavMenu items={menuItems} selected={selected} onChoose={(key) => void navigate(key)} />
-          {isViewer && !belowLg && (
-            <button
-              type="button"
-              className="app-sider__trigger"
-              aria-label={t(collapsed ? 'nav.expand' : 'nav.collapse')}
-              aria-expanded={!collapsed}
-              onClick={() => setViewerNavOpen(collapsed)}
-            >
-              {collapsed ? <DoubleRightOutlined /> : <DoubleLeftOutlined />}
-            </button>
-          )}
-        </Layout.Sider>
+        {!narrow && (
+          <Layout.Sider
+            className="app-sider"
+            width={208}
+            collapsedWidth={64}
+            collapsed={collapsed}
+            trigger={null}
+          >
+            <Brand />
+            <NavMenu items={menuItems} selected={selected} onChoose={(key) => void navigate(key)} />
+            {isViewer && (
+              <button
+                type="button"
+                className="app-sider__trigger"
+                aria-label={t(collapsed ? 'nav.expand' : 'nav.collapse')}
+                aria-expanded={!collapsed}
+                onClick={() => setViewerNavOpen(collapsed)}
+              >
+                {collapsed ? <DoubleRightOutlined /> : <DoubleLeftOutlined />}
+              </button>
+            )}
+          </Layout.Sider>
+        )}
+        {narrow && hasEntries && (
+          <NavDrawer
+            open={menuOpen}
+            id={drawerId}
+            items={menuItems}
+            selected={selected}
+            onClose={closeMenu}
+            onChoose={chooseFromMenu}
+          />
+        )}
         {/* Same tree on every route: only the theme changes, so leaving the viewer never shows a
             frame in the wrong theme, and nothing is remounted. */}
         <ConfigProvider theme={isViewer ? viewerTheme : NO_OVERRIDE}>
           <AntApp component={false}>
             <Layout className={isViewer ? 'app-main app-main--viewer' : 'app-main'}>
               <Layout.Header className="app-header">
+                {narrow && hasEntries && (
+                  <Button
+                    ref={menuButton}
+                    type="text"
+                    size="large"
+                    className="app-header__menu"
+                    icon={<MenuOutlined aria-hidden />}
+                    aria-label={t('nav.openMenu')}
+                    aria-expanded={menuOpen}
+                    aria-controls={menuOpen ? drawerId : undefined}
+                    onClick={() => setMenuOpenAt(location.key)}
+                  />
+                )}
                 <Typography.Text type="secondary" className="app-header__tagline">
                   {t('common.appTagline')}
                 </Typography.Text>

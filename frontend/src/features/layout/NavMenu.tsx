@@ -1,5 +1,4 @@
 import { Menu, type MenuProps } from 'antd';
-import type { KeyboardEventHandler } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { HOME_PATH } from '@/features/auth/redirects';
@@ -30,11 +29,10 @@ interface NavMenuProps {
   items: MenuProps['items'];
   selected: string | undefined;
   onChoose: (path: string) => void;
-  onKeyDown?: KeyboardEventHandler<HTMLUListElement>;
 }
 
 /** The dark navigation menu. */
-export function NavMenu({ items, selected, onChoose, onKeyDown }: NavMenuProps) {
+export function NavMenu({ items, selected, onChoose }: NavMenuProps) {
   return (
     <Menu
       theme="dark"
@@ -42,7 +40,6 @@ export function NavMenu({ items, selected, onChoose, onKeyDown }: NavMenuProps) 
       selectedKeys={selected ? [selected] : []}
       items={items}
       onClick={({ key }) => onChoose(key)}
-      onKeyDown={onKeyDown}
     />
   );
 }
