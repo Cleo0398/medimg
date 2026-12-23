@@ -169,11 +169,12 @@ class StreamTrimmerIT {
             assertThat(redis.opsForStream().range(jobs, Range.closed(message.getId().getValue(),
                     message.getId().getValue()))).as("an entry pending to a consumer").hasSize(1);
         }
-        assertThat(read(jobs, "slow", "w1", 100)).as("entries never delivered to the group").hasSize(60);
         List<StreamAccess.Group> groups = new RedisStreamAccess(redis).groups(jobs);
         assertThat(groups).extracting(StreamAccess.Group::name).containsExactlyInAnyOrder("slow", "fast");
         assertThat(lag(jobs, "slow")).as("lag of the group that is behind").isEqualTo(60);
         assertThat(lag(jobs, "fast")).as("lag of the group that has read everything").isZero();
+        assertThat(read(jobs, "slow", "w1", 100)).as("entries never delivered to the group").hasSize(60);
+        assertThat(lag(jobs, "slow")).as("lag once the group has read the rest").isZero();
     }
 
     @Test
