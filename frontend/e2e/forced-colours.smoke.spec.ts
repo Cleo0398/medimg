@@ -136,6 +136,18 @@ function record(label: string, ring: Parameters<typeof note>[1]) {
   test.info().annotations.push({ type: 'ring', description: note(label, ring) });
 }
 
+/** The border of a field before and after its focus, for the record of the run. */
+function recordBorder(
+  label: string,
+  before: { colour: string; width: string },
+  after: { colour: string; width: string },
+) {
+  test.info().annotations.push({
+    type: 'border',
+    description: `${label}: ${before.width} ${before.colour} before, ${after.width} ${after.colour} after`,
+  });
+}
+
 /**
  * After the focus: one element draws an outline, a 2 px solid one in `Highlight`, one pixel off,
  * that nothing clips and that keeps 3:1 on its surface. antd's fields ease their state in, so the
@@ -271,7 +283,9 @@ test.describe('forced colours', () => {
     await expectFieldRing(page, 'range end by click', { highlight });
   });
 
-  test('the date range shows which input is active, as before', async ({ page }) => {
+  test('the date range marks its active input with the bar and the selected text', async ({
+    page,
+  }) => {
     await open(page, '/dashboard?from=2026-01-01&to=2026-01-15');
     const inputs = page.locator('.dashboard__range .ant-picker-range input');
     const parts = page.locator('.dashboard__range .ant-picker-input');
@@ -290,11 +304,14 @@ test.describe('forced colours', () => {
           return Math.abs(found.x - target.x) <= 1 && Math.abs(found.width - target.width) <= 1;
         })
         .toBe(true);
-      const selected = await inputs.nth(index).evaluate((el) => {
-        const field = el as HTMLInputElement;
-        return field.selectionStart === 0 && field.selectionEnd === field.value.length;
-      });
-      expect(selected, 'the whole date text is selected').toBe(true);
+      await expect
+        .poll(async () =>
+          inputs.nth(index).evaluate((el) => {
+            const field = el as HTMLInputElement;
+            return field.selectionStart === 0 && field.selectionEnd === field.value.length;
+          }),
+        )
+        .toBe(true);
     }
   });
 
@@ -309,9 +326,16 @@ test.describe('forced colours', () => {
     const username = page.getByLabel('Username', { exact: true });
     const outer = wrapper(page, username);
     await expect(outer).toHaveClass(/ant-input-status-error/);
+    const before = await fieldLook(outer);
+    expect(before.width).toBe('1px');
     await tabTo(page, username);
     await expectFieldRing(page, 'sign-in username in error', { highlight });
-    expect((await fieldLook(outer)).width).toBe('1px');
+    const after = await fieldLook(outer);
+    recordBorder('sign-in username in error', before, after);
+    expect({ colour: after.colour, width: after.width }).toEqual({
+      colour: before.colour,
+      width: before.width,
+    });
     await expect(message).toBeVisible();
   });
 
@@ -324,8 +348,17 @@ test.describe('forced colours', () => {
     await expect(page.getByText('Enter a username')).toBeVisible();
     const username = page.getByRole('textbox', { name: 'Username' });
     await expect(username).toHaveClass(/ant-input-status-error/);
+    const before = await fieldLook(username);
+    expect(before.width).toBe('1px');
     await tabWithin(page, username);
     await expectFieldRing(page, 'username in error', { around: false, highlight });
+    const after = await fieldLook(username);
+    recordBorder('username in error', before, after);
+    // A focused plain input's own 1 px border reads in the system highlight under forced colours, with or without the outline.
+    expect({ colour: after.colour, width: after.width }).toEqual({
+      colour: highlight,
+      width: '1px',
+    });
     await expect(page.getByText('Enter a username')).toBeVisible();
   });
 
