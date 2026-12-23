@@ -2,6 +2,7 @@ package com.medimg.shared.security;
 
 import java.util.List;
 
+import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -45,6 +46,9 @@ class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                         .requestMatchers(TOKEN_ENDPOINTS).permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
+                        // Open only on the management port; on the application port the path is not an endpoint
+                        // and falls through to denyAll.
+                        .requestMatchers(EndpointRequest.to("prometheus")).permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().denyAll())

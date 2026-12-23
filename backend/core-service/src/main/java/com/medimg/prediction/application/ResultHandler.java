@@ -38,6 +38,7 @@ public class ResultHandler {
     private final PredictionResultRepository results;
     private final FindingRepository findings;
     private final JobOutbox outbox;
+    private final AiJobMeters meters;
     private final StudyService studies;
     private final ObjectStoragePort storage;
     private final PredictionProperties props;
@@ -46,12 +47,13 @@ public class ResultHandler {
     private final Clock clock;
 
     ResultHandler(PredictionJobRepository jobs, PredictionResultRepository results, FindingRepository findings,
-                  JobOutbox outbox, StudyService studies, ObjectStoragePort storage, PredictionProperties props,
+                  JobOutbox outbox, AiJobMeters meters, StudyService studies, ObjectStoragePort storage, PredictionProperties props,
                   ObjectMapper json, ApplicationEventPublisher events, Clock clock) {
         this.jobs = jobs;
         this.results = results;
         this.findings = findings;
         this.outbox = outbox;
+        this.meters = meters;
         this.studies = studies;
         this.storage = storage;
         this.props = props;
@@ -68,10 +70,12 @@ public class ResultHandler {
             return;
         }
         Instant now = clock.instant();
+        AiJobMeters.Snapshot before = meters.snapshot(job);
         if (isRejectedJobMessage(r)) {
             if (!job.getStatus().isTerminal()) {
                 fail(job, r.error(), false, now);
                 outbox.discardPending(job.getId());
+                meters.changed(job, before);
                 events.publishEvent(new PredictionChanged(job.getId(), job.getStatus().name(), job.getProgress()));
             }
             return;
@@ -87,6 +91,7 @@ public class ResultHandler {
             case DONE -> complete(job, r, now);
             case FAILED -> fail(job, r.error(), r.retryable(), now);
         }
+        meters.changed(job, before);
         events.publishEvent(new PredictionChanged(job.getId(), job.getStatus().name(), job.getProgress()));
     }
 
@@ -97,7 +102,9 @@ public class ResultHandler {
         if (job == null || !job.accepts(detached.getAttempt())) {
             return;
         }
+        AiJobMeters.Snapshot before = meters.snapshot(job);
         fail(job, reason, true, clock.instant());
+        meters.changed(job, before);
         events.publishEvent(new PredictionChanged(job.getId(), job.getStatus().name(), job.getProgress()));
     }
 

@@ -3,6 +3,7 @@ package com.medimg.shared.outbox;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
@@ -42,5 +43,14 @@ public class Outbox {
     @Transactional(propagation = Propagation.MANDATORY)
     public void discardPending(String type, UUID aggregateId) {
         messages.deletePending(type, aggregateId);
+    }
+
+    /**
+     * When the first message of this type for the aggregate was stored, which is when the work was handed over. Empty
+     * once the relay has purged the published rows.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Instant> firstCreatedAt(String type, UUID aggregateId) {
+        return Optional.ofNullable(messages.firstCreatedAt(type, aggregateId));
     }
 }

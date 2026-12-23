@@ -50,7 +50,8 @@ class ResultHandlerTest {
     private final PredictionProperties props = new PredictionProperties(3,
             List.of(Duration.ofSeconds(30), Duration.ofMinutes(2)), Duration.ofMinutes(2), Duration.ofMinutes(20),
             Duration.ofMinutes(30), Duration.ofSeconds(15), Duration.ofMinutes(30));
-    private final ResultHandler handler = new ResultHandler(jobs, results, findings, outbox, studies, storage, props,
+    private final AiJobMeters meters = mock(AiJobMeters.class);
+    private final ResultHandler handler = new ResultHandler(jobs, results, findings, outbox, meters, studies, storage, props,
             JsonMapper.builder().build(), events, Clock.fixed(NOW, ZoneOffset.UTC));
 
     private final PredictionJob job = new PredictionJob(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "{}",

@@ -3,6 +3,8 @@ package com.medimg.operations.infrastructure;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Set;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -44,6 +46,30 @@ class JdbcQueueAdapter implements QueuePort {
                 FROM upload_session
                 WHERE ingest_input IS NOT NULL AND status IN ('UPLOADED', 'PROCESSING')
                 """, JdbcQueueAdapter::queue);
+    }
+
+    @Override
+    public List<ModelQueue> aiJobsByModel() {
+        return jdbc.query("""
+                SELECT m.code, m.version,
+                       count(j.id) FILTER (WHERE j.status = 'QUEUED')  AS waiting,
+                       count(j.id) FILTER (WHERE j.status = 'RUNNING') AS running
+                FROM ai_model m
+                LEFT JOIN prediction_job j ON j.model_id = m.id AND j.status IN ('QUEUED', 'RUNNING')
+                GROUP BY m.code, m.version
+                """, (rs, row) -> new ModelQueue(rs.getString("code"), rs.getString("version"), rs.getLong("waiting"),
+                rs.getLong("running")));
+    }
+
+    @Override
+    public long outboxPending() {
+        Long count = jdbc.queryForObject("SELECT count(*) FROM outbox_message WHERE published_at IS NULL", Long.class);
+        return count == null ? 0 : count;
+    }
+
+    @Override
+    public Set<String> pausedQueues() {
+        return Set.copyOf(jdbc.queryForList("SELECT lower(queue) FROM worker_queue_settings WHERE paused", String.class));
     }
 
     private static QueueDto queue(ResultSet rs, int row) throws SQLException {

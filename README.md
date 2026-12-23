@@ -377,6 +377,46 @@ and its total, or every query of the dashboard).
 - The audit log can be searched over at most 93 days. The CSV export is limited to 100 000 rows (larger exports are
   refused), neutralises spreadsheet formulas, and is itself audited.
 
+## Metrics
+
+Core serves Prometheus metrics on its management port, 8081, bound to loopback inside the container. Compose does not
+publish that port, so nothing outside the container can read them. Read them from the host with:
+
+```bash
+docker compose exec -T core-service curl -s http://127.0.0.1:8081/actuator/prometheus
+```
+
+`/actuator/health` and `/actuator/info` are served there too. The readiness and liveness probes stay on the
+application port, where the container health check looks. Keep `MANAGEMENT_ADDRESS` on loopback: if it is set wider,
+core logs a reminder at start-up, and the port must still never be published.
+
+The gauges below share one reading of PostgreSQL and one of Redis, each at most `METRICS_GAUGE_REFRESH` old (default
+10 s), so scraping more often costs nothing more. When a reading fails they report `NaN`, not 0. A model version that
+has no jobs still has its series, at 0. `undelivered` is `NaN` while Redis cannot tell a group's lag, for example after
+entries the group has not read were deleted.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `medimg_ai_jobs` | gauge | `state` (`queued`, `running`), `model`, `model_version` | AI jobs waiting and running |
+| `medimg_ai_jobs_finished_total` | counter | `model`, `model_version`, `outcome` (`done`, `failed`, `cancelled`) | AI jobs that ended; a failure that is retried is not an end |
+| `medimg_ai_job_wait_seconds` | histogram | `model`, `model_version` | Queued to started, per attempt |
+| `medimg_ai_job_duration_seconds` | histogram | `model`, `model_version`, `outcome` | Started to ended; none for a job cancelled before it started |
+| `medimg_ingest_jobs` | gauge | `state` (`waiting`, `processing`) | Uploads the ingest worker has or is processing |
+| `medimg_ingest_jobs_finished_total` | counter | `outcome` (`ready`, `failed`) | Uploads the ingest worker finished with; PNG and JPEG, which core processes itself, are not counted |
+| `medimg_ingest_duration_seconds` | histogram | `outcome` | From the hand-over to the ingest worker (the first job message stored) to the end; the browser transfer is not included |
+| `medimg_stream_length` | gauge | `stream` | Entries in each of the five Redis streams and the two dead-letter streams |
+| `medimg_stream_backlog` | gauge | `stream`, `group`, `state` (`undelivered`, `pending`) | Entries a consumer group has not read, and entries it has read but not acknowledged |
+| `medimg_workers_alive` | gauge | `kind` (`cpu`, `gpu`, `ingest`, `other`) | Workers with a live heartbeat |
+| `medimg_outbox_pending` | gauge | none | Messages stored and not yet published to a stream |
+| `medimg_workers_paused` | gauge | `queue` (`ai`, `ingest`) | 1 while the queue is paused |
+
+`medimg_stream_length` is worth watching: the streams are not trimmed, so their length only grows.
+
+Labels hold only closed sets and model codes and versions. Nothing a user typed, no identifier and no address ever
+becomes a label, and a test reads the whole scrape to prove it. The default Lettuce, repository, disk, security and
+JVM info meters are switched off, and the HTTP server metrics use the route template (`/api/v1/patients/{id}`), never
+the path.
+
 ## Data and licences
 
 Only public or anonymised data.

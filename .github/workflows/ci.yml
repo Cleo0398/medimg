@@ -700,6 +700,8 @@ jobs:
             --dockerfile backend/core-service/Dockerfile \
             --dockerfile frontend/Dockerfile \
             --dockerfile ai/inference/Dockerfile
+      - name: Metrics check script
+        run: python3 deploy/ci/check-metrics.py --self-test
 
   frontend:
     needs: changes
@@ -866,6 +868,13 @@ jobs:
         env:
           E2E_CT_RESTART: "1"
         run: npm run e2e:stack -- ct-restart.stack.spec.ts
+      # One scrape of core's management port from inside the stack, retried until the counters of the
+      # steps above are in: the metrics, the label rule and the cost bounds. The same step proves the
+      # metrics are refused through Nginx, on the host's port 8081 and on core's published port, and
+      # prints the memory of the core container once.
+      - name: Metrics from inside the stack
+        timeout-minutes: 3
+        run: bash deploy/ci/metrics-check.sh deploy/docker-compose.yml backend/core-service/src/main/resources/application.yml
       # Last, so its buckets never meet the E2E tests: a real core 429, Nginx's own 429, a field-by-field
       # comparison of the two bodies, and a client outside the trusted ranges forging X-Forwarded-For.
       - name: Sign-in limit in Nginx
