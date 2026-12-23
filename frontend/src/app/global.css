@@ -363,6 +363,36 @@ body {
   }
 }
 
+@media (forced-colors: active) {
+  /* Forced colours drop the shadow that shows a focused field and paint its border like any
+     other, so a focused field takes an outline in the system highlight colour, at the width and
+     gap of the focus rings. A field in an error or a warning state takes it too, as its message
+     names the error. antd removes the outline of such a field with a more specific selector, so
+     those states are named on their own. The dark menus, which hold no field, are left out as in
+     the ring rules, which also keeps each selector above antd's own. */
+  :is(
+    .ant-input-outlined:focus-within,
+    .ant-input-number-outlined:focus-within,
+    .ant-select-outlined.ant-select-focused,
+    .ant-picker-outlined:focus-within
+  ):not(.app-sider, .app-sider *, .app-nav-drawer, .app-nav-drawer *),
+  :is(
+      .ant-input-outlined:is(.ant-input-status-error, .ant-input-status-warning):not(
+          .ant-input-disabled
+        ),
+      .ant-input-number-outlined:is(
+          .ant-input-number-status-error,
+          .ant-input-number-status-warning
+        ):not(.ant-input-number-disabled),
+      .ant-picker-outlined:is(.ant-picker-status-error, .ant-picker-status-warning):not(
+          .ant-picker-disabled
+        )
+    ):focus-within:not(.app-sider, .app-sider *, .app-nav-drawer, .app-nav-drawer *) {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}
+
 /* The root loses its open class as soon as the menu closes, so a mask that is still fading out
    never takes a tap meant for the page or covers the question that may open next. */
 .app-nav-drawer:not(.ant-drawer-open) .ant-drawer-mask {

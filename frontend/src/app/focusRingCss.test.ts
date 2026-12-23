@@ -256,3 +256,95 @@ describe('focus rings on the viewer', () => {
     }
   });
 });
+
+describe('focused fields under forced colours', () => {
+  const FORCED = '@media (forced-colors: active)';
+  const FORCED_HANDLE =
+    ":root[data-input='keyboard'] .ant-slider-handle:focus-visible" + VIEWER_ONLY + '::after';
+  const OUTSIDE_MENUS = ':not(.app-sider, .app-sider *, .app-nav-drawer, .app-nav-drawer *)';
+  const FOCUSED_FIELDS = [
+    '.ant-input-outlined:focus-within',
+    '.ant-input-number-outlined:focus-within',
+    '.ant-select-outlined.ant-select-focused',
+    '.ant-picker-outlined:focus-within',
+  ];
+  const FOCUSED = `:is(${FOCUSED_FIELDS.join(', ')})`;
+  const STATES = ['input', 'input-number', 'picker'].map(
+    (name) =>
+      `.ant-${name}-outlined:is(.ant-${name}-status-error, .ant-${name}-status-warning)` +
+      `:not(.ant-${name}-disabled)`,
+  );
+  const IN_A_STATE = `:is(${STATES.join(', ')}):focus-within`;
+  const SELECTOR = `${FOCUSED}${OUTSIDE_MENUS}, ${IN_A_STATE}${OUTSIDE_MENUS}`;
+
+  /** The at-rules around the rule whose selector is `selector`, outermost first. */
+  function enclosing(selector: string): string[] {
+    const at = css.indexOf(`${selector} {`);
+    const open: string[] = [];
+    let start = 0;
+    for (let i = 0; i < at; i += 1) {
+      if (css[i] === '{') open.push(css.slice(start, i).trim());
+      if (css[i] === '{' || css[i] === '}' || css[i] === ';') start = i + 1;
+      if (css[i] === '}') open.pop();
+    }
+    return open.filter((prelude) => prelude.startsWith('@'));
+  }
+
+  const found = () => rules.filter((r) => r.selector === SELECTOR);
+
+  it('outlines a focused field in the system highlight colour, 2 px wide and 1 px off', () => {
+    expect(found()).toHaveLength(1);
+    expect(found()[0]?.declarations).toEqual([
+      'outline: 2px solid Highlight',
+      'outline-offset: 1px',
+    ]);
+    expect(css.split(SELECTOR)).toHaveLength(2);
+  });
+
+  it('sits in a forced-colours block and nowhere else', () => {
+    expect(found()).toHaveLength(1);
+    expect(enclosing(SELECTOR)).toEqual([FORCED]);
+    expect(
+      rules
+        .filter((r) => r.declarations.includes('outline: 2px solid Highlight'))
+        .map((r) => r.selector),
+    ).toEqual([FORCED_HANDLE, SELECTOR]);
+  });
+
+  it('reaches a focused field in an error or a warning state, for the kinds antd resets', () => {
+    expect(found()).toHaveLength(1);
+    expect(FOCUSED).not.toContain('-status-');
+    const [focused = '', inAState = ''] = SELECTOR.split(`${OUTSIDE_MENUS}, `);
+    expect(focused).not.toContain('-status-');
+    expect(inAState.match(/-status-(error|warning)/g)).toHaveLength(6);
+    expect(STATES.map((s) => /\.ant-([a-z-]+)-outlined/.exec(s)?.[1])).toEqual([
+      'input',
+      'input-number',
+      'picker',
+    ]);
+    for (const state of STATES) {
+      expect(state).toContain('status-error');
+      expect(state).toContain('status-warning');
+    }
+  });
+
+  it('leaves out the dark side menu and the phone menu, and names no viewer class', () => {
+    expect(found()).toHaveLength(1);
+    const parts = SELECTOR.split(`${OUTSIDE_MENUS}, `);
+    expect(parts).toHaveLength(2);
+    expect(SELECTOR.endsWith(OUTSIDE_MENUS)).toBe(true);
+    expect(SELECTOR).not.toContain('.viewer-theme');
+  });
+
+  it('asks for a focus that a click also gives, and nothing is important', () => {
+    expect(found()).toHaveLength(1);
+    for (const field of FOCUSED_FIELDS) {
+      expect(field.includes(':focus-within') || field.includes('.ant-select-focused'), field).toBe(
+        true,
+      );
+    }
+    expect(IN_A_STATE.endsWith(':focus-within')).toBe(true);
+    expect(SELECTOR).not.toContain(':focus-visible');
+    expect(found()[0]?.declarations.join(';')).not.toContain('!important');
+  });
+});
