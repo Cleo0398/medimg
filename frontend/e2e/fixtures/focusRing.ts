@@ -3,7 +3,7 @@ import { contrastRatio } from '../../src/test/contrast';
 
 /** The ring on a light surface: the app's teal. */
 export const LIGHT_RING = 'rgb(14, 124, 134)';
-/** The ring on the dark side menu, the phone menu and the viewer's own controls. */
+/** The ring on every dark surface: the side menu, the phone menu and the viewer. */
 export const DARK_RING = 'rgb(92, 200, 207)';
 
 /** `rgb(r, g, b)` or `rgba(r, g, b, a)` as `#rrggbb`. */
@@ -38,6 +38,26 @@ export async function tabTo(page: Page, target: Locator) {
     await handle.dispose();
   }
   throw new Error(`Tab did not reach ${String(target)} in ${limit} presses`);
+}
+
+/** Tab inside an open dialog: a click elsewhere on the page would close it, so none is made. */
+export async function tabWithin(page: Page, target: Locator) {
+  for (let n = 0; n < 12; n += 1) {
+    await page.keyboard.press('Tab');
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+  }
+  throw new Error(`Tab did not reach ${String(target)}`);
+}
+
+/** The ring of `control`, grown by its gap and width, starts at or below the bottom of the header. */
+export async function expectBelowHeader(page: Page, control: Locator, ring: Ring) {
+  const header = await page.locator('.app-header').boundingBox();
+  const box = await control.boundingBox();
+  if (!header || !box) throw new Error('the header or the control has no size');
+  const reach = Number.parseFloat(ring.offset) + Number.parseFloat(ring.width);
+  expect(box.y - reach, 'the ring starts below the header').toBeGreaterThanOrEqual(
+    header.y + header.height - 0.5,
+  );
 }
 
 /** One element of the page that draws an outline. */

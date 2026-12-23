@@ -35,44 +35,54 @@ const LIGHT_ONLY =
 
 const LIGHT_RING = ['outline-color: var(--teal-500) !important', 'outline-width: 2px !important'];
 
-describe('focus rings on light surfaces', () => {
-  const everything = ':is(:focus-visible, :focus-visible *)';
-  const wrappers =
-    ':is(.ant-checkbox, .ant-radio, .ant-radio-button-wrapper, .ant-tabs-tab, .ant-segmented-item, ' +
-    '.ant-pagination-jump-prev, .ant-pagination-jump-next):has(:focus-visible)';
+/** What the viewer rules apply to: the viewer's own provider root and everything under it. */
+const VIEWER_ONLY = ':is(.viewer-theme, .viewer-theme *)';
 
+const VIEWER_RING = ['outline-color: var(--teal-300) !important', 'outline-width: 2px !important'];
+
+const FILLED_BUTTON = '.ant-btn.ant-btn-variant-solid:not(:disabled):focus-visible';
+
+const LIGHT_FILLED =
+  FILLED_BUTTON + ':not(.viewer-theme, .viewer-theme *, .app-sider *, .app-nav-drawer *)';
+
+const EVERYTHING = ':is(:focus-visible, :focus-visible *)';
+
+const WRAPPERS =
+  ':is(.ant-checkbox, .ant-radio, .ant-radio-button-wrapper, .ant-tabs-tab, .ant-segmented-item, ' +
+  '.ant-pagination-jump-prev, .ant-pagination-jump-next):has(:focus-visible)';
+
+describe('focus rings on light surfaces', () => {
   it.each([
-    ['the focused control and what is inside it', everything],
-    ['the parts that draw a ring around the focused control', wrappers],
+    ['the focused control and what is inside it', EVERYTHING],
+    ['the parts that draw a ring around the focused control', WRAPPERS],
   ])('recolours %s with exactly the colour and width, both important', (_name, start) => {
-    const found = startingWith(start);
-    expect(found).toHaveLength(1);
-    const [rule] = found;
-    expect(rule?.declarations).toEqual(LIGHT_RING);
-    // Only a ring the keyboard shows: no bare `:focus`, which a click would also match.
-    expect(rule?.selector).toContain(':focus-visible');
-    expect(rule?.selector).not.toMatch(/:focus(?!-visible)/);
     // The dark areas are left out whole, the area itself and everything under it.
-    expect(rule?.selector).toBe(start + LIGHT_ONLY);
+    const found = rules.filter((r) => r.selector === start + LIGHT_ONLY);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.declarations).toEqual(LIGHT_RING);
+    // Only a ring the keyboard shows: no bare `:focus`, which a click would also match.
+    expect(found[0]?.selector).toContain(':focus-visible');
+    expect(found[0]?.selector).not.toMatch(/:focus(?!-visible)/);
   });
 
   it('gives a filled button a 2 px gap, with nothing important', () => {
-    const found = startingWith('.ant-btn.ant-btn-variant-solid:not(:disabled):focus-visible');
+    const found = rules.filter((r) => r.selector === LIGHT_FILLED);
     expect(found).toHaveLength(1);
     expect(found[0]?.declarations).toEqual(['outline-offset: 2px']);
-    expect(found[0]?.selector).toBe(
-      '.ant-btn.ant-btn-variant-solid:not(:disabled):focus-visible' +
-        ':not(.viewer-theme, .viewer-theme *, .app-sider *, .app-nav-drawer *)',
-    );
   });
 
   it('makes no other rule important about an outline', () => {
     const important = rules.filter((r) =>
       r.declarations.some((d) => /^outline[a-z-]*:.*!important/.test(d)),
     );
-    expect(important).toHaveLength(2);
-    expect(important[0]?.selector.startsWith(everything)).toBe(true);
-    expect(important[1]?.selector.startsWith(wrappers)).toBe(true);
+    expect(important.map((r) => r.selector).sort()).toEqual(
+      [
+        EVERYTHING + LIGHT_ONLY,
+        WRAPPERS + LIGHT_ONLY,
+        EVERYTHING + VIEWER_ONLY,
+        WRAPPERS + VIEWER_ONLY,
+      ].sort(),
+    );
   });
 
   it('keeps at least 4.3:1 (4.39 at the lowest) on every light surface and tint', () => {
@@ -107,6 +117,58 @@ describe('focus rings on light surfaces', () => {
       expect(found[0]?.declarations.join(';'), selector).toMatch(
         /outline: 2px solid (var\(--teal-300\)|#5cc8cf)/,
       );
+    }
+  });
+});
+
+describe('focus rings on the viewer', () => {
+  it.each([
+    ['the focused control and what is inside it', EVERYTHING],
+    ['the parts that draw a ring around the focused control', WRAPPERS],
+  ])('recolours %s with exactly the colour and width, both important', (_name, start) => {
+    // Every rule with this start is accounted for: one for light surfaces, one for the viewer.
+    expect(
+      startingWith(start)
+        .map((r) => r.selector)
+        .sort(),
+    ).toEqual([start + LIGHT_ONLY, start + VIEWER_ONLY].sort());
+    const found = rules.filter((r) => r.selector === start + VIEWER_ONLY);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.declarations).toEqual(VIEWER_RING);
+    expect(found[0]?.selector).toContain(':focus-visible');
+    expect(found[0]?.selector).not.toMatch(/:focus(?!-visible)/);
+  });
+
+  it('gives a filled button in the viewer a 2 px gap, with nothing important', () => {
+    expect(
+      startingWith(FILLED_BUTTON)
+        .map((r) => r.selector)
+        .sort(),
+    ).toEqual([LIGHT_FILLED, FILLED_BUTTON + VIEWER_ONLY].sort());
+    const found = rules.filter((r) => r.selector === FILLED_BUTTON + VIEWER_ONLY);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.declarations).toEqual(['outline-offset: 2px']);
+  });
+
+  it('draws the ring of the AI panel inside the panel, where its scroll area cannot cut it', () => {
+    const selector = '.viewer-page__ai .ant-tabs .ant-tabs-content:focus-visible';
+    const found = rules.filter((r) => r.selector === selector);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.declarations).toEqual(['outline-offset: -2px']);
+  });
+
+  it('keeps at least 7.4:1 (7.45 at the lowest) on every surface of the viewer', () => {
+    const teal = /--teal-300:\s*(#[0-9a-f]{6})/i.exec(css)?.[1];
+    expect(teal).toBe('#5cc8cf');
+    const surfaces = [
+      '#0d1620', // toolbar, panels, header
+      '#05080b', // viewer page
+      '#142231', // dialogs, popups, popovers
+      '#171f29', // structures table header and hover
+      '#202932', // tag fill
+    ];
+    for (const surface of surfaces) {
+      expect(contrastRatio(teal ?? '', surface), surface).toBeGreaterThanOrEqual(7.4);
     }
   });
 });
