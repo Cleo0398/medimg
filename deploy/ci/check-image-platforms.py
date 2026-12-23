@@ -117,6 +117,11 @@ def collect(compose_files, dockerfiles, read):
     return uses
 
 
+def empty_dockerfiles(dockerfiles, read):
+    """The Dockerfiles that name no image: a check over them would pass with nothing checked."""
+    return [path for path in dockerfiles if not dockerfile_images(read(path))]
+
+
 def read_file(path):
     with open(path, encoding="utf-8") as f:
         return f.read()
@@ -153,7 +158,9 @@ FROM eclipse-temurin:21-jre
     image: chrislusf/seaweedfs:4.58
 """
     files = {"/c/docker-compose.yml": compose, "/svc/a/Dockerfile": dockerfile,
-             "/svc/b/Dockerfile": "FROM python:3.12-slim\n"}
+             "/svc/b/Dockerfile": "FROM python:3.12-slim\n",
+             "/svc/empty/Dockerfile": "# no image here\nRUN echo hi\n",
+             "/svc/stages/Dockerfile": "FROM scratch\n"}
     uses = collect(["/c/docker-compose.yml"], ["/svc/a/Dockerfile", "/svc/b/Dockerfile"], files.__getitem__)
 
     registry = {
@@ -199,6 +206,12 @@ FROM eclipse-temurin:21-jre
         ("a single-platform manifest is named", "single-platform manifest" in single_report, True),
         ("a registry error fails every image", down_failures, 7),
         ("a registry error is named", "rate limit" in down_report, True),
+        ("a Dockerfile with no FROM image is reported",
+         empty_dockerfiles(["/svc/a/Dockerfile", "/svc/empty/Dockerfile"], files.__getitem__), ["/svc/empty/Dockerfile"]),
+        ("a Dockerfile of stages only is reported",
+         empty_dockerfiles(["/svc/stages/Dockerfile"], files.__getitem__), ["/svc/stages/Dockerfile"]),
+        ("Dockerfiles with images are not reported",
+         empty_dockerfiles(["/svc/a/Dockerfile", "/svc/b/Dockerfile"], files.__getitem__), []),
         ("a non-JSON answer fails", judge("x", "not json")[1] is not None, True),
         ("an empty platform list fails", judge("x", index())[1], "missing linux/amd64, linux/arm64"),
     ]
@@ -226,6 +239,11 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     uses = collect(compose_files, dockerfiles, read_file)
+    empty = empty_dockerfiles(dockerfiles, read_file)
+    for path in empty:
+        print(f"::error::{path} names no base image, so nothing in it can be checked")
+    if empty:
+        return 1
     if not uses:
         print("::error::no base or compose image found in the given files")
         return 1
