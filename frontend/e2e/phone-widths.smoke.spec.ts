@@ -8,6 +8,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { syntheticChestXray } from './fixtures/png';
 import { dashboardBody } from './fixtures/dashboard';
+import { LIGHT_RING, expectOnlyRing, note } from './fixtures/focusRing';
 import { expectMenuOpen } from './fixtures/phoneMenu';
 import {
   LANGS,
@@ -1095,6 +1096,53 @@ for (const lang of LANGS) {
     await expectFitsPhones(page, lang, '.unsaved-dialog');
   });
 }
+
+test('the buttons of the leave question have the teal ring by Tab, whole inside the question (en)', async ({
+  page,
+}) => {
+  await serve(page, 'en', doctor, reportApi(doctor, 'DRAFT', 'CASE-1'));
+  await refuseDraftSave(page);
+  await page.goto(`/studies/${STUDY_ID}/report`);
+  await page.getByLabel('Impression').fill(`${LONG_WORD} and more`);
+  await page.locator('.app-sider__brand').dispatchEvent('click');
+
+  const dialog = page.locator('.unsaved-dialog');
+  await expect(dialog).toBeVisible();
+  const stay = dialog.getByRole('button', { name: 'Back to the draft' });
+  const leave = dialog.getByRole('button', { name: 'Leave anyway' });
+  // The question holds the focus, so Tab moves between its two buttons without leaving it.
+  await expect(stay).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(leave).toBeFocused();
+  const danger = await expectOnlyRing(page, { colour: LIGHT_RING, offset: '1px' });
+  expect(danger.contrast, 'the leave button').toBeGreaterThanOrEqual(3);
+  expect(danger.clippedBy, 'the ring of the leave button is not cut off').toBeNull();
+
+  await page.keyboard.press('Shift+Tab');
+  await expect(stay).toBeFocused();
+  // The filled button keeps a 2 px gap, so its ring is a line of its own.
+  const filled = await expectOnlyRing(page, { colour: LIGHT_RING, offset: '2px' });
+  expect(filled.contrast, 'the stay button').toBeGreaterThanOrEqual(3);
+  expect(filled.clippedBy, 'the ring of the stay button is not cut off').toBeNull();
+  const inside = await stay.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const container = el.closest('.ant-modal-container')?.getBoundingClientRect();
+    const reach = 4;
+    return (
+      !!container &&
+      box.left - reach >= container.left &&
+      box.right + reach <= container.right &&
+      box.bottom + reach <= container.bottom
+    );
+  });
+  expect(inside, 'the ring of the filled button is inside the question').toBe(true);
+  test
+    .info()
+    .annotations.push(
+      { type: 'ring', description: note('leave button', danger) },
+      { type: 'ring', description: note('stay button', filled) },
+    );
+});
 
 test('opening another page from the phone menu at 320 px asks, and Stay leaves the menu closed (en)', async ({
   page,

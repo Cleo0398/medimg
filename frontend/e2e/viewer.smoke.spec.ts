@@ -7,6 +7,14 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  DARK_RING,
+  LIGHT_RING,
+  contrastRatio,
+  expectOnlyRing,
+  tabTo,
+  toHex,
+} from './fixtures/focusRing';
 import { generateSyntheticStudy, LABELS, DIMS, SPACING, voxelToLps } from './fixtures/synthetic';
 
 const SCREENSHOTS = path.resolve(import.meta.dirname, '../test-results/screenshots');
@@ -576,4 +584,42 @@ test('a press on a measurement handle edits it and does not move the crosshair',
       return reads.every((at) => at?.every((v, k) => v === before[k]) ?? false);
     })
     .toBe(true);
+});
+
+test("the viewer keeps its own ring on a toolbar button and on the side menu's fold button", async ({
+  page,
+}) => {
+  await openMpr(page);
+
+  // antd's ring on a viewer control is drawn from the viewer theme's tokens, not the app's teal.
+  const length = page.getByRole('button', { name: 'Length', exact: true });
+  await tabTo(page, length);
+  const own = await length.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--ant-color-primary-border)';
+    el.appendChild(probe);
+    const token = getComputedStyle(probe).color;
+    probe.remove();
+    return {
+      colour: style.outlineColor,
+      width: style.outlineWidth,
+      style: style.outlineStyle,
+      token,
+      tokenWidth: style.getPropertyValue('--ant-line-width-focus').trim(),
+    };
+  });
+  expect(own.style, 'the viewer button draws a ring').toBe('solid');
+  expect(own.colour, "the ring is the viewer theme's colour").toBe(own.token);
+  expect(own.width).toBe(own.tokenWidth);
+  expect(own.colour, 'the app teal is not applied on the viewer').not.toBe(LIGHT_RING);
+  const onViewer = contrastRatio(toHex(own.colour), '#0d1620');
+  test.info().annotations.push({
+    type: 'ring',
+    description: `viewer toolbar button: ${own.width} ${own.style} ${own.colour}, ${onViewer.toFixed(2)}:1 on #0d1620`,
+  });
+
+  const fold = page.locator('.app-sider__trigger');
+  await tabTo(page, fold);
+  await expectOnlyRing(page, { colour: DARK_RING, offset: '-2px' });
 });
