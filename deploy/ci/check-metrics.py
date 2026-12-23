@@ -40,6 +40,7 @@ CLOSED = {
     ("medimg_ingest_jobs_finished_total", "outcome"): {"ready", "failed"},
     ("medimg_ingest_duration_seconds", "outcome"): {"ready", "failed"},
     ("medimg_stream_length", "stream"): STREAMS,
+    ("medimg_stream_trimmed_total", "stream"): STREAMS,
     ("medimg_stream_backlog", "stream"): STREAMS,
     ("medimg_stream_backlog", "group"): GROUPS,
     ("medimg_stream_backlog", "state"): {"undelivered", "pending"},
