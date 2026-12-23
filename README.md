@@ -392,7 +392,8 @@ core logs a reminder at start-up, and the port must still never be published.
 
 The gauges below share one reading of PostgreSQL and one of Redis, each at most `METRICS_GAUGE_REFRESH` old (default
 10 s), so scraping more often costs nothing more. When a reading fails they report `NaN`, not 0. A model version that
-has no jobs still has its series, at 0.
+has no jobs still has its series, at 0. `undelivered` is `NaN` while Redis cannot tell a group's lag, for example after
+entries the group has not read were deleted.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.stream.Consumer;
+import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamOffset;
@@ -67,14 +68,22 @@ class OperationsMetricsIT extends IntegrationTest {
     void streamLengthAndBacklogFollowAddReadAndAcknowledge() {
         String stream = "imaging.jobs";
         String group = "ingest-workers";
-        // the group starts after an entry of its own, so entries deleted by other tests cannot leave its lag unknown
-        redis.opsForStream().add(stream, Map.of("primer", UUID.randomUUID().toString()));
         try {
             redis.opsForStream().destroyGroup(stream, group);
         } catch (RuntimeException e) {
             // there was no such group
         }
         redis.opsForStream().createGroup(stream, ReadOffset.latest(), group);
+        // A group that has never read has no count of the entries it read, and Redis reports its lag as unknown once
+        // an entry arrives. Reading the primer gives the group its count, and moves its last delivered id past every
+        // entry that other tests deleted.
+        redis.opsForStream().add(stream, Map.of("primer", UUID.randomUUID().toString()));
+        var primed = redis.opsForStream().read(Consumer.from(group, "it-metrics-reader"),
+                StreamReadOptions.empty().count(1000), StreamOffset.create(stream, ReadOffset.lastConsumed()));
+        if (primed != null && !primed.isEmpty()) {
+            redis.opsForStream().acknowledge(stream, group,
+                    primed.stream().map(MapRecord::getId).toArray(RecordId[]::new));
+        }
         // an earlier test may have changed the stream within the last refresh interval, and its readings stay cached
         // for that long: the baseline is a reading that agrees with Redis and has a known backlog
         MetricsScrape before = awaitScrape(s -> s.valueOrZero("medimg_stream_length", "stream", stream)
