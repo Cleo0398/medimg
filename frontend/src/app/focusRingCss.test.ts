@@ -121,6 +121,90 @@ describe('focus rings on light surfaces', () => {
   });
 });
 
+describe('slider handles on the viewer', () => {
+  const SELECTOR = ":root[data-input='keyboard'] .ant-slider-handle:focus-visible" + VIEWER_ONLY;
+  const HANDLE_PROPERTY = '--ant-slider-handle-active';
+  const FORCED_HANDLE =
+    ":root[data-input='keyboard'] .ant-slider-handle:focus-visible" + VIEWER_ONLY + '::after';
+  const STATUSES = ['input', 'input-number', 'select'].flatMap((name) => [
+    `.ant-${name}-status-error`,
+    `.ant-${name}-status-warning`,
+  ]);
+  // A focused field in an error or a warning state is left alone.
+  const FORCED_FIELD =
+    ':is(.ant-input-outlined:focus-within, .ant-input-number-outlined:focus-within, ' +
+    '.ant-select-outlined.ant-select-focused)' +
+    `:not(${STATUSES.join(', ')})` +
+    VIEWER_ONLY;
+
+  it('recolours the ring and halo of a handle the keyboard focuses, by antd properties only', () => {
+    const found = rules.filter((r) => r.selector === SELECTOR);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.declarations).toEqual([
+      '--ant-slider-handle-active-color: var(--teal-300)',
+      '--ant-slider-handle-active-outline-color: rgba(92, 200, 207, 0.2)',
+    ]);
+    // Nothing else sets them, so hover, press and drag keep antd's colour.
+    const setting = rules.filter((r) => r.declarations.some((d) => d.startsWith(HANDLE_PROPERTY)));
+    expect(setting.map((r) => r.selector)).toEqual([SELECTOR]);
+  });
+
+  it('asks for keyboard focus only: no bare focus, hover or press, and nothing important', () => {
+    const selector = rules.find((r) => r.selector === SELECTOR)?.selector ?? '';
+    expect(selector).toContain(':focus-visible');
+    expect(selector).not.toMatch(/:focus(?!-visible)/);
+    expect(selector).not.toContain(':hover');
+    expect(selector).not.toContain(':active');
+    expect(rules.find((r) => r.selector === SELECTOR)?.declarations.join(';')).not.toContain(
+      '!important',
+    );
+  });
+
+  it('reads the input attribute in no other rule than its forced-colours twin', () => {
+    expect(
+      rules
+        .filter((r) => r.selector.includes('data-input'))
+        .map((r) => r.selector)
+        .sort(),
+    ).toEqual([SELECTOR, FORCED_HANDLE].sort());
+  });
+
+  it('under forced colours draws a 2 px system outline on the handle and on a focused field', () => {
+    const handle = rules.filter((r) => r.selector === FORCED_HANDLE);
+    expect(handle).toHaveLength(1);
+    expect(handle[0]?.declarations).toEqual(['outline: 2px solid Highlight']);
+
+    const field = rules.filter((r) => r.selector === FORCED_FIELD);
+    expect(field).toHaveLength(1);
+    expect(field[0]?.declarations).toEqual(['border-color: Highlight']);
+
+    // Both sit inside a forced-colours media block, and nowhere else.
+    const start = css.indexOf('@media (forced-colors: active)', css.indexOf(FORCED_HANDLE) - 400);
+    const media = css.slice(start, css.indexOf('} }', start) + 3);
+    expect(media).toContain(FORCED_HANDLE);
+    expect(media).toContain(FORCED_FIELD);
+    expect(css.split(FORCED_HANDLE)).toHaveLength(2);
+    expect(css.split(FORCED_FIELD)).toHaveLength(2);
+  });
+
+  it('keeps at least 5.5:1 (5.54 at the lowest) on every surface a handle ring meets', () => {
+    const teal = /--teal-300:\s*(#[0-9a-f]{6})/i.exec(css)?.[1];
+    const surfaces = [
+      '#0d1620', // toolbar, panels, header
+      '#142231', // dialogs, popups, the handle's own fill
+      '#171f29', // table header tint
+      '#05080b', // viewer page
+      '#123336', // track
+      '#114347', // track under the pointer
+      '#202932', // rail
+      '#2a3a48', // field border at rest
+    ];
+    for (const surface of surfaces) {
+      expect(contrastRatio(teal ?? '', surface), surface).toBeGreaterThanOrEqual(5.5);
+    }
+  });
+});
+
 describe('focus rings on the viewer', () => {
   it.each([
     ['the focused control and what is inside it', EVERYTHING],

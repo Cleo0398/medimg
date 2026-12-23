@@ -181,3 +181,100 @@ export async function expectNoRing(page: Page) {
   const rings = await ringsOnPage(page);
   expect(rings.map((r) => `${r.element} ${r.width} ${r.style} ${r.colour}`)).toEqual([]);
 }
+
+/** antd's slider handle colours on hover, press and drag inside the viewer. */
+export const PRESS_RING = 'rgb(15, 108, 117)';
+export const PRESS_HALO = 'rgba(15, 108, 117, 0.2)';
+/** The handle's halo when the keyboard focuses it. */
+export const DARK_HALO = 'rgba(92, 200, 207, 0.2)';
+/** The viewer's error border. */
+export const ERROR_BORDER = 'rgb(220, 107, 62)';
+/** A field's border at rest in the viewer. */
+export const REST_BORDER = 'rgb(42, 58, 72)';
+
+/** What a slider handle draws on its `::after` right now. */
+export interface HandleLook {
+  ring: string;
+  ringWidth: number;
+  halo: string;
+  haloWidth: number;
+  haloStyle: string;
+  /** The circle's width. */
+  size: number;
+  fill: string;
+  /** The first opaque background behind the slider. */
+  surface: string;
+  contrastSurface: number;
+  contrastFill: number;
+  /** The ring and halo, grown from the handle's box, and the box of each clipping ancestor. */
+  clippedBy: string | null;
+}
+
+/** Reads the ring, the halo and what they sit on, from the handle's `::after`. */
+export async function handleLook(handle: Locator): Promise<HandleLook> {
+  const read = await handle.evaluate((el) => {
+    const after = getComputedStyle(el, '::after');
+    const shadow =
+      /(rgba?\([^)]*\))\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px/.exec(
+        after.boxShadow,
+      );
+    let surface = 'rgb(255, 255, 255)';
+    for (let node = el.parentElement; node; node = node.parentElement) {
+      const colour = getComputedStyle(node).backgroundColor;
+      const parts = colour.match(/[\d.]+/g);
+      if (parts && (parts.length < 4 || Number(parts[3]) >= 0.99)) {
+        surface = colour;
+        break;
+      }
+    }
+    const size = Number.parseFloat(after.width);
+    const box = el.getBoundingClientRect();
+    const ringWidth = shadow ? Number.parseFloat(shadow[5] ?? '0') : 0;
+    const haloWidth = after.outlineStyle === 'none' ? 0 : Number.parseFloat(after.outlineWidth);
+    const reach = Math.max(0, (size - box.width) / 2) + ringWidth + haloWidth;
+    let clippedBy: string | null = null;
+    for (let node = el.parentElement; node && !clippedBy; node = node.parentElement) {
+      const parent = getComputedStyle(node);
+      if (parent.overflowX === 'visible' && parent.overflowY === 'visible') continue;
+      const outer = node.getBoundingClientRect();
+      if (
+        box.left - reach < outer.left - 0.5 ||
+        box.right + reach > outer.right + 0.5 ||
+        box.top - reach < outer.top - 0.5 ||
+        box.bottom + reach > outer.bottom + 0.5
+      )
+        clippedBy = `${node.tagName.toLowerCase()}.${String(node.getAttribute('class') ?? '').split(' ')[0] ?? ''}`;
+    }
+    return {
+      ring: shadow?.[1] ?? '',
+      ringWidth,
+      halo: after.outlineColor,
+      haloWidth,
+      haloStyle: after.outlineStyle,
+      size,
+      fill: after.backgroundColor,
+      surface,
+      clippedBy,
+    };
+  });
+  return {
+    ...read,
+    surface: toHex(read.surface),
+    contrastSurface: read.ring ? contrastRatio(toHex(read.ring), toHex(read.surface)) : 0,
+    contrastFill: read.ring ? contrastRatio(toHex(read.ring), toHex(read.fill)) : 0,
+  };
+}
+
+/** What a field's wrapper draws as its focus border and halo. */
+export async function fieldLook(wrapper: Locator) {
+  return wrapper.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return {
+      colour: style.borderTopColor,
+      width: style.borderTopWidth,
+      style: style.borderTopStyle,
+      shadow: style.boxShadow,
+      outline: style.outlineStyle,
+    };
+  });
+}

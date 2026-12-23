@@ -35,6 +35,7 @@ import { Brand, NavMenu } from './NavMenu';
 import { UnsavedDialog } from './UnsavedDialog';
 import { LeaveGuardContext } from '@/features/auth/leaveGuard';
 import { useHeaderHeight } from './useHeaderHeight';
+import { useInputModality } from './useInputModality';
 import { useLeaving } from './useLeaving';
 import { NARROW_SCREEN, useNavEntries } from './useNavEntries';
 import { useWorkspaceStore } from './workspaceStore';
@@ -71,6 +72,7 @@ export default function AppLayout() {
   const menuOpen = narrow && menuOpenAt === location.key;
   const menuButton = useRef<HTMLButtonElement>(null);
   const headerRef = useHeaderHeight();
+  useInputModality();
   const wasOpen = useRef(false);
   // Whatever closes the menu, focus goes back to its button; it is gone when the window widened.
   useEffect(() => {

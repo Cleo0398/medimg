@@ -3,6 +3,9 @@ import { theme, type ThemeConfig } from 'antd';
 /** No override: a nested provider with this theme keeps the light app theme as it is. */
 export const NO_OVERRIDE: ThemeConfig = {};
 
+/** The viewer's ring colour (`--teal-300` in `global.css`): a focused field's border is drawn in it. */
+const FOCUS_BORDER = '#5cc8cf';
+
 /** The viewer's palette: the seeds the dark algorithm derives the rest of its tokens from. */
 const viewerSeed = {
   colorBgBase: '#0d1620',
@@ -94,7 +97,10 @@ export const viewerTheme: ThemeConfig = {
     Button: {
       primaryShadow: `0 2px 0 ${dark.controlOutline}`,
     },
-    Input: { colorBorder: viewerSeed.colorBorder },
-    Select: { colorBorder: viewerSeed.colorBorder },
+    // The focus token reaches only the focused and open border: the rest, hover, error and warning
+    // borders are fed from other tokens.
+    Input: { colorBorder: viewerSeed.colorBorder, activeBorderColor: FOCUS_BORDER },
+    InputNumber: { activeBorderColor: FOCUS_BORDER },
+    Select: { colorBorder: viewerSeed.colorBorder, activeBorderColor: FOCUS_BORDER },
   },
 };
