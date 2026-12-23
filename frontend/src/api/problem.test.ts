@@ -1,7 +1,6 @@
 import { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios';
 import { describe, expect, it } from 'vitest';
 import {
-  errorMessage,
   hasProblemType,
   isPasswordChangeRequired,
   isSessionRevoked,
@@ -62,7 +61,6 @@ describe('toAppError', () => {
       axiosErrorWith(400, { detail: 'x', errors: [{ field: 'sex', message: 'invalid' }] }),
     );
     expect(e.fieldErrors).toEqual([{ field: 'sex', message: 'invalid' }]);
-    expect(errorMessage(axiosErrorWith(400, { detail: 'x', errors: { a: 'b' } }))).toBe('x (a: b)');
   });
 
   it('falls back for non-problem bodies and plain errors', () => {

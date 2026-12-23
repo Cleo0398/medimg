@@ -5,7 +5,9 @@ import { patientsApi } from '@/api/endpoints';
 import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { CreatePatientRequest, PatientDto, Sex } from '@/api/types';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
+import { serverFieldErrors } from '@/shared/lib/formErrors';
 
 interface NewCaseFormValues {
   code?: string;
@@ -20,7 +22,15 @@ interface NewCaseModalProps {
   onCreated: (patient: PatientDto) => void;
 }
 
+/** A submitted form, with the watch on the user who sent it. */
+interface Submitted {
+  values: NewCaseFormValues;
+  signal: AbortSignal;
+  release: () => void;
+}
+
 const SEXES: Sex[] = ['M', 'F', 'O'];
+const FIELDS = ['code', 'birthYear', 'sex', 'note'] as const;
 
 /** Limits enforced by core-service (`POST /patients`). */
 export const CASE_CODE_MAX = 32;
@@ -48,21 +58,35 @@ export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
   const currentYear = new Date().getFullYear();
 
   const create = useMutation({
-    mutationFn: (values: NewCaseFormValues) => patientsApi.create(toRequest(values)),
-    onSuccess: (patient) => {
+    mutationFn: ({ values }: Submitted) => patientsApi.create(toRequest(values)),
+    onSuccess: (patient, { signal }) => {
+      // The answer belongs to the user who sent it: the next one gets no case opened.
+      if (signal.aborted) return;
       void queryClient.invalidateQueries({ queryKey: queryKeys.patients.all });
       form.resetFields();
       onCreated(patient);
     },
-    onError: (error) => {
-      // Map server-side field validation errors onto the form fields.
-      const known = new Set(['code', 'birthYear', 'sex', 'note']);
-      const fields = toAppError(error)
-        .fieldErrors.filter((f) => f.field && known.has(f.field))
-        .map((f) => ({ name: f.field as keyof NewCaseFormValues, errors: [f.message] }));
+    onSettled: (_patient, _error, { release }) => release(),
+    onError: (error, { signal }) => {
+      if (signal.aborted) return;
+      // A taken code belongs on the code field when one was typed; a generated code that
+      // collides has no field.
+      if (
+        toAppError(error).status === 409 &&
+        (form.getFieldValue('code') as string | undefined)?.trim()
+      ) {
+        form.setFields([{ name: 'code', errors: [t('cases.form.codeTaken')] }]);
+        return;
+      }
+      const fields = serverFieldErrors(error, FIELDS, t('errors.field'));
       if (fields.length > 0) form.setFields(fields);
     },
   });
+
+  const codeTaken =
+    create.isError &&
+    toAppError(create.error).status === 409 &&
+    Boolean(create.variables?.values.code?.trim());
 
   return (
     <Modal
@@ -78,11 +102,13 @@ export function NewCaseModal({ open, onClose, onCreated }: NewCaseModalProps) {
       }}
       destroyOnHidden
     >
-      {create.isError && <ProblemAlert error={create.error} style={{ marginBottom: 16 }} />}
+      {create.isError && !codeTaken && (
+        <ProblemAlert error={create.error} style={{ marginBottom: 16 }} />
+      )}
       <Form<NewCaseFormValues>
         form={form}
         layout="vertical"
-        onFinish={(values) => create.mutate(values)}
+        onFinish={(values) => create.mutate({ values, ...sameUserSignal() })}
         initialValues={{ sex: undefined }}
       >
         <Form.Item

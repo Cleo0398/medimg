@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from worker.errors import BadInputError
+from worker.errors import RejectedUpload, UploadReason
 from worker.ingest.archive import ZipMember
 from worker.ingest.nifti import MAX_VOXELS
 from worker.ingest.volume import NormalizedVolume, canonical_volume
@@ -86,8 +86,14 @@ def _open(member: ZipMember) -> Image.Image:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", Image.DecompressionBombWarning)
             return Image.open(member.path)
-    except (OSError, ValueError, Image.DecompressionBombError) as exc:
-        raise BadInputError(f"cannot read image {member.name!r}: {exc}") from exc
+    except Image.DecompressionBombError as exc:
+        raise RejectedUpload(
+            UploadReason.SCAN_TOO_LARGE, f"cannot read image {member.name!r}: {exc}"
+        ) from exc
+    except (OSError, ValueError) as exc:
+        raise RejectedUpload(
+            UploadReason.UNREADABLE_FILE, f"cannot read image {member.name!r}: {exc}"
+        ) from exc
 
 
 def _survey(members: list[ZipMember]) -> list[_Slice]:
@@ -99,30 +105,37 @@ def _survey(members: list[ZipMember]) -> list[_Slice]:
     first = slices[0]
     for s in slices[1:]:
         if s.size != first.size:
-            raise BadInputError(
+            raise RejectedUpload(
+                UploadReason.SLICES_DIFFER,
                 "all images must have the same size: "
                 f"{first.member.name!r} is {first.size[0]}x{first.size[1]}, "
-                f"{s.member.name!r} is {s.size[0]}x{s.size[1]}"
+                f"{s.member.name!r} is {s.size[0]}x{s.size[1]}",
             )
     depths = {s.sixteen_bit for s in slices}
     if len(depths) > 1:
         eight = next(s for s in slices if not s.sixteen_bit)
         sixteen = next(s for s in slices if s.sixteen_bit)
-        raise BadInputError(
+        raise RejectedUpload(
+            UploadReason.SLICES_DIFFER,
             "all images must have the same bit depth: "
-            f"{eight.member.name!r} is 8-bit, {sixteen.member.name!r} is 16-bit"
+            f"{eight.member.name!r} is 8-bit, {sixteen.member.name!r} is 16-bit",
         )
     width, height = first.size
     if width * height > MAX_SLICE_PIXELS:
-        raise BadInputError(
+        raise RejectedUpload(
+            UploadReason.IMAGE_TOO_LARGE,
             f"each image has {width * height / 1e6:.0f} million pixels; "
-            f"at most {MAX_SLICE_PIXELS / 1e6:.0f} million are accepted"
+            f"at most {MAX_SLICE_PIXELS / 1e6:.0f} million are accepted",
+            width=width,
+            height=height,
+            maxMegapixels=MAX_SLICE_PIXELS // 1_000_000,
         )
     voxels = width * height * len(slices)
     if voxels > MAX_VOXELS:
-        raise BadInputError(
+        raise RejectedUpload(
+            UploadReason.SCAN_TOO_LARGE,
             f"the stack has {voxels / 1e6:.0f} million voxels; "
-            f"at most {MAX_VOXELS / 1e6:.0f} million are accepted"
+            f"at most {MAX_VOXELS / 1e6:.0f} million are accepted",
         )
     return slices
 
@@ -134,7 +147,10 @@ def _pixels(s: _Slice) -> np.ndarray:
             if s.sixteen_bit:
                 array = np.asarray(img)
                 if img.mode == "I" and (array.min() < 0 or array.max() > 65535):
-                    raise BadInputError(f"image {s.member.name!r} is not 8- or 16-bit")
+                    raise RejectedUpload(
+                        UploadReason.UNREADABLE_FILE,
+                        f"image {s.member.name!r} is not 8- or 16-bit",
+                    )
                 return array.astype(np.uint16, copy=False)
             if img.mode != "L":  # RGB(A), P, LA, 1, CMYK, YCbCr -> BT.601 luminance
                 try:
@@ -143,7 +159,9 @@ def _pixels(s: _Slice) -> np.ndarray:
                     img = img.convert("RGB").convert("L")
             return np.asarray(img)
         except (OSError, ValueError, SyntaxError) as exc:
-            raise BadInputError(f"cannot decode image {s.member.name!r}: {exc}") from exc
+            raise RejectedUpload(
+                UploadReason.UNREADABLE_FILE, f"cannot decode image {s.member.name!r}: {exc}"
+            ) from exc
 
 
 def ingest_image_stack(
@@ -155,8 +173,11 @@ def ingest_image_stack(
 ) -> NormalizedVolume:
     ordered = sorted(members, key=lambda m: natural_key(m.name))
     if len(ordered) < min_slices:
-        raise BadInputError(
-            f"the ZIP has {len(ordered)} PNG/JPEG images; a 3D volume needs at least {min_slices}"
+        raise RejectedUpload(
+            UploadReason.TOO_FEW_SLICES,
+            f"the ZIP has {len(ordered)} PNG/JPEG images; a 3D volume needs at least {min_slices}",
+            slices=len(ordered),
+            minSlices=min_slices,
         )
     slices = _survey(ordered)
     progress(parsed)

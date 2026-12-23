@@ -176,28 +176,46 @@ interface PixelStats {
   lit: number;
   /** Pixels close to the labelmap fill of each structure. */
   tinted: Record<string, number>;
+  /**
+   * Pixels that fit the liver fill blended over its grey at some opacity, with the sum of their
+   * colours, and the reddish pixels that do not fit (the crosshair lines, for one).
+   */
+  liverFit: { kept: number; sum: [number, number, number]; leftOut: number };
 }
 
 /** Soft-tissue window (W 400 / L 40) as a VOI range, and the default labelmap fill opacity. */
 const SOFT_TISSUE = { lower: -160, upper: 239 };
 const FILL_ALPHA = 0.5;
 
+function greyOf(hu: number): number {
+  const t = (hu - SOFT_TISSUE.lower) / (SOFT_TISSUE.upper - SOFT_TISSUE.lower);
+  return Math.min(1, Math.max(0, t)) * 255;
+}
+
+function rgbOf(hex: string): [number, number, number] {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
 /** Expected colour of a structure's fill: its colour blended over its grey level. */
 function expectedFill(hex: string, hu: number): [number, number, number] {
-  const n = Number.parseInt(hex.slice(1), 16);
-  const t = (hu - SOFT_TISSUE.lower) / (SOFT_TISSUE.upper - SOFT_TISSUE.lower);
-  const grey = Math.min(1, Math.max(0, t)) * 255;
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(
-    (c) => FILL_ALPHA * c + (1 - FILL_ALPHA) * grey,
-  ) as [number, number, number];
+  const grey = greyOf(hu);
+  return rgbOf(hex).map((c) => FILL_ALPHA * c + (1 - FILL_ALPHA) * grey) as [
+    number,
+    number,
+    number,
+  ];
 }
 
 /** Decodes an element screenshot in the page (no image library needed in Node). */
 async function pixelStats(page: Page, target: Locator): Promise<PixelStats> {
   const data = (await target.screenshot()).toString('base64');
   const fills = study.structures.map((s) => ({ label: s.label, rgb: expectedFill(s.color, s.hu) }));
+  const liver = study.structures.find((s) => s.label === 'liver');
+  if (!liver) throw new Error('fixture without liver');
+  const blend = { colour: rgbOf(liver.color), grey: greyOf(liver.hu) };
   return page.evaluate(
-    async ({ data, fills }) => {
+    async ({ data, fills, blend }) => {
       const image = new Image();
       image.src = `data:image/png;base64,${data}`;
       await image.decode();
@@ -209,6 +227,8 @@ async function pixelStats(page: Page, target: Locator): Promise<PixelStats> {
       ctx.drawImage(image, 0, 0);
       const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
       const tinted: Record<string, number> = Object.fromEntries(fills.map((f) => [f.label, 0]));
+      const liverFit = { kept: 0, sum: [0, 0, 0] as [number, number, number], leftOut: 0 };
+      const span = blend.colour[0] - blend.colour[2];
       let lit = 0;
       for (let p = 0; p < px.length; p += 4) {
         const r = px[p] ?? 0;
@@ -219,10 +239,58 @@ async function pixelStats(page: Page, target: Locator): Promise<PixelStats> {
           const d = Math.hypot(r - f.rgb[0], g - f.rgb[1], b - f.rgb[2]);
           if (d < 24) tinted[f.label] = (tinted[f.label] ?? 0) + 1;
         }
+        // The grey cancels in red minus blue, so the opacity of the fill follows from it alone. The
+        // tolerance is tight enough to leave out the anti-aliased edges of the sagittal line.
+        const a = (r - b) / span;
+        const fits =
+          a >= 0.15 &&
+          a <= 1 &&
+          Math.hypot(
+            r - (a * blend.colour[0] + (1 - a) * blend.grey),
+            g - (a * blend.colour[1] + (1 - a) * blend.grey),
+            b - (a * blend.colour[2] + (1 - a) * blend.grey),
+          ) <= 12;
+        if (fits) {
+          liverFit.kept += 1;
+          liverFit.sum[0] += r;
+          liverFit.sum[1] += g;
+          liverFit.sum[2] += b;
+        } else if (r - Math.max(g, b) > 30) {
+          liverFit.leftOut += 1;
+        }
       }
-      return { lit, tinted };
+      return { lit, tinted, liverFit };
     },
-    { data, fills },
+    { data, fills, blend },
+  );
+}
+
+/**
+ * What a failed tint check saw: the pixels that fit the liver fill, their mean colour against the
+ * expected one, the fill opacity that colour implies, and how many reddish pixels did not fit
+ * (the crosshair lines are among them). The opacity is read from red minus blue, where the grey
+ * cancels, and per channel, which agree when the pixels really are a fill over grey. Two layers of
+ * the same fill show as a stronger opacity than one, which is how a doubled fill would read. The
+ * outline is drawn 0.3 more opaque than the fill and counts too, so a normal run reads a little
+ * over 0.5, and an outline without its fill reads about 0.35 from far fewer pixels.
+ */
+async function describeLiverTint(page: Page, target: Locator): Promise<string> {
+  const liver = study.structures.find((s) => s.label === 'liver');
+  if (!liver) throw new Error('fixture without liver');
+  const { liverFit } = await pixelStats(page, target);
+  const left = `${liverFit.leftOut} reddish pixels left out as not fitting`;
+  if (liverFit.kept === 0) return `0 pixels in the coronal view fit the liver fill; ${left}`;
+  const mean = liverFit.sum.map((v) => v / liverFit.kept);
+  const colour = rgbOf(liver.color);
+  const grey = greyOf(liver.hu);
+  const opacity = ((mean[0] ?? 0) - (mean[2] ?? 0)) / (colour[0] - colour[2]);
+  const channel = mean.map((m, n) => (m - grey) / ((colour[n] ?? 0) - grey));
+  const expected = expectedFill(liver.color, liver.hu).map((c) => Math.round(c));
+  return (
+    `${liverFit.kept} pixels in the coronal view fit the liver fill, mean colour ` +
+    `rgb(${mean.map((v) => Math.round(v)).join(', ')}), expected rgb(${expected.join(', ')}); ` +
+    `implied fill opacity ${opacity.toFixed(2)} from red minus blue (expected ${FILL_ALPHA}), ` +
+    `per channel ${channel.map((c) => c.toFixed(2)).join(' / ')}; ${left}`
   );
 }
 
@@ -262,9 +330,16 @@ test('CT viewer renders MPR with the labelmap and 3D meshes, and jumps from 3D t
   const [axial, coronal] = views as [Locator, Locator, Locator];
   // Initial crosshair at the volume centre: the coronal slice cuts both structures, the axial
   // slice (z = -320 mm) is above the spleen ball and below the liver box.
-  await expect
-    .poll(async () => (await pixelStats(page, coronal)).tinted.liver, { timeout: 20_000 })
-    .toBeGreaterThan(200);
+  try {
+    await expect
+      .poll(async () => (await pixelStats(page, coronal)).tinted.liver, { timeout: 20_000 })
+      .toBeGreaterThan(200);
+  } catch (error) {
+    const seen = await describeLiverTint(page, coronal).catch((e: unknown) => String(e));
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${seen}`, {
+      cause: error,
+    });
+  }
   expect((await pixelStats(page, coronal)).tinted.spleen).toBeGreaterThan(20);
   expect((await pixelStats(page, axial)).tinted.spleen).toBe(0);
   await page.screenshot({ path: path.join(SCREENSHOTS, 'mpr-page.png') });

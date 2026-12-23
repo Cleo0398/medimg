@@ -77,6 +77,19 @@ export function classifyFile(file: Pick<File, 'name' | 'type'>): UploadFileSpec 
   return null;
 }
 
+/**
+ * A file name in two parts, the stem and the upload suffix (`.nii.gz` stays one), so that a name
+ * cut to fit keeps its extension. A name with no known suffix splits at its last dot; a name
+ * without a dot, or with only a leading one, has no suffix.
+ */
+export function fileNameParts(name: string): { stem: string; suffix: string } {
+  const lower = name.toLowerCase();
+  const rule = RULES.find((r) => lower.endsWith(r.suffix));
+  const cut = rule ? name.length - rule.suffix.length : name.lastIndexOf('.');
+  if (cut <= 0) return { stem: name, suffix: '' };
+  return { stem: name.slice(0, cut), suffix: name.slice(cut) };
+}
+
 export function checkUploadFile(file: Pick<File, 'name' | 'type' | 'size'>): FileCheck {
   const spec = classifyFile(file);
   if (!spec) return { ok: false, problem: 'type', kind: null };

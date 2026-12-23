@@ -9,6 +9,7 @@ import { refreshAccessToken, SessionExpiredError } from '@/api/http';
 import { hasProblemType, isTooManyAttempts, retryAfterMinutes, toAppError } from '@/api/problem';
 import { selectPasswordChangeRequired, useAuthStore } from '@/features/auth/authStore';
 import { returnTarget } from '@/features/auth/redirects';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { serverFieldErrors } from '@/shared/lib/formErrors';
 import { passwordViolations, violationsFromServer, type PasswordViolation } from './passwordPolicy';
@@ -56,7 +57,7 @@ export default function ChangePasswordPage() {
    * anything else, which is shown above the form.
    */
   const fieldErrorsOf = (error: unknown): FieldErrors => {
-    const fields = serverFieldErrors(error, FIELDS);
+    const fields = serverFieldErrors(error, FIELDS, t('errors.field'));
     if (fields.length > 0) return fields;
     if (hasProblemType(error, WRONG_CURRENT_PASSWORD)) {
       return [{ name: 'currentPassword', errors: [t('account.wrongCurrent')] }];
@@ -80,30 +81,42 @@ export default function ChangePasswordPage() {
 
   const onFinish = (values: PasswordForm) => {
     const wasForced = forced;
+    // The follow-ups below belong to the user who changed the password: once another user holds
+    // the tab they do not touch its session, its messages or its page. A renewal that fails
+    // after another user took the tab still comes back here, and is read as "offline".
+    const { signal, release } = sameUserSignal();
     const afterChange = async () => {
+      if (signal.aborted) return;
       try {
         // A new access token, so nothing still carries the old "change required" state.
         await refreshAccessToken();
       } catch (error) {
         if (error instanceof SessionExpiredError) {
           // The server ended this session too: the login page says why.
-          useAuthStore.getState().signOutAfterPasswordChange();
-          return;
+          const result = useAuthStore.getState().signOutAfterPasswordChange(error.session);
+          // The same user signed in again meanwhile: that session goes on like a renewed one.
+          if (result !== 'taken-up') return;
         }
         // Offline for a moment: the session stays, the next request refreshes as usual.
       }
+      if (signal.aborted) return;
       useAuthStore.getState().passwordChanged();
       form.resetFields();
       void message.success(t('account.changed'));
-      if (wasForced) void navigate(returnTarget(location.state), { replace: true });
+      if (wasForced)
+        void navigate(returnTarget(location.state, useAuthStore.getState().user?.id ?? null), {
+          replace: true,
+        });
     };
-    change.mutate(values, {
-      onSuccess: () => void afterChange(),
-      onError: (error) => {
+    // The promise, not the call's callbacks: those do not run once the page has gone, and the
+    // watch on the user must be released then too.
+    void change
+      .mutateAsync(values)
+      .then(afterChange, (error: unknown) => {
         const fields = fieldErrorsOf(error);
         if (fields.length > 0) form.setFields(fields);
-      },
-    });
+      })
+      .finally(release);
   };
 
   const policyRule = (violation: PasswordViolation, text: string): Rule => ({
@@ -116,8 +129,13 @@ export default function ChangePasswordPage() {
     },
   });
 
-  // Field errors are shown on their field; anything else (5xx, network, other 422) above the form.
-  const generalError = change.isError && fieldErrorsOf(change.error).length === 0;
+  // A field shows its own text; the server's sentences, and anything else (5xx, network, other
+  // 422), are above the form.
+  const ownTexts =
+    change.isError &&
+    serverFieldErrors(change.error, FIELDS, '').length === 0 &&
+    fieldErrorsOf(change.error).length > 0;
+  const generalError = change.isError && !ownTexts;
 
   return (
     <div className="page page--narrow">

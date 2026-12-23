@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -101,15 +102,21 @@ public class RefreshToken {
     }
 
     /**
-     * True if this token was rotated at most {@code window} ago and {@code secretHash} is the hash it was rotated
-     * with. The comparison takes the same time whatever the hashes share.
+     * True if this token was rotated at most {@code window} ago and the hash it was rotated (or last recovered) with
+     * is one of {@code secretHashes}. Every hash is compared, with no early exit and byte by byte in constant time, so
+     * that the time depends on the number of hashes only, never on which one matched.
      */
-    public boolean canRecover(String secretHash, Instant now, Duration window) {
-        if (!wasRotated() || replacedBy == null || recoveryHash == null || secretHash == null
+    public boolean canRecover(List<String> secretHashes, Instant now, Duration window) {
+        if (!wasRotated() || replacedBy == null || recoveryHash == null || secretHashes == null
                 || !revokedAt.plus(window).isAfter(now)) {
             return false;
         }
-        return MessageDigest.isEqual(recoveryHash.getBytes(StandardCharsets.UTF_8), secretHash.getBytes(StandardCharsets.UTF_8));
+        byte[] armed = recoveryHash.getBytes(StandardCharsets.UTF_8);
+        boolean matched = false;
+        for (String hash : secretHashes) {
+            matched |= MessageDigest.isEqual(armed, hash.getBytes(StandardCharsets.UTF_8));
+        }
+        return matched;
     }
 
     /** The lost successor was replaced by {@code successor}; only the holder of the secret behind {@code nextRecoveryHash} may recover again. */

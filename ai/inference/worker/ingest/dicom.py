@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from worker.errors import BadInputError
+from worker.errors import RejectedUpload, UploadReason
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +110,7 @@ def select_series(headers: list[SliceHeader]) -> SeriesSelection:
     """The series with the most slices; inside it, the dominant geometry (a localizer or a
     reformat that shares the series UID is left out)."""
     if not headers:
-        raise BadInputError("the ZIP contains no DICOM image slices")
+        raise RejectedUpload(UploadReason.NO_IMAGES, "the ZIP contains no DICOM image slices")
     by_series: dict[str, list[SliceHeader]] = defaultdict(list)
     for h in headers:
         by_series[h.series_uid].append(h)
@@ -118,7 +118,10 @@ def select_series(headers: list[SliceHeader]) -> SeriesSelection:
     chosen = by_series[uid]
 
     if any(h.frames > 1 for h in chosen):
-        raise BadInputError("multi-frame (enhanced) DICOM is not supported; export single frames")
+        raise RejectedUpload(
+            UploadReason.UNSUPPORTED_SCAN,
+            "multi-frame (enhanced) DICOM is not supported; export single frames",
+        )
 
     def geometry(h: SliceHeader) -> tuple:
         return (
@@ -169,8 +172,11 @@ def slice_geometry(slices: list[SliceHeader], min_slices: int = MIN_SLICES) -> S
             "duplicate slice positions ignored", extra={"dropped": len(ordered) - len(unique)}
         )
     if len(unique) < min_slices:
-        raise BadInputError(
-            f"the series has {len(unique)} slices; a 3D volume needs at least {min_slices}"
+        raise RejectedUpload(
+            UploadReason.TOO_FEW_SLICES,
+            f"the series has {len(unique)} slices; a 3D volume needs at least {min_slices}",
+            slices=len(unique),
+            minSlices=min_slices,
         )
 
     positions = np.asarray([h.position for h in unique], dtype=np.float64)
@@ -179,9 +185,10 @@ def slice_geometry(slices: list[SliceHeader], min_slices: int = MIN_SLICES) -> S
     lateral = float(np.linalg.norm(span - along * normal))
     tilt = float(np.degrees(np.arctan2(lateral, along)))
     if tilt > MAX_TILT_DEGREES:
-        raise BadInputError(
+        raise RejectedUpload(
+            UploadReason.UNSUPPORTED_SCAN,
             f"gantry-tilted series ({tilt:.1f} degrees) are not supported; "
-            "export a reconstruction without tilt"
+            "export a reconstruction without tilt",
         )
 
     offsets = (positions - positions[0]) @ normal
@@ -223,11 +230,14 @@ def read_pixels(slices: list[SliceHeader]) -> np.ndarray:
         try:
             image = sitk.ReadImage(str(h.path), sitk.sitkFloat32)
         except RuntimeError as exc:
-            raise BadInputError(f"cannot decode DICOM pixel data: {exc}") from exc
+            raise RejectedUpload(
+                UploadReason.UNREADABLE_FILE, f"cannot decode DICOM pixel data: {exc}"
+            ) from exc
         pixels = sitk.GetArrayViewFromImage(image)
         if pixels.size != h.rows * h.columns:
-            raise BadInputError(
-                f"slice {index} has {pixels.size} pixels, expected {h.rows}x{h.columns}"
+            raise RejectedUpload(
+                UploadReason.UNREADABLE_FILE,
+                f"slice {index} has {pixels.size} pixels, expected {h.rows}x{h.columns}",
             )
         out[index] = np.clip(np.rint(pixels.reshape(h.rows, h.columns)), INT16_MIN, INT16_MAX)
     return out

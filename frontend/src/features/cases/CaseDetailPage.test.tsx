@@ -1,6 +1,6 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { http as mock, HttpResponse } from 'msw';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PredictionDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import i18n from '@/i18n';
@@ -58,40 +58,91 @@ describe('AI note on the case page', () => {
   });
 });
 
+/**
+ * jsdom does no layout: the width of the table and of its box are stubbed, and the observer the
+ * page uses to follow a resize is replaced by one the test can fire.
+ */
+const boxes = { content: 500, box: 300 };
+const observers: Array<() => void> = [];
+
 describe('AI history on the case page', () => {
+  beforeEach(() => {
+    boxes.content = 500;
+    boxes.box = 300;
+    observers.length = 0;
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => boxes.content);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => boxes.box);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          observers.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const resize = (content: number) =>
+    act(() => {
+      boxes.content = content;
+      for (const callback of observers) callback();
+    });
+
   it('scrolls sideways inside a focusable region instead of widening the page', async () => {
     renderCase([donePrediction], false);
 
     const region = await screen.findByRole('region', { name: 'AI analysis history' });
-    expect(region).toHaveAttribute('tabindex', '0');
+    await waitFor(() => expect(region).toHaveAttribute('tabindex', '0'));
     expect(region).toHaveClass('study-jobs');
     expect(within(region).getByRole('table')).toBeInTheDocument();
   });
 
-  it('is not a tab stop on a wide screen', async () => {
-    const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
-    Object.defineProperty(window, 'matchMedia', {
-      writable: true,
-      configurable: true,
-      value: (query: string) => ({
-        matches: true,
-        media: query,
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
-        addListener: () => undefined,
-        removeListener: () => undefined,
-      }),
-    });
-    try {
-      renderCase([donePrediction], false);
+  it('writes the run time of a job in minutes and seconds, not in milliseconds', async () => {
+    renderCase([{ ...donePrediction, inferenceMs: 119_591 }], false);
 
-      const region = await screen.findByRole('region', { name: 'AI analysis history' });
-      expect(region).not.toHaveAttribute('tabindex');
-    } finally {
-      if (original) Object.defineProperty(window, 'matchMedia', original);
-    }
+    const region = await screen.findByRole('region', { name: 'AI analysis history' });
+    expect(await within(region).findByText('2 min')).toBeInTheDocument();
+    expect(within(region).queryByText(/ms$/)).not.toBeInTheDocument();
+  });
+
+  it('is not a tab stop where the table fits its box', async () => {
+    boxes.content = 300;
+    renderCase([donePrediction], false);
+
+    const region = await screen.findByRole('region', { name: 'AI analysis history' });
+    await within(region).findByRole('table');
+    expect(region).not.toHaveAttribute('tabindex');
+  });
+
+  it('becomes a tab stop when the table grows past its box, and stops being one when it fits', async () => {
+    boxes.content = 300;
+    renderCase([donePrediction], false);
+    const region = await screen.findByRole('region', { name: 'AI analysis history' });
+    await within(region).findByRole('table');
+    expect(region).not.toHaveAttribute('tabindex');
+
+    resize(480);
+    await waitFor(() => expect(region).toHaveAttribute('tabindex', '0'));
+
+    resize(300);
+    await waitFor(() => expect(region).not.toHaveAttribute('tabindex'));
   });
 });
+
+/** The element that holds exactly `text`: the cell, or the focusable span inside it. */
+const holding = (text: string) =>
+  screen.findByText((_, el) =>
+    el
+      ? el.textContent === text && !Array.from(el.children).some((c) => c.textContent === text)
+      : false,
+  );
 
 describe('top finding on the case page', () => {
   afterEach(async () => {
@@ -101,26 +152,38 @@ describe('top finding on the case page', () => {
   it('shows the top finding with its score', async () => {
     renderCase([donePrediction], false);
 
-    expect(await screen.findByText('Cardiomegaly · score 0.87')).toBeInTheDocument();
+    expect(await holding('Cardiomegaly · score 0.87')).toBeInTheDocument();
     await act(() => i18n.changeLanguage('vi'));
-    expect(await screen.findByText('Bóng tim to · điểm 0,87')).toBeInTheDocument();
+    expect(await holding('Bóng tim to · điểm 0,87')).toBeInTheDocument();
   });
 
   it('opens the model label from the top finding, on keyboard focus too', async () => {
     renderCase([donePrediction], false);
     await act(() => i18n.changeLanguage('vi'));
 
-    const cell = await screen.findByText('Bóng tim to · điểm 0,87');
+    const cell = await holding('Bóng tim to · điểm 0,87');
     expect(cell.closest('td')).toHaveClass('jobs__top-col');
     expect(cell).toHaveAttribute('tabindex', '0');
     act(() => cell.focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Tên trong mô hình: Cardiomegaly');
   });
 
+  it('keeps the score with its word, so a line breaks between the name and the score', async () => {
+    renderCase([donePrediction], false);
+    await screen.findByText(/Cardiomegaly/);
+    const unit = () => document.querySelector('td.jobs__top-col .keep-together');
+
+    expect(unit()).toHaveTextContent(/^score 0\.87$/);
+    await act(() => i18n.changeLanguage('ja'));
+    await waitFor(() => expect(unit()).toHaveTextContent(/^スコア 0\.87$/));
+    // The cell reads the same as before: the unit adds no text.
+    expect(unit()?.closest('td')?.textContent).toMatch(/ · スコア 0\.87$/);
+  });
+
   it('gives the English top finding no model line and no tab stop', async () => {
     renderCase([donePrediction], false);
 
-    expect(await screen.findByText('Cardiomegaly · score 0.87')).not.toHaveAttribute('tabindex');
+    expect(await holding('Cardiomegaly · score 0.87')).not.toHaveAttribute('tabindex');
   });
 });
 

@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
+import i18n from '@/i18n';
 import { queryKeys } from '@/api/queryKeys';
 import type {
   CreateFindingRequest,
@@ -23,10 +24,17 @@ import {
   technician,
   tokens,
 } from '@/test/fixtures';
-import { createTestQueryClient, renderWithProviders } from '@/test/render';
+import { createTestQueryClient, currentQueryClient, renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
 import type { SelectedAnnotation } from './ManualFindings';
 import { findModal } from '@/test/modal';
+import {
+  changeUser,
+  held,
+  recordRequests,
+  releaseAfterChange,
+  renewTokens,
+} from '@/test/userChange';
 
 const SERIES_ID = study.series[0]?.id ?? '';
 
@@ -185,6 +193,68 @@ describe('finding review', () => {
     ).toBeInTheDocument();
     expect(status('f1')).toHaveTextContent('Unreviewed');
     await waitFor(() => expect(calls.prediction).toBeGreaterThan(before));
+  });
+
+  it('says nothing and writes nothing for a refused review that is answered after the user changed', async () => {
+    const user = userEvent.setup();
+    serve();
+    const response = held();
+    server.use(
+      mock.patch(`${API}/findings/f1/review`, async () => {
+        await response.gate;
+        return HttpResponse.json(
+          { status: 409, title: 'Conflict', detail: 'Version mismatch' },
+          { status: 409 },
+        );
+      }),
+    );
+    const rec = recordRequests();
+    renderPanel();
+    await screen.findByText('0 of 3 reviewed');
+    await user.click(screen.getByRole('button', { name: 'Reject Cardiomegaly' }));
+    await waitFor(() => expect(status('f1')).toHaveTextContent('Rejected'));
+
+    changeUser();
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    expect(
+      screen.queryByText(
+        'This finding was changed by someone else; the latest version has been reloaded.',
+      ),
+    ).not.toBeInTheDocument();
+    expect(
+      currentQueryClient().getQueryData<FindingDto[]>(queryKeys.studies.findings(study.id)) ?? [],
+    ).toEqual([]);
+  });
+
+  it('still warns about a refused review when the same user gets new tokens meanwhile', async () => {
+    const user = userEvent.setup();
+    serve();
+    const response = held();
+    server.use(
+      mock.patch(`${API}/findings/f1/review`, async () => {
+        await response.gate;
+        return HttpResponse.json(
+          { status: 409, title: 'Conflict', detail: 'Version mismatch' },
+          { status: 409 },
+        );
+      }),
+    );
+    renderPanel();
+    await screen.findByText('0 of 3 reviewed');
+    await user.click(screen.getByRole('button', { name: 'Reject Cardiomegaly' }));
+    await waitFor(() => expect(status('f1')).toHaveTextContent('Rejected'));
+
+    renewTokens(doctor);
+    response.release();
+
+    expect(
+      await screen.findByText(
+        'This finding was changed by someone else; the latest version has been reloaded.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('edits the label with a note through the dialog; the label is required', async () => {
@@ -360,6 +430,78 @@ describe('manual findings', () => {
     const section = screen.getByTestId('manual-findings');
     expect(await within(section).findByText('Rib fracture')).toBeInTheDocument();
     expect(within(section).getByText(doctor.fullName)).toBeInTheDocument();
+  });
+
+  it('does not list a finding that was added by the user who has gone', async () => {
+    const user = userEvent.setup();
+    serve();
+    const response = held();
+    server.use(
+      mock.post(`${API}/studies/${study.id}/findings`, async () => {
+        await response.gate;
+        return HttpResponse.json(
+          aiFinding({
+            id: 'm1',
+            label: 'Rib fracture',
+            confidence: null,
+            source: 'MANUAL',
+            reviewStatus: 'ACCEPTED',
+          }),
+          { status: 201 },
+        );
+      }),
+    );
+    const rec = recordRequests();
+    renderPanel();
+    await user.click(await screen.findByRole('button', { name: /Add finding/ }));
+    const dialog = await findModal('Add a finding');
+    await user.type(within(dialog).getByLabelText('Label'), 'Rib fracture');
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'POST')).toBe(true));
+
+    changeUser();
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    const listed = currentQueryClient().getQueryData<FindingDto[]>(
+      queryKeys.studies.findings(study.id),
+    );
+    expect((listed ?? []).map((f) => f.id)).not.toContain('m1');
+    expect(screen.queryByText('Rib fracture')).not.toBeInTheDocument();
+  });
+
+  it('says the finding is in a signed report when its deletion is refused', async () => {
+    const user = userEvent.setup();
+    const mine = aiFinding({
+      id: 'm1',
+      label: 'Mine',
+      source: 'MANUAL',
+      reviewStatus: 'ACCEPTED',
+      review: {
+        status: 'ACCEPTED',
+        label: null,
+        note: null,
+        reviewedBy: { id: doctor.id, fullName: doctor.fullName },
+        reviewedAt: '2026-11-25T09:00:00Z',
+      },
+    });
+    serve(donePrediction, [mine]);
+    server.use(
+      mock.delete(`${API}/findings/:id`, () =>
+        HttpResponse.json(
+          { status: 409, title: 'Conflict', detail: 'The finding is part of a final report' },
+          { status: 409 },
+        ),
+      ),
+    );
+    renderPanel();
+
+    const section = await screen.findByTestId('manual-findings');
+    await user.click(await within(section).findByRole('button', { name: 'Delete Mine' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByText(i18n.t('review.inSignedReport'))).toBeInTheDocument();
   });
 
   it('deletes only its own manual findings', async () => {

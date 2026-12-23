@@ -26,6 +26,12 @@ const DIAGNOSIS_SENTENCES: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
+/**
+ * The Korean messages that may use the most formal command ending (-십시오, 주십시오): the long
+ * safety sentence only. Every other instruction uses -세요 or -해 주세요.
+ */
+const FORMAL_COMMAND_KEYS: readonly string[] = ['about.footer'];
+
 const SENTENCE_ENDS: Readonly<Record<string, RegExp>> = { ja: /[。！？\n]/, ko: /[.!?\n]/ };
 const DIAGNOSIS_WORD: Readonly<Record<string, string>> = { ja: '診断', ko: '진단' };
 
@@ -45,6 +51,20 @@ describe('safety texts', () => {
       }
     });
   }
+
+  it('uses the formal command ending in Korean only where it was agreed', () => {
+    expect(FORMAL_COMMAND_KEYS.length).toBeGreaterThan(0);
+    const formal = flatten(BUNDLES.ko)
+      .filter(([, text]) => text.includes('십시오'))
+      .map(([key]) => key);
+    expect(formal.length).toBeGreaterThan(0);
+    expect(formal.sort()).toEqual([...FORMAL_COMMAND_KEYS].sort());
+  });
+
+  it('keeps every formal command in a safety text', () => {
+    const safetyKeys = SAFETY_TEXTS.map((entry) => entry.key);
+    expect(FORMAL_COMMAND_KEYS.filter((key) => !safetyKeys.includes(key))).toEqual([]);
+  });
 
   for (const [language, expected] of Object.entries(DIAGNOSIS_SENTENCES)) {
     it(`say the word for diagnosis in ${language} only in the sentences that were reviewed`, () => {

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { selectIsAuthenticated, selectPasswordChangeRequired, useAuthStore } from './authStore';
+import { lastUserId } from './lastUser';
 import { CHANGE_PASSWORD_PATH } from './redirects';
 
 /**
@@ -11,13 +12,17 @@ import { CHANGE_PASSWORD_PATH } from './redirects';
 export function RequireAuth({ children }: { children: ReactNode }) {
   const isAuthenticated = useAuthStore(selectIsAuthenticated);
   const mustChangePassword = useAuthStore(selectPasswordChangeRequired);
+  const userId = useAuthStore((s) => s.user?.id ?? null);
   const location = useLocation();
   const from = location.pathname + location.search;
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace state={{ from }} />;
+    // Whose page it was: only that user returns to it. A link opened before anyone signed in
+    // names nobody.
+    const owner = lastUserId();
+    return <Navigate to="/login" replace state={owner ? { from, user: owner } : { from }} />;
   }
   if (mustChangePassword && location.pathname !== CHANGE_PASSWORD_PATH) {
-    return <Navigate to={CHANGE_PASSWORD_PATH} replace state={{ from }} />;
+    return <Navigate to={CHANGE_PASSWORD_PATH} replace state={{ from, user: userId }} />;
   }
   return children;
 }

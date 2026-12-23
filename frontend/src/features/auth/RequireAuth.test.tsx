@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { useEffect } from 'react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { http as mock, HttpResponse } from 'msw';
 import { Outlet, createMemoryRouter, RouterProvider } from 'react-router';
 import type { ReactElement } from 'react';
@@ -7,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { AppProviders } from '@/app/AppProviders';
 import { patientsApi } from '@/api/endpoints';
 import { doctor, tokens } from '@/test/fixtures';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { createTestQueryClient, LocationProbe } from '@/test/render';
 import { API, server } from '@/test/server';
 import { useAuthStore } from './authStore';
@@ -21,7 +23,20 @@ function CasesProbe() {
   return <div>{cases.isError ? 'cases failed' : 'cases page'}</div>;
 }
 
-function renderAt(path: string, login: ReactElement = <LocationProbe />) {
+/** A page that shows every failure of its list as a toast. */
+function ToastingProbe() {
+  const showProblem = useProblemToast();
+  useEffect(() => {
+    patientsApi.list({ q: '', page: 0, size: 10 }).catch(showProblem);
+  }, [showProblem]);
+  return <div>cases page</div>;
+}
+
+function renderAt(
+  path: string,
+  login: ReactElement = <LocationProbe />,
+  cases: ReactElement = <CasesProbe />,
+) {
   const router = createMemoryRouter(
     [
       { path: '/login', element: login },
@@ -33,7 +48,7 @@ function renderAt(path: string, login: ReactElement = <LocationProbe />) {
           </RequireAuth>
         ),
         children: [
-          { path: 'cases', element: <CasesProbe /> },
+          { path: 'cases', element: cases },
           { path: '*', element: <LocationProbe /> },
         ],
       },
@@ -62,6 +77,19 @@ describe('RequireAuth', () => {
     expect(router.state.location.state).toEqual({ from: '/admin/users?status=LOCKED' });
   });
 
+  it('names the user whose session the server ended, so that only they return to the page', async () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+    const router = renderAt('/cases/c1');
+    await screen.findByTestId('location');
+
+    act(() => {
+      useAuthStore.getState().expire({ refreshToken: 'ref', userId: doctor.id });
+    });
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(router.state.location.state).toEqual({ from: '/cases/c1', user: doctor.id });
+  });
+
   it.each(['/dashboard', '/cases', '/admin/users', '/studies/x/report'])(
     'keeps a user who must change their password on the password page (%s)',
     (path) => {
@@ -70,7 +98,7 @@ describe('RequireAuth', () => {
         .setSession(tokens('acc', 'ref', { ...doctor, passwordChangeRequired: true }));
       const router = renderAt(path);
       expect(router.state.location.pathname).toBe('/account/password');
-      expect(router.state.location.state).toEqual({ from: path });
+      expect(router.state.location.state).toEqual({ from: path, user: doctor.id });
     },
   );
 
@@ -95,7 +123,7 @@ describe('RequireAuth', () => {
     const router = renderAt('/cases');
 
     expect(await screen.findByTestId('location')).toHaveTextContent('/account/password');
-    expect(router.state.location.state).toEqual({ from: '/cases' });
+    expect(router.state.location.state).toEqual({ from: '/cases', user: doctor.id });
     expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
   });
 
@@ -144,9 +172,36 @@ describe('RequireAuth', () => {
       ),
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/login');
-    expect(router.state.location.state).toEqual({ from: '/cases' });
+    expect(router.state.location.state).toEqual({ from: '/cases', user: doctor.id });
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     expect(refreshCalls).toBe(0);
     expect(useAuthStore.getState().refreshToken).toBeNull();
+  });
+
+  it('shows no toast for the request that met the ended session, and the sign-in page says why', async () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    server.use(
+      mock.get(`${API}/patients`, () =>
+        HttpResponse.json(
+          {
+            type: 'https://medimg.example/problems/session-revoked',
+            title: 'Unauthorized',
+            status: 401,
+            detail: 'The session is no longer valid, please log in again',
+          },
+          { status: 401 },
+        ),
+      ),
+    );
+    const router = renderAt('/cases', <LoginPage />, <ToastingProbe />);
+
+    expect(
+      await screen.findByText(
+        'Your session was ended. Sign in again; if that fails, contact an administrator.',
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.querySelector('.ant-message-notice')).toBeNull();
   });
 });

@@ -16,7 +16,7 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 
-from worker.errors import BadInputError
+from worker.errors import RejectedUpload, UploadReason
 
 GZIP_MAGIC = b"\x1f\x8b"
 MAX_VOXELS = 300_000_000
@@ -37,9 +37,11 @@ def _load_header(path: Path) -> nib.Nifti1Image:
     try:
         img = nib.load(path)
     except Exception as exc:
-        raise BadInputError(f"not a readable NIfTI file: {exc}") from exc
+        raise RejectedUpload(
+            UploadReason.UNREADABLE_FILE, f"not a readable NIfTI file: {exc}"
+        ) from exc
     if not isinstance(img, nib.Nifti1Image | nib.Nifti2Image):
-        raise BadInputError("not a NIfTI-1 or NIfTI-2 file")
+        raise RejectedUpload(UploadReason.UNREADABLE_FILE, "not a NIfTI-1 or NIfTI-2 file")
     return img
 
 
@@ -47,16 +49,23 @@ def _check_shape(shape: tuple[int, ...], max_voxels: int) -> tuple[int, int, int
     if len(shape) == 4 and shape[3] == 1:
         shape = shape[:3]
     if len(shape) != 3:
-        raise BadInputError(
-            f"NIfTI must be 3D (or 4D with a single volume), got shape {tuple(shape)}"
+        raise RejectedUpload(
+            UploadReason.UNSUPPORTED_SCAN,
+            f"NIfTI must be 3D (or 4D with a single volume), got shape {tuple(shape)}",
         )
     if shape[2] < MIN_SLICES:
-        raise BadInputError(f"the volume has {shape[2]} slices; at least {MIN_SLICES} are needed")
+        raise RejectedUpload(
+            UploadReason.TOO_FEW_SLICES,
+            f"the volume has {shape[2]} slices; at least {MIN_SLICES} are needed",
+            slices=int(shape[2]),
+            minSlices=MIN_SLICES,
+        )
     voxels = int(np.prod(shape, dtype=np.int64))
     if voxels > max_voxels:
-        raise BadInputError(
+        raise RejectedUpload(
+            UploadReason.SCAN_TOO_LARGE,
             f"the volume has {voxels / 1e6:.0f} million voxels; at most "
-            f"{max_voxels / 1e6:.0f} million are accepted"
+            f"{max_voxels / 1e6:.0f} million are accepted",
         )
     return shape[0], shape[1], shape[2]
 
@@ -72,9 +81,9 @@ def _inflate(src: Path, dest: Path, limit: int) -> None:
                 fout.write(block)
                 remaining -= len(block)
     except (OSError, EOFError, zlib.error) as exc:
-        raise BadInputError(f"corrupt gzip stream: {exc}") from exc
+        raise RejectedUpload(UploadReason.UNREADABLE_FILE, f"corrupt gzip stream: {exc}") from exc
     if remaining > 0:
-        raise BadInputError("the NIfTI file is truncated")
+        raise RejectedUpload(UploadReason.UNREADABLE_FILE, "the NIfTI file is truncated")
 
 
 def load_nifti(path: Path, workdir: Path, max_voxels: int = MAX_VOXELS) -> RawVolume:
@@ -87,7 +96,7 @@ def load_nifti(path: Path, workdir: Path, max_voxels: int = MAX_VOXELS) -> RawVo
     shape = _check_shape(header_img.shape, max_voxels)
     dtype = header_img.get_data_dtype()
     if dtype.kind not in "iuf" or dtype.fields is not None:
-        raise BadInputError(f"unsupported NIfTI data type {dtype}")
+        raise RejectedUpload(UploadReason.UNREADABLE_FILE, f"unsupported NIfTI data type {dtype}")
 
     if compressed:
         plain = workdir / "upload.nii"
@@ -106,7 +115,9 @@ def load_nifti(path: Path, workdir: Path, max_voxels: int = MAX_VOXELS) -> RawVo
             slab = np.nan_to_num(slab.astype(np.float32, copy=False), nan=0.0)
             out[:, :, z0:z1] = np.clip(np.rint(slab), INT16_MIN, INT16_MAX)
     except (OSError, ValueError, EOFError) as exc:
-        raise BadInputError(f"cannot read the NIfTI voxel data: {exc}") from exc
+        raise RejectedUpload(
+            UploadReason.UNREADABLE_FILE, f"cannot read the NIfTI voxel data: {exc}"
+        ) from exc
 
     affine = header_img.affine
     if (
@@ -114,7 +125,9 @@ def load_nifti(path: Path, workdir: Path, max_voxels: int = MAX_VOXELS) -> RawVo
         or not np.all(np.isfinite(affine))
         or abs(np.linalg.det(affine[:3, :3])) < 1e-9
     ):
-        raise BadInputError("the NIfTI file has no valid voxel-to-world affine")
+        raise RejectedUpload(
+            UploadReason.UNREADABLE_FILE, "the NIfTI file has no valid voxel-to-world affine"
+        )
     return RawVolume(
         data=out, ras_affine=np.asarray(affine, dtype=np.float64), source_slices=shape[2]
     )

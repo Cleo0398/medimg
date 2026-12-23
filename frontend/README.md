@@ -12,7 +12,7 @@ documented by core-service's OpenAPI spec (Swagger UI at `/swagger-ui.html`); th
 live in `src/api/types.ts`.
 
 Stack: React 19, Vite 8, TypeScript 6 (strict), Ant Design 6, TanStack Query 5, Zustand 5,
-Axios, React Router 8, react-i18next (Vietnamese default, English), `@microsoft/fetch-event-source`
+Axios, React Router 8, react-i18next (Vietnamese by default; English, Japanese and Korean), `@microsoft/fetch-event-source`
 for SSE, Cornerstone3D 5.19 (`core`, `tools`, `nifti-volume-loader`) for MPR, three.js 0.187 with
 react-three-fiber 9 and drei 10 for 3D, Recharts 3.11 for the dashboard charts (lazy), dayjs for
 date ranges. Tests: Vitest, React Testing Library, MSW; Playwright for

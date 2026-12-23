@@ -16,6 +16,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import com.medimg.imaging.domain.UploadFailureReason;
 import com.medimg.imaging.domain.UploadSession;
 import com.medimg.imaging.infrastructure.UploadSessionRepository;
 import com.medimg.workers.application.PauseState;
@@ -81,6 +82,17 @@ class StaleUploadSweeperTest {
 
         verify(upload).markFailed(any(), any());
         verify(dispatcher, never()).discardPending(any());
+    }
+
+    @Test
+    void anUploadThatDidNotFinishFailsWithoutAReason() {
+        UploadSession upload = upload(true, UploadSession.Status.PROCESSING, Duration.ofMinutes(40));
+        pauseState(false, null);
+
+        sweeper.failStaleUploads();
+
+        verify(upload).markFailed(any(), any());
+        verify(upload, never()).markFailed(any(), any(UploadFailureReason.class), any(), any());
     }
 
     private void pauseState(boolean paused, Instant resumedAt) {

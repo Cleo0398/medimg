@@ -166,3 +166,61 @@ test('a refresh whose reply never arrives is recovered by the next one', async (
     });
   }).toPass({ timeout: 30_000 });
 });
+
+test('two refreshes in a row that get no reply still leave the user signed in', async ({
+  page: tabA,
+}) => {
+  await signInToDashboard(tabA, 'doctor');
+  await tabA.goto('/cases');
+  await expect(tabA.getByRole('heading', { name: 'Cases', exact: true })).toBeVisible();
+  const tabB = await openSecondTab(tabA, '/cases');
+  await expect(tabB.getByRole('heading', { name: 'Cases', exact: true })).toBeVisible();
+
+  // The first refresh reaches the server, which rotates the token, and its reply is thrown away.
+  // The second never leaves the browser, so the server has to recover the session from the list of
+  // secrets that the third carries.
+  type RefreshBody = { recoverySecrets?: string[] };
+  const bodies: RefreshBody[] = [];
+  await tabA.route('**/api/v1/auth/refresh', async (route) => {
+    const send = bodies.push(route.request().postDataJSON() as RefreshBody);
+    if (send === 1) await route.fetch();
+    if (send <= 2) return route.abort();
+    return route.continue();
+  });
+
+  // One reload: the page's own retry makes the third send once the gap after the second has
+  // passed. Retries pause in a hidden page.
+  await tabA.bringToFront();
+  const list = tabA.waitForResponse((r) => PATIENTS.test(r.url()) && r.status() === 200, {
+    timeout: 30_000,
+  });
+  await tabA.reload();
+  await list;
+  await expect(tabA.getByRole('heading', { name: 'Cases', exact: true })).toBeVisible();
+  expect(tabA.url()).not.toContain('/login');
+
+  // The recovering send is the third. It proves itself with the secrets of both sends before it.
+  expect(bodies).toHaveLength(3);
+  expect(bodies[0]?.recoverySecrets).toBeUndefined();
+  expect(bodies[1]?.recoverySecrets).toHaveLength(1);
+  expect(bodies[2]?.recoverySecrets).toHaveLength(2);
+
+  // The other tab still has its session: its next refresh uses the token tab A stored.
+  let refused = false;
+  await tabB.route(PATIENTS, (route) => {
+    if (refused) return route.continue();
+    refused = true;
+    return route.fulfill({
+      status: 401,
+      contentType: 'application/problem+json',
+      body: JSON.stringify({ title: 'Unauthorized', status: 401, detail: 'Token expired' }),
+    });
+  });
+  const refreshedB = tabB.waitForResponse((r) => r.url().includes('/api/v1/auth/refresh'));
+  const listB = tabB.waitForResponse((r) => PATIENTS.test(r.url()) && r.status() === 200);
+  await tabB.getByPlaceholder('Search by case code or note').fill('a');
+  await tabB.getByPlaceholder('Search by case code or note').press('Enter');
+  expect((await refreshedB).status()).toBe(200);
+  await listB;
+  expect(tabB.url()).not.toContain('/login');
+});

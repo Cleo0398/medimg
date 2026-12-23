@@ -4,7 +4,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -17,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.medimg.imaging.application.FileTypeDetector.FileType;
 import com.medimg.imaging.application.ImagingDtos.CompletedFile;
+import com.medimg.imaging.application.ImagingDtos.ErrorReason;
 import com.medimg.imaging.application.ImagingDtos.FileSpec;
 import com.medimg.imaging.application.ImagingDtos.InitUpload;
 import com.medimg.imaging.application.ImagingDtos.InitUploadResponse;
@@ -24,6 +27,7 @@ import com.medimg.imaging.application.ImagingDtos.MultipartUpload;
 import com.medimg.imaging.application.ImagingDtos.PartUrl;
 import com.medimg.imaging.application.ImagingDtos.PresignedFile;
 import com.medimg.imaging.application.ImagingDtos.UploadDto;
+import com.medimg.imaging.domain.UploadFailureReason;
 import com.medimg.imaging.domain.UploadFile;
 import com.medimg.imaging.domain.UploadSession;
 import com.medimg.imaging.infrastructure.UploadSessionRepository;
@@ -52,6 +56,7 @@ public class UploadService {
 
     private static final Logger log = LoggerFactory.getLogger(UploadService.class);
 
+    static final String EMPTY_ZIP = "The ZIP archive is empty";
     static final String PARTS_REJECTED = "The storage rejected the uploaded parts, please upload the file again";
 
     /** Fired after the complete() transaction of a 2D image commits; {@link UploadProcessor} picks it up. */
@@ -152,8 +157,11 @@ public class UploadService {
         requireStored(file);
         FileType detected = FileTypeDetector.detect(storage.getFirstBytes(file.getStorageKey(), FileTypeDetector.HEAD_BYTES));
         UploadKind kind = UploadKind.of(file.getName(), file.getContentType()).orElseThrow();
-        if (!kind.matches(detected)) {
-            session.markFailed(kind.mismatchMessage(), now);
+        if (kind == UploadKind.ZIP && detected == FileType.EMPTY_ZIP) {
+            session.markFailed(EMPTY_ZIP, UploadFailureReason.NO_IMAGES, Map.of(), now);
+            rawUploads.deleteAfterCommit(file.getStorageKey());
+        } else if (!kind.matches(detected)) {
+            session.markFailed(kind.mismatchMessage(), UploadFailureReason.WRONG_CONTENT, Map.of(), now);
             rawUploads.deleteAfterCommit(file.getStorageKey());
         } else if (kind.ingestInput().isPresent()) {
             session.markUploadedForIngest(kind.ingestInput().get(), now);
@@ -233,7 +241,22 @@ public class UploadService {
 
     static UploadDto toDto(UploadSession s) {
         return new UploadDto(s.getId(), s.getStatus().name(), s.getProgress(),
-                s.getInputType() == null ? null : s.getInputType().name(), s.getError(), s.getStudyId());
+                s.getInputType() == null ? null : s.getInputType().name(), s.getError(), errorReason(s), s.getStudyId());
+    }
+
+    /** The stored reason, if this version knows its code and the row holds every number the code names. */
+    private static ErrorReason errorReason(UploadSession s) {
+        return s.failureReason().map(reason -> {
+            Map<String, Long> stored = s.failureNumbers();
+            Map<String, Long> numbers = new LinkedHashMap<>();
+            for (String name : reason.numbers()) {
+                if (!stored.containsKey(name)) {
+                    return null;
+                }
+                numbers.put(name, stored.get(name));
+            }
+            return new ErrorReason(reason.name(), numbers);
+        }).orElse(null);
     }
 
     private static String upper(String value, String fallback) {

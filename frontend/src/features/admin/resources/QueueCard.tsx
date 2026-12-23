@@ -188,7 +188,7 @@ export function QueueCard({
         </span>
       }
     >
-      <Space size="large">
+      <Space size="large" wrap>
         <Statistic
           title={t('admin.resources.queues.waiting')}
           value={formatNumber(queue.waiting, lang)}
@@ -241,7 +241,7 @@ export function QueueCard({
         {settings.isPending ? (
           <Skeleton.Button active size="default" />
         ) : settings.isError || !current ? (
-          <Space>
+          <Space wrap>
             <Typography.Text type="danger">{t('admin.resources.pause.loadError')}</Typography.Text>
             <Button type="link" size="small" onClick={() => void settings.refetch()}>
               {t('common.retry')}

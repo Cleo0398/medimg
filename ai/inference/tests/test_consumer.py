@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 
 import pytest
@@ -9,6 +10,7 @@ from botocore.exceptions import EndpointConnectionError
 from tests.helpers import BUCKET, WORKER_ID, job_fields, png_bytes, results
 from worker import messages
 from worker.consumer import JobConsumer, sanitize_label
+from worker.errors import BadInputError, RejectedUpload, UploadReason
 from worker.messages import CONSUMER_GROUP
 from worker.pipelines.imaging import decode_grayscale
 from worker.pipelines.registry import PipelineRegistry
@@ -344,3 +346,56 @@ def test_sanitize_label(label, expected):
 def test_png_helper_round_trip():
     arr, maxval = decode_grayscale(png_bytes(64, 32))
     assert arr.shape == (32, 64) and maxval == 255.0
+
+
+def test_a_rejected_input_carries_its_reason_and_logs_only_the_code(
+    redis_client, consumer, pipeline, put_input, caplog
+):
+    sentence = "cannot read image 'DOE_JOHN.png': broken data stream"
+    pipeline.error = RejectedUpload(UploadReason.UNREADABLE_FILE, sentence)
+    put_input()
+    add_job(redis_client)
+    with caplog.at_level(logging.DEBUG):
+        consumer.poll_once()
+
+    failed = results(redis_client)[-1]
+    assert (failed["type"], failed["retryable"]) == ("FAILED", "false")
+    assert failed["error"] == sentence
+    assert failed["reason"] == "UNREADABLE_FILE"
+    assert "reasonNumbers" not in failed
+    assert "UNREADABLE_FILE" in caplog.text
+    assert "DOE_JOHN" not in caplog.text
+    assert all(r.exc_info is None and r.exc_text is None for r in caplog.records)
+
+
+def test_the_numbers_of_a_rejected_input_are_sent_and_logged(
+    redis_client, consumer, pipeline, put_input, caplog
+):
+    pipeline.error = RejectedUpload(
+        UploadReason.TOO_FEW_SLICES, "the series has 5 slices", slices=5, minSlices=20
+    )
+    put_input()
+    add_job(redis_client)
+    with caplog.at_level(logging.DEBUG):
+        consumer.poll_once()
+
+    failed = results(redis_client)[-1]
+    assert json.loads(failed["reasonNumbers"]) == {"slices": 5, "minSlices": 20}
+    failure = next(r for r in caplog.records if "TOO_FEW_SLICES" in r.getMessage())
+    assert failure.reasonNumbers == {"slices": 5, "minSlices": 20}
+    assert "the series has 5 slices" not in caplog.text
+
+
+def test_an_ai_job_that_fails_has_no_reason_and_is_logged_as_before(
+    redis_client, consumer, pipeline, put_input, caplog
+):
+    pipeline.error = BadInputError("cannot decode the image")
+    put_input()
+    add_job(redis_client)
+    with caplog.at_level(logging.DEBUG):
+        consumer.poll_once()
+
+    failed = results(redis_client)[-1]
+    assert failed["error"] == "cannot decode the image"
+    assert "reason" not in failed and "reasonNumbers" not in failed
+    assert "cannot decode the image" in caplog.text

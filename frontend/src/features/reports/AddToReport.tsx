@@ -5,10 +5,12 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { reportsApi } from '@/api/endpoints';
-import { errorMessage } from '@/api/problem';
+import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import { KEY_IMAGE_CAPTION_MAX, KEY_IMAGE_MAX_COUNT, type ReportDto, type Uuid } from '@/api/types';
 import { useCan } from '@/features/auth/permissions';
+import { sameUserSignal } from '@/features/auth/sameUser';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { KeyImageTooLargeError, reloadReport, storeReport, useAddKeyImage } from './hooks';
 import { currentDraft, defaultLanguage, keyImageSlotsLeft, latestReport } from './reportModel';
 
@@ -60,6 +62,7 @@ export function AddToReportButton({
 }: AddToReportButtonProps) {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const can = useCan();
   const queryClient = useQueryClient();
   const add = useAddKeyImage();
@@ -90,20 +93,34 @@ export function AddToReportButton({
   };
 
   /** The draft to add to: the existing one, or a new one when the study has no report at all. */
-  const targetDraft = async (): Promise<ReportDto | null> => {
+  const targetDraft = async (signal: AbortSignal): Promise<ReportDto | null> => {
     const reports = await queryClient.query({
       queryKey: queryKeys.studies.reports(studyId),
       queryFn: () => reportsApi.forStudy(studyId),
       staleTime: 0,
     });
+    signal.throwIfAborted();
     const draft = currentDraft(reports);
     // The list holds summaries: read the draft itself (its key images).
-    if (draft) return reloadReport(queryClient, draft.id);
+    if (draft) {
+      const full = await reloadReport(queryClient, draft.id);
+      signal.throwIfAborted();
+      return full;
+    }
     if (latestReport(reports)) {
       void message.warning(t('reports.addImage.signed'));
       return null;
     }
-    const created = await reportsApi.create(studyId, { language: defaultLanguage(i18n.language) });
+    let created: ReportDto;
+    try {
+      created = await reportsApi.create(studyId, { language: defaultLanguage(i18n.language) });
+    } catch (e) {
+      if (signal.aborted || toAppError(e).status !== 409) throw e;
+      // Someone else was first: the capture stays, and the next press finds their report.
+      showProblem(e, { byStatus: { 409: t('reports.addImage.exists') } });
+      return null;
+    }
+    signal.throwIfAborted();
     storeReport(queryClient, created);
     void message.info(t('reports.addImage.draftCreated'));
     return created;
@@ -111,21 +128,31 @@ export function AddToReportButton({
 
   const submit = async () => {
     if (!captured) return;
+    // Every request of this chain is made for the user who clicked: once the tab holds someone
+    // else, the chain stops without a message.
+    const { signal, release } = sameUserSignal();
     try {
-      const draft = await targetDraft();
+      const draft = await targetDraft(signal);
       if (!draft) return;
       if (keyImageSlotsLeft(draft) === 0) {
         void message.warning(t('reports.addImage.full', { max: KEY_IMAGE_MAX_COUNT }));
         return;
       }
-      await add.mutateAsync({ reportId: draft.id, png: captured.png, caption: caption.trim() });
+      await add.mutateAsync({
+        reportId: draft.id,
+        png: captured.png,
+        caption: caption.trim(),
+        signal,
+      });
       setCaptured(null);
       // Plain text: messages render outside the router (the "Report" button is next to this one).
       void message.success(t('reports.addImage.done'));
     } catch (e) {
-      void message.error(
-        e instanceof KeyImageTooLargeError ? t('reports.addImage.tooLarge') : errorMessage(e),
-      );
+      if (signal.aborted) return;
+      if (e instanceof KeyImageTooLargeError) void message.error(t('reports.addImage.tooLarge'));
+      else showProblem(e);
+    } finally {
+      release();
     }
   };
 

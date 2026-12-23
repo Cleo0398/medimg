@@ -27,8 +27,9 @@ export function defaultTemplate(inputType: InputType): ReportTemplate {
   return isVolumeInput(inputType) ? 'CT' : 'CXR';
 }
 
+/** Reports come in Vietnamese and English: any other interface language gets English. */
 export function defaultLanguage(uiLanguage: string): ReportLanguage {
-  return uiLanguage === 'en' ? 'en' : 'vi';
+  return uiLanguage === 'vi' ? 'vi' : 'en';
 }
 
 /** Editable text of a draft (the language and template are chosen at creation). */

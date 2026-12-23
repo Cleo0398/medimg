@@ -57,8 +57,11 @@ export interface RefreshRequest {
   refreshToken: string;
   /** SHA-256 (lower-case hex) of the secret that a later retry of this request will send. */
   recoveryHash?: string;
-  /** The secret whose hash an earlier request for the same token carried. */
-  recoverySecret?: string;
+  /**
+   * The secrets whose hashes earlier requests for the same token carried, oldest first, at most
+   * 16. Left out when there are none.
+   */
+  recoverySecrets?: string[];
 }
 
 export interface TokenResponse {
@@ -221,10 +224,29 @@ export interface CompleteUploadRequest {
 
 export type UploadStatus = 'INIT' | 'UPLOADED' | 'PROCESSING' | 'DONE' | 'FAILED';
 
+/** Why a file was refused, for the causes a user can fix; the numbers are the ones its text needs. */
+export interface UploadErrorReason {
+  code:
+    | 'WRONG_CONTENT'
+    | 'UNREADABLE_FILE'
+    | 'ZIP_NOT_ACCEPTED'
+    | 'NO_IMAGES'
+    | 'TOO_FEW_SLICES'
+    | 'SLICES_DIFFER'
+    | 'NOT_AN_XRAY'
+    | 'UNSUPPORTED_SCAN'
+    | 'IMAGE_TOO_LARGE'
+    | 'IMAGE_TOO_SMALL'
+    | 'SCAN_TOO_LARGE';
+  numbers: Record<string, number>;
+}
+
 export interface UploadDto {
   uploadId: Uuid;
   status: UploadStatus;
   error: string | null;
+  /** Set when the failure has a text of its own in the user's language; else show `error`. */
+  errorReason?: UploadErrorReason | null;
   studyId: Uuid | null;
   /** Server-side processing progress, 0..100. */
   progress: number;

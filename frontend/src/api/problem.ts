@@ -81,11 +81,26 @@ function withoutProblem(status: number | null, detail: string): AppError {
   return { status, type: null, title: null, detail, fieldErrors: [], properties: {} };
 }
 
-/** One-line human message for toasts. */
-export function errorMessage(error: unknown, fallback?: string): string {
-  const e = toAppError(error, fallback);
-  const fields = e.fieldErrors.map((f) => (f.field ? `${f.field}: ${f.message}` : f.message));
-  return fields.length > 0 ? `${e.detail} (${fields.join('; ')})` : e.detail;
+/**
+ * Thrown when object storage refuses a file or cannot be reached. `status` is the HTTP status of
+ * the refusal, null when there was no answer. It is not a reply of this application's API, so
+ * its status must not be read as one.
+ */
+export class StorageUploadError extends Error {
+  readonly status: number | null;
+
+  constructor(status: number | null, cause?: unknown) {
+    super(status === null ? 'Storage unreachable' : `Storage refused the file (${status})`, {
+      cause,
+    });
+    this.name = 'StorageUploadError';
+    this.status = status;
+  }
+}
+
+/** True when the server answered with a ProblemDetail body (JSON with a title, detail or status). */
+export function hasProblemBody(error: unknown): boolean {
+  return isAxiosError(error) && asProblem(error.response?.data) !== null;
 }
 
 /** Last path segment of the ProblemDetail `type` the server uses when a password change is due. */

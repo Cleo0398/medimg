@@ -12,7 +12,6 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { adminUsersApi } from '@/api/endpoints';
-import { errorMessage } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import {
   ROLES,
@@ -25,6 +24,7 @@ import { useAuthStore } from '@/features/auth/authStore';
 import { ConfirmDialog } from '@/shared/components/ConfirmDialog';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { TemporaryPasswordModal, type TemporaryPassword } from './TemporaryPasswordModal';
 import { UserFormModal, type UserFormMode } from './UserFormModal';
 import { lockBlock, resetBlock } from './userRules';
@@ -91,6 +91,7 @@ function RowAction({
 export default function UsersPage() {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const queryClient = useQueryClient();
   const me = useAuthStore((s) => s.user);
   const [params, setParams] = useSearchParams();
@@ -160,7 +161,7 @@ export default function UsersPage() {
     onError: (error) => {
       // E.g. 409: another admin locked the second-to-last admin meanwhile. The list is read again.
       setPending(null);
-      void message.error(errorMessage(error, t('common.unexpectedError')));
+      showProblem(error);
       void refresh();
     },
   });
@@ -178,8 +179,10 @@ export default function UsersPage() {
       title: t('admin.users.columns.username'),
       dataIndex: 'username',
       render: (username: string, user) => (
-        <Space size={4}>
-          <Typography.Text strong>{username}</Typography.Text>
+        <Space size={4} wrap>
+          <Typography.Text strong className="user-name">
+            {username}
+          </Typography.Text>
           {user.id === me?.id && <Tag>{t('admin.users.you')}</Tag>}
         </Space>
       ),
@@ -189,8 +192,14 @@ export default function UsersPage() {
       dataIndex: 'fullName',
       render: (fullName: string, user) => (
         <div>
-          <div>{fullName}</div>
-          {user.email && <Typography.Text type="secondary">{user.email}</Typography.Text>}
+          <div>
+            <span className="user-full-name">{fullName}</span>
+          </div>
+          {user.email && (
+            <Typography.Text type="secondary" className="user-email">
+              {user.email}
+            </Typography.Text>
+          )}
         </div>
       ),
     },

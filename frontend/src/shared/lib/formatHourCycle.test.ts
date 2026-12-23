@@ -21,7 +21,7 @@ describe('formatDateTime in each language', () => {
 
   it('writes the year in full, then month, day and time, in the order each language reads', () => {
     expect(formatDateTime(afternoon, 'ja')).toBe('2026/12/11 14:05');
-    expect(formatDateTime(afternoon, 'ko')).toBe('2026. 12. 11. 14:05');
+    expect(formatDateTime(afternoon, 'ko')).toBe('2026.\u00a012.\u00a011. 14:05');
   });
 });
 

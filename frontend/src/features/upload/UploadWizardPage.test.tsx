@@ -1,10 +1,11 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InitUploadRequest, UploadDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import { RequirePermission } from '@/features/auth/RequirePermission';
+import i18n from '@/i18n';
 import { LocationProbe, renderWithProviders } from '@/test/render';
 import { ctStudy, model, patient, researcher, segModel, study, tokens } from '@/test/fixtures';
 import { API, server } from '@/test/server';
@@ -213,7 +214,8 @@ describe('UploadWizardPage', () => {
 
     expect(screen.queryByTestId('picked-file')).not.toBeInTheDocument();
     const steps = document.querySelector('.ant-steps');
-    expect(steps && within(steps as HTMLElement).queryByText('big.png')).toBeFalsy();
+    expect(steps).not.toBeNull();
+    expect(steps?.textContent ?? '').not.toContain('big.png');
   });
 
   it('stops polling after the processing timeout and offers retry / back', async () => {
@@ -271,7 +273,122 @@ describe('UploadWizardPage', () => {
 
     expect(await screen.findByText('Upload failed')).toBeInTheDocument();
     expect(screen.getByText('The server could not process the file')).toBeInTheDocument();
-    expect(screen.getByText('Image is larger than 50 megapixels')).toBeInTheDocument();
+    expect(screen.getByText('Image is larger than 50 megapixels')).toHaveAttribute('lang', 'en');
+    expect(screen.getByText(i18n.t('errors.detail'))).toBeInTheDocument();
+  });
+
+  describe('when core says why the file was refused', () => {
+    const refused = (error: string, errorReason: UploadDto['errorReason']) => ({
+      ...processing,
+      status: 'FAILED' as const,
+      error,
+      errorReason,
+    });
+
+    it('says it in the language of the page, with the English sentence below where it helps', async () => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      server.use(
+        ...uploadHandlers({
+          poll: () =>
+            refused('The ZIP file is protected by a password', {
+              code: 'ZIP_NOT_ACCEPTED',
+              numbers: {},
+            }),
+        }),
+      );
+
+      await startUpload(user);
+
+      expect(await screen.findByText('Upload failed')).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          'This ZIP file cannot be used. Make a plain ZIP with only the images: no password, no ZIP inside it.',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('The server could not process the file')).not.toBeInTheDocument();
+      expect(screen.getByText('The ZIP file is protected by a password')).toHaveAttribute(
+        'lang',
+        'en',
+      );
+    });
+
+    it('shows no sentence below for a code whose text says it all', async () => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      server.use(
+        ...uploadHandlers({
+          poll: () =>
+            refused('The ZIP file holds 8 slices, 20 are needed', {
+              code: 'TOO_FEW_SLICES',
+              numbers: { slices: 8, minSlices: 20 },
+            }),
+        }),
+      );
+
+      await startUpload(user);
+
+      expect(
+        await screen.findByText(
+          'Slices found: 8. At least 20 are needed. Upload the whole series, or one with more slices.',
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText('The ZIP file holds 8 slices, 20 are needed'),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(i18n.t('errors.detail'))).not.toBeInTheDocument();
+    });
+
+    it('offers only the choice of another file, after the text, and it leads back to the file', async () => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      server.use(
+        ...uploadHandlers({
+          poll: () => refused('x', { code: 'NO_IMAGES', numbers: {} }),
+        }),
+      );
+
+      await startUpload(user);
+
+      const choose = await screen.findByRole('button', { name: 'Choose another file' });
+      expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument();
+      const text = screen.getByText(
+        'No DICOM, PNG or JPG images were found in the file. Choose a file that has them.',
+      );
+      expect(text.compareDocumentPosition(choose) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      await user.click(choose);
+
+      await waitFor(() => expect(screen.queryByText('Upload failed')).not.toBeInTheDocument());
+      expect(fileInput()).toBeInTheDocument();
+      // The case stays chosen, and the keyboard starts at the drop zone.
+      expect(screen.getByText(patient.code)).toBeInTheDocument();
+      await waitFor(() =>
+        expect(document.activeElement?.closest('.ant-upload-drag')).toBeInTheDocument(),
+      );
+    });
+
+    it("keeps today's page for an unknown code", async () => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      server.use(
+        ...uploadHandlers({
+          poll: () =>
+            refused('Something new went wrong', {
+              code: 'SOMETHING_NEW',
+              numbers: {},
+            } as unknown as UploadDto['errorReason']),
+        }),
+      );
+
+      await startUpload(user);
+
+      expect(await screen.findByText('The server could not process the file')).toBeInTheDocument();
+      expect(screen.getByText('Something new went wrong')).toHaveAttribute('lang', 'en');
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Choose another file' })).not.toBeInTheDocument();
+    });
   });
 
   it('shows a ProblemDetail returned when completing the upload', async () => {
@@ -295,7 +412,156 @@ describe('UploadWizardPage', () => {
     await startUpload(user);
 
     expect(await screen.findByText('Upload failed')).toBeInTheDocument();
-    expect(screen.getByText('Image is larger than 50 megapixels')).toBeInTheDocument();
+    expect(screen.getByText('Image is larger than 50 megapixels')).toHaveAttribute('lang', 'en');
+  });
+
+  it('says in the language of the page when the stored file cannot be reached', async () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    const user = userEvent.setup();
+    server.use(
+      mock.put('*/medimg/uploads/u1/f1/chest.png', () => new HttpResponse(null, { status: 403 })),
+      ...uploadHandlers({ poll: () => processing }),
+    );
+
+    await startUpload(user);
+
+    expect(await screen.findByText('Upload failed')).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('errors.storage', { status: 403 }))).toBeInTheDocument();
+  });
+
+  describe('Run AI after the upload', () => {
+    const otherDoctor = {
+      id: '00000000-0000-4000-8000-0000000000d2',
+      username: 'doctor2',
+      fullName: 'Dr. Other',
+      roles: ['DOCTOR' as const],
+    };
+
+    /** The upload is done and Run AI is clicked while the server holds the study read or the run. */
+    async function runWithHold(held: 'study' | 'run' = 'study') {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const seen = {
+        studyRead: 0,
+        studyAnswered: 0,
+        runs: [] as Array<string | null>,
+        runAnswered: 0,
+      };
+      server.use(
+        ...uploadHandlers({
+          poll: () => ({
+            ...processing,
+            status: 'DONE',
+            progress: 100,
+            studyId: study.id,
+            inputType: 'IMAGE_2D',
+          }),
+        }),
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}`, async () => {
+          seen.studyRead += 1;
+          if (held === 'study') await gate;
+          seen.studyAnswered += 1;
+          return HttpResponse.json(study);
+        }),
+        mock.post(`${API}/predictions`, async ({ request }) => {
+          seen.runs.push(request.headers.get('Authorization'));
+          if (held === 'run') await gate;
+          seen.runAnswered += 1;
+          return HttpResponse.json(
+            { jobId: 'job-1', status: 'QUEUED', queuePosition: 0 },
+            { status: 202 },
+          );
+        }),
+      );
+
+      await startUpload(user);
+      const runAi = await screen.findByRole('button', { name: /Run AI/ });
+      await waitFor(() => expect(runAi).toBeEnabled());
+      await user.click(runAi);
+      await waitFor(() => expect(runAi).toHaveClass('ant-btn-loading'));
+      await waitFor(() => expect(held === 'study' ? seen.studyRead : seen.runs.length).toBe(1));
+      return { seen, release };
+    }
+
+    it('says there is no image to run on when the study has no series', async () => {
+      useAuthStore.getState().setSession(tokens('acc', 'ref'));
+      const user = userEvent.setup();
+      server.use(
+        ...uploadHandlers({
+          poll: () => ({
+            ...processing,
+            status: 'DONE',
+            progress: 100,
+            studyId: study.id,
+            inputType: 'IMAGE_2D',
+          }),
+        }),
+        mock.get(`${API}/models`, () => HttpResponse.json([model])),
+        mock.get(`${API}/studies/${study.id}`, () => HttpResponse.json({ ...study, series: [] })),
+      );
+
+      await startUpload(user);
+      const runAi = await screen.findByRole('button', { name: /Run AI/ });
+      await waitFor(() => expect(runAi).toBeEnabled());
+      await user.click(runAi);
+
+      expect(await screen.findByText(i18n.t('viewer.noSeries'))).toBeInTheDocument();
+      expect(screen.queryByText(i18n.t('common.unexpectedError'))).not.toBeInTheDocument();
+      expect(runAi).toBeEnabled();
+    });
+
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+
+    it.each([
+      [
+        'another user signs in',
+        () => useAuthStore.getState().setSession(tokens('b', 'b-ref', otherDoctor)),
+      ],
+      ['the user signs out', () => useAuthStore.getState().clear()],
+    ])(
+      'creates no run and changes no page when %s while the study is read',
+      async (_how, change) => {
+        const { seen, release } = await runWithHold();
+
+        act(change);
+        release();
+        await waitFor(() => expect(seen.studyAnswered).toBe(1));
+        await settle();
+
+        expect(seen.runs).toEqual([]);
+        expect(screen.queryByTestId('location')).not.toBeInTheDocument();
+        expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+      },
+    );
+
+    it('opens no page for the new user when the user changes while the run is created', async () => {
+      const { seen, release } = await runWithHold('run');
+
+      act(() => useAuthStore.getState().setSession(tokens('b', 'b-ref', otherDoctor)));
+      release();
+      await waitFor(() => expect(seen.runAnswered).toBe(1));
+      await settle();
+
+      expect(screen.queryByTestId('location')).not.toBeInTheDocument();
+      expect(document.querySelectorAll('.ant-message-notice')).toHaveLength(0);
+    });
+
+    it('creates the run once, and opens the study, when the same user gets new tokens', async () => {
+      const { seen, release } = await runWithHold();
+
+      act(() => useAuthStore.getState().setSession(tokens('acc-2', 'ref-2')));
+      release();
+
+      expect(await screen.findByTestId('location')).toHaveTextContent(
+        `/studies/${study.id}?job=job-1`,
+      );
+      expect(seen.runs).toEqual(['Bearer acc-2']);
+    });
   });
 
   it('is not available to a read-only researcher', () => {
@@ -584,5 +850,89 @@ describe('UploadWizardPage', () => {
         expect(state.calls).toBe(0);
       });
     });
+  });
+});
+
+/** Answers the media queries as a window `width` px wide would. */
+function stubWindowWidth(width: number) {
+  const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => {
+      const min = /\(min-width:\s*(\d+(?:\.\d+)?)px\)/.exec(query);
+      const max = /\(max-width:\s*(\d+(?:\.\d+)?)px\)/.exec(query);
+      const matches = (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
+      return {
+        matches,
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      };
+    },
+  });
+  return () => {
+    if (original) Object.defineProperty(window, 'matchMedia', original);
+  };
+}
+
+describe('the steps of the upload wizard', () => {
+  let restore: () => void = () => undefined;
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+  });
+  afterEach(() => {
+    restore();
+    restore = () => undefined;
+  });
+
+  function openWizard(code = patient.code) {
+    server.use(
+      mock.get(`${API}/patients/${patient.id}`, () => HttpResponse.json({ ...patient, code })),
+      mock.get(`${API}/patients`, () =>
+        HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 }),
+      ),
+    );
+    return renderWithProviders(<UploadWizardPage />, {
+      route: `/upload?caseId=${patient.id}`,
+      path: '/upload',
+    });
+  }
+
+  it.each([
+    [900, 'ant-steps-vertical'],
+    [1000, 'ant-steps-horizontal'],
+  ])('at %s px the steps are %s', async (width, expected) => {
+    restore = stubWindowWidth(width);
+    openWizard();
+    await screen.findByRole('button', { name: 'Next' });
+    const steps = document.querySelector('.ant-steps');
+    expect(steps).toHaveClass(expected);
+  });
+
+  it('names the case and the file in full, with the suffix apart', async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    const code = 'SAMPLE-CXR-00000045_000';
+    const name = 'chest-radiograph-posteroanterior-view-000000000000.nii.gz';
+    openWizard(code);
+    const next = screen.getByRole('button', { name: 'Next' });
+    await waitFor(() => expect(next).toBeEnabled());
+    await user.click(next);
+    await user.upload(fileInput(), new File([new Uint8Array([1, 2, 3])], name));
+    await screen.findByTestId('picked-file');
+
+    const caseText = document.querySelector<HTMLElement>('.upload-steps__code');
+    expect(caseText?.textContent).toBe(code);
+    expect(caseText).toHaveAttribute('title', code);
+    // A line may break after each hyphen, and nowhere else.
+    expect(caseText?.querySelectorAll('wbr')).toHaveLength(2);
+    expect(caseText?.innerHTML).toContain('SAMPLE-<wbr>CXR-<wbr>00000045_000');
+
+    const fileText = document.querySelector<HTMLElement>('.upload-steps__file');
+    expect(fileText?.textContent).toBe(name);
+    expect(fileText).toHaveAttribute('title', name);
+    expect(fileText?.querySelector('.upload-steps__suffix')?.textContent).toBe('.nii.gz');
   });
 });

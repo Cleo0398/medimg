@@ -3,9 +3,9 @@
  * cases (public data only) and saves seven pictures plus a short recording of the 3D view.
  *
  * Needs the stack with the samples seeded and analysed; see `playwright.tour.config.ts`.
- * The shots: 01 X-ray viewer with a heatmap, 02 CT MPR with the crosshair on the liver, 03 CT 3D
- * view, 04 signed report, 05 sample gallery, 06 admin users, 07 dashboard. The file names are the
- * contract with the job that shrinks and publishes them.
+ * The shots: 01 X-ray viewer with the mass heatmap, 02 CT MPR with the crosshair on the
+ * liver, 03 CT 3D view, 04 signed report, 05 sample gallery, 06 admin users, 07 dashboard.
+ * The file names are the contract with the job that shrinks and publishes them.
  */
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,14 +19,20 @@ import {
   upload,
   watchForErrors,
 } from '../e2e-stack/support';
-import { canvasHasContent, outDir, reviewDir, shot, tourPassword } from './shots';
+import { ja } from '../src/i18n/locales/ja';
+import { ko } from '../src/i18n/locales/ko';
+import { canvasHasContent, outDir, reviewDir, settle, shot, tourPassword } from './shots';
 
 /** Case codes made by `tools/seed_samples.py` from the sample folders. */
 const XRAY_CODE = 'SAMPLE-CXR-00000045_000'; // NIH ChestX-ray14, label "Cardiomegaly"
-const XRAY_FILE = join('cxr-00000045_000', 'xray.png');
+/** The README X-ray: NIH marked the mass with a box, and the heatmap peak falls inside it. */
+const MASS_CODE = 'SAMPLE-CXR-00018101_012'; // NIH ChestX-ray14, label "Mass"
+const MASS_FILE = join('cxr-00018101_012', 'xray.png');
 const CT_CODE = 'SAMPLE-S0011'; // TotalSegmentator, neck to pelvis
 const CT_ORGAN = /^Show liver on MPR$/i;
 const VIEWPORT = { width: 1440, height: 900 };
+/** Tall enough for the whole signed report at 1440 px wide. */
+const REPORT_WINDOW = { width: 1440, height: 1400 };
 
 /** Opens a sample case from the gallery, in its viewer on the latest finished run. */
 async function openSample(page: Page, code: string): Promise<void> {
@@ -72,13 +78,18 @@ async function waitFor3d(page: Page): Promise<void> {
     .toBe(true);
 }
 
-/** Accepts the first three AI findings of the open X-ray study. */
-async function acceptFindings(page: Page): Promise<void> {
+/**
+ * Accepts the first three AI findings of the open X-ray study, or, with `only`, the one finding
+ * whose accept button matches it.
+ */
+async function acceptFindings(page: Page, only?: RegExp): Promise<void> {
   const accepts = page.getByRole('button', { name: /^Accept / });
   await expect(accepts.first()).toBeEnabled({ timeout: 60_000 });
-  const names = (await accepts.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))))
-    .filter((name): name is string => !!name)
-    .slice(0, 3);
+  const names = (
+    await accepts.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
+  ).filter((name): name is string => !!name && (!only || only.test(name)));
+  if (only) expect(names, 'accept buttons matching the filter').toHaveLength(1);
+  names.splice(3);
   expect(names.length, 'findings to accept').toBeGreaterThan(0);
   for (const name of names) {
     await page.getByRole('button', { name, exact: true }).click();
@@ -107,15 +118,15 @@ async function signReport(page: Page): Promise<void> {
   await expect(page.getByText('Signed report, version 1')).toBeVisible({ timeout: 60_000 });
 }
 
-/** The same X-ray as a new case of the doctor's, when the app does not let a sample be reviewed. */
-async function openOwnCopyOfXray(page: Page): Promise<void> {
+/** The mass X-ray as a new case of the doctor's, when the app does not let a sample be reviewed. */
+async function openOwnCopyOfMass(page: Page): Promise<void> {
   const root = process.env.TOUR_SAMPLES;
   if (!root) throw new Error('TOUR_SAMPLES is not set: the sample X-ray cannot be uploaded');
   const caseId = await createCase(page, uniqueCode('TOUR-CXR'), 'README tour copy of a sample');
   await upload(
     page,
     caseId,
-    { name: 'xray.png', mimeType: 'image/png', buffer: readFileSync(join(root, XRAY_FILE)) },
+    { name: 'xray.png', mimeType: 'image/png', buffer: readFileSync(join(root, MASS_FILE)) },
     'Image is ready',
   );
   await page.getByRole('button', { name: 'Run AI' }).click();
@@ -161,15 +172,13 @@ test.describe.serial('README screenshot tour', () => {
     await page.setViewportSize(VIEWPORT);
   });
 
-  test('01 the X-ray viewer with a heatmap', async () => {
-    await openSample(page, XRAY_CODE);
+  test('01 the X-ray viewer with the mass heatmap', async () => {
+    await openSample(page, MASS_CODE);
     await expect(page.getByText('Done', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('viewer-loading')).toBeHidden({ timeout: 60_000 });
-    // The finding with a heatmap that the sample's label points at, else the first one with one.
-    const toggles = page.locator('button.finding-toggle');
-    const wanted = toggles.filter({ hasText: /cardiomegaly/i });
-    const toggle = (await wanted.count()) > 0 ? wanted.first() : toggles.first();
-    await expect(toggle).toBeVisible();
+    // The Mass finding: its heatmap can be checked against the box NIH marked on this image.
+    const toggle = page.locator('button.finding-toggle').filter({ hasText: /\bmass\b/i });
+    await expect(toggle).toHaveCount(1);
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
@@ -194,23 +203,42 @@ test.describe.serial('README screenshot tour', () => {
   });
 
   test('04 the signed report', async () => {
-    await openSample(page, XRAY_CODE);
+    await openSample(page, MASS_CODE);
+    // The report accepts the Mass finding only: the finding this sample's picture is about.
+    const mass = /\bmass\b/i;
     try {
-      await acceptFindings(page);
+      await acceptFindings(page, mass);
       await signReport(page);
     } catch (error) {
       // The sample belongs to the admin who seeded it; if the app refuses the doctor's review or
       // report on it, the same picture is reviewed as the doctor's own case instead.
       console.log(`review on the sample failed (${String(error)}); using an own copy`);
-      await openOwnCopyOfXray(page);
-      await acceptFindings(page);
+      await openOwnCopyOfMass(page);
+      await acceptFindings(page, mass);
       await signReport(page);
     }
-    // Top of the report only (title, status, sections): the empty "No key images" state stays out.
+    // The whole signed report, down to its impression. The clip ends 8 px into the 16 px gap below
+    // the card, so the key images card stays out.
+    await page.setViewportSize(REPORT_WINDOW);
     await page.evaluate(() => window.scrollTo(0, 0));
+    const report = page
+      .locator('.report-page__main .ant-card')
+      .filter({ has: page.getByText('Signed report, version 1') });
+    await expect(report).toHaveCount(1);
+    await settle(page);
+    const box = await report.boundingBox();
+    if (!box) throw new Error('the signed report is not on the page');
+    const height = Math.ceil(box.y + box.height + 8);
+    expect(height, 'the signed report fits the window').toBeLessThanOrEqual(REPORT_WINDOW.height);
+    const keyImages = page
+      .locator('.report-page__main .ant-card')
+      .filter({ has: page.getByText('Key images', { exact: true }) });
+    const next = await keyImages.boundingBox();
+    if (next) expect(height, 'the key images card stays out').toBeLessThanOrEqual(next.y);
     await shot(page, '04-review-report', problems, {
-      clip: { x: 0, y: 0, width: VIEWPORT.width, height: 700 },
+      clip: { x: 0, y: 0, width: REPORT_WINDOW.width, height },
     });
+    await page.setViewportSize(VIEWPORT);
   });
 
   test('07 the dashboard', async () => {
@@ -505,3 +533,73 @@ test('vi cases list with no cases at all', async ({ browser }) => {
     await context.close();
   }
 });
+
+/** The Japanese and Korean texts the review pictures need, from the files the app itself reads. */
+const CJK_REVIEW = [
+  { code: 'ja', locale: 'ja-JP', words: ja },
+  { code: 'ko', locale: 'ko-KR', words: ko },
+] as const;
+
+for (const { code, locale, words } of CJK_REVIEW) {
+  test(`${code} cases list, X-ray viewer and CT MPR`, async ({ browser }) => {
+    test.setTimeout(300_000);
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+      locale,
+      timezoneId: 'Asia/Ho_Chi_Minh',
+      colorScheme: 'light',
+      reducedMotion: 'reduce',
+    });
+    await context.addInitScript((lang) => localStorage.setItem('medimg.lang', lang), code);
+    const page = await context.newPage();
+    const problems = watchForErrors(page);
+    try {
+      reviewDir();
+      await page.goto('/login');
+      await page.getByLabel(words.auth.username, { exact: true }).fill('doctor');
+      await page.getByLabel(words.auth.password, { exact: true }).fill(tourPassword());
+      await page.getByRole('button', { name: words.auth.submit }).click();
+      await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 });
+      await expect(page.locator('html')).toHaveAttribute('lang', code);
+
+      // The cases list; the Korean one is also shot stacked, at 320.
+      await page.goto('/cases');
+      await expect(page.getByRole('link', { name: XRAY_CODE })).toBeVisible({ timeout: 30_000 });
+      await shot(page, `${code}-cases-1440`, problems, {}, reviewDir);
+      if (code === 'ko') {
+        await page.setViewportSize({ width: 320, height: 720 });
+        await page.goto('/cases');
+        await expect(page.getByRole('link', { name: XRAY_CODE })).toBeVisible({ timeout: 30_000 });
+        await shot(page, 'ko-cases-320', problems, { fullPage: true }, reviewDir);
+        await page.setViewportSize({ width: 1440, height: 900 });
+      }
+
+      // The X-ray sample with its finished run: the findings table and the AI panel.
+      await openSampleByCode(page, XRAY_CODE);
+      await expect(page.getByTestId('viewer-loading')).toBeHidden({ timeout: 60_000 });
+      await expect(page.locator('.findings__label-col .finding-label').first()).toBeVisible({
+        timeout: 60_000,
+      });
+      await shot(page, `${code}-xray-viewer-1440`, problems, {}, reviewDir);
+
+      // The CT sample in the MPR, with the crosshair on the liver.
+      await openSampleByCode(page, CT_CODE);
+      await expect(page.getByTestId('structure-controls')).toBeVisible({ timeout: 120_000 });
+      for (const view of ['axial', 'coronal', 'sagittal']) {
+        await expect(page.getByTestId(`mpr-${view}`)).toBeVisible();
+      }
+      await page
+        .getByTestId('structure-liver')
+        .locator('.structure-row__main button')
+        .last()
+        .click();
+      await expect(page.getByTestId('mpr-crosshair')).toBeVisible();
+      await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
+      await shot(page, `${code}-ct-mpr-1440`, problems, {}, reviewDir);
+      expect(problems).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}

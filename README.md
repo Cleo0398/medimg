@@ -10,9 +10,9 @@ report. Ready-made sample cases let anyone try it without data of their own.
 
 ## Screenshots
 
-![Dark chest X-ray viewer with AI findings, score bars and a heatmap over the heart](.github/assets/01-xray-viewer.png)
+![Dark chest X-ray viewer with AI findings, score bars and a heatmap over the mass NIH marked on this image](.github/assets/01-xray-viewer.png)
 
-Chest X-ray viewer: AI findings with their scores, and a Grad-CAM heatmap on the heart.
+Chest X-ray viewer: AI findings with their scores, and a Grad-CAM heatmap whose peak falls inside the box NIH marked around a mass on this image (ChestX-ray14 00018101_012).
 
 ![CT scan in axial, coronal and sagittal planes with coloured organ outlines](.github/assets/02-ct-mpr.png)
 
@@ -22,7 +22,7 @@ CT in three planes with the AI organ segmentation overlaid and organ volumes in 
 
 3D organ model: turn it, click an organ, and the MPR jumps to it.
 
-![Signed report with the accepted AI findings and a Download PDF button](.github/assets/04-review-report.png)
+![Signed report with the accepted AI finding and a Download PDF button](.github/assets/04-review-report.png)
 
 Review and report: accepted findings fill the draft; signing makes the PDF.
 
@@ -31,6 +31,12 @@ Review and report: accepted findings fill the draft; signing makes the PDF.
 Sample gallery: ready-made public cases to open without uploading anything.
 
 Images: NIH Clinical Center (ChestX-ray14) and the TotalSegmentator dataset (CC BY 4.0, Wasserthal et al., 2023), shown with MedImg's own AI results and renderings.
+
+## Languages
+
+The interface is available in Tiếng Việt (the default), English, 日本語 and 한국어, chosen from a list in the header and on the sign-in page. Reports are written in Vietnamese or English.
+
+The Japanese and Korean translations have not been reviewed by a native speaker. Corrections are welcome.
 
 ## Status
 

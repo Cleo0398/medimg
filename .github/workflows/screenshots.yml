@@ -101,6 +101,13 @@ jobs:
         timeout-minutes: 10
         working-directory: frontend
         run: npm ci && npx playwright install --with-deps chromium
+      # Japanese and Korean screens need a font of their own on the runner. Both lists are printed,
+      # and the step fails if either language has none.
+      - name: CJK fonts present
+        run: |
+          echo "ja:"; fc-list :lang=ja family
+          echo "ko:"; fc-list :lang=ko family
+          test -n "$(fc-list :lang=ja family)" && test -n "$(fc-list :lang=ko family)"
       - name: Run the tour
         timeout-minutes: 25
         working-directory: frontend
@@ -110,14 +117,16 @@ jobs:
           TOUR_SAMPLES: ${{ runner.temp }}/samples
           E2E_BASE_URL: http://localhost:8088
         run: node node_modules/@playwright/test/cli.js test --config playwright.tour.config.ts
-      # Vietnamese screens for review only; kept apart so the README set below stays exact.
+      # Screens in the other languages for review only; kept apart so the README set below stays exact.
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: review-screenshots
           path: ${{ runner.temp }}/review-shots
           retention-days: 7
           if-no-files-found: error
       - name: Make the GIF and shrink the PNGs
+        if: ${{ !cancelled() }}
         timeout-minutes: 10
         working-directory: ${{ runner.temp }}/shots
         run: |
@@ -142,6 +151,7 @@ jobs:
           pngquant --quality=80-95 --strip --skip-if-larger --ext .png --force *.png || { rc=$?; [ "$rc" -eq 98 ] || [ "$rc" -eq 99 ]; }
           rm -f 3d.webm 3d-cues.json
       - name: Check the images
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         working-directory: ${{ runner.temp }}/shots
         run: |
@@ -173,6 +183,7 @@ jobs:
           cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$fail"
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: readme-screenshots
           path: ${{ runner.temp }}/shots

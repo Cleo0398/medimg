@@ -1,20 +1,34 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
+import { useState, type ReactElement } from 'react';
 import { Outlet, createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/AppProviders';
-import { useAuthStore } from '@/features/auth/authStore';
+import { AUTH_STORAGE_KEY, setUserChangedHandler, useAuthStore } from '@/features/auth/authStore';
 import { RequireAuth } from '@/features/auth/RequireAuth';
-import { doctor, tokens } from '@/test/fixtures';
+import i18n from '@/i18n';
+import { admin, doctor, tokens } from '@/test/fixtures';
 import { createTestQueryClient, LocationProbe } from '@/test/render';
 import { API, server } from '@/test/server';
+import { changeUser, quiet, recordRequests, renewTokens } from '@/test/userChange';
 import ChangePasswordPage from './ChangePasswordPage';
 
 const NEW_PASSWORD = 'Sunrise2026x';
 
+/** The page and a button that takes it away while the app stays. */
+function PageThenAway() {
+  const [shown, setShown] = useState(true);
+  return (
+    <>
+      {shown && <ChangePasswordPage />}
+      <button onClick={() => setShown(false)}>Leave the page</button>
+    </>
+  );
+}
+
 /** The real guard around the page, as in the router: every other path shows its location. */
-function renderAt(path: string) {
+function renderAt(path: string, state?: unknown, page: ReactElement = <ChangePasswordPage />) {
   const router = createMemoryRouter(
     [
       { path: '/login', element: <div>login page</div> },
@@ -26,12 +40,12 @@ function renderAt(path: string) {
           </RequireAuth>
         ),
         children: [
-          { path: 'account/password', element: <ChangePasswordPage /> },
+          { path: 'account/password', element: page },
           { path: '*', element: <LocationProbe /> },
         ],
       },
     ],
-    { initialEntries: [path] },
+    { initialEntries: [state === undefined ? path : { pathname: path, state }] },
   );
   render(
     <AppProviders queryClient={createTestQueryClient()}>
@@ -103,6 +117,8 @@ function signIn(passwordChangeRequired: boolean) {
 }
 
 describe('ChangePasswordPage', () => {
+  afterEach(() => setUserChangedHandler(null));
+
   it('changes the password, renews the session and stays on the page', async () => {
     signIn(false);
     const bodies = passwordEndpoint();
@@ -256,7 +272,12 @@ describe('ChangePasswordPage', () => {
     const user = await fill('Demo@12345', NEW_PASSWORD);
     await user.click(screen.getByRole('button', { name: 'Change password' }));
 
-    expect(await screen.findByText('must not be a common password')).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t('errors.field'))).toBeInTheDocument();
+    expect(screen.getByText('must not be a common password')).toHaveAttribute('lang', 'en');
+    // The sentence is above the form, in the alert; the field holds only the short line.
+    const sentence = screen.getByText('must not be a common password');
+    expect(sentence.closest('.problem-alert')).not.toBeNull();
+    expect(sentence.closest('.ant-form-item')).toBeNull();
   });
 
   it('shows other failures above the form', async () => {
@@ -271,7 +292,8 @@ describe('ChangePasswordPage', () => {
     const user = await fill('Demo@12345', NEW_PASSWORD);
     await user.click(screen.getByRole('button', { name: 'Change password' }));
 
-    expect(await screen.findByText('Database down')).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t('errors.server', { status: 500 }))).toBeInTheDocument();
+    expect(screen.getByText('Database down')).toHaveAttribute('lang', 'en');
   });
 
   it('disables the form while the change is in flight (no double submit)', async () => {
@@ -372,6 +394,20 @@ describe('ChangePasswordPage', () => {
       expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(false);
     });
 
+    it.each([
+      ['the same user', doctor.id, '/cases?q=x'],
+      ['another user', 'someone-else', '/dashboard'],
+    ])('returns to the requested page only for %s', async (_who, owner, expected) => {
+      signIn(true);
+      passwordEndpoint();
+      refreshEndpoint();
+      renderAt('/account/password', { from: '/cases?q=x', user: owner });
+
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      expect(await screen.findByTestId('location')).toHaveTextContent(expected);
+    });
+
     it('lands on the dashboard when no page was requested', async () => {
       signIn(true);
       passwordEndpoint();
@@ -393,6 +429,229 @@ describe('ChangePasswordPage', () => {
       expect(await screen.findByText('The current password is not correct')).toBeInTheDocument();
       expect(router.state.location.pathname).toBe('/account/password');
       expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
+    });
+
+    it("leaves another user's stored session alone when the renewal after the change is refused", async () => {
+      const userChanged = vi.fn();
+      setUserChangedHandler(userChanged);
+      signIn(true);
+      passwordEndpoint();
+      const stored = JSON.stringify({
+        state: { refreshToken: 'T9', user: admin, pendingRefresh: null },
+        version: 1,
+      });
+      server.use(
+        mock.post(`${API}/auth/refresh`, () => {
+          localStorage.setItem(AUTH_STORAGE_KEY, stored);
+          return HttpResponse.json(
+            { status: 401, detail: 'Refresh token revoked' },
+            { status: 401 },
+          );
+        }),
+      );
+      renderAt('/account/password');
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+
+      await waitFor(() => expect(userChanged).toHaveBeenCalled());
+      expect(localStorage.getItem(AUTH_STORAGE_KEY)).toBe(stored);
+      expect(useAuthStore.getState().passwordChangedSignIn).toBe(false);
+    });
+
+    it('renews with a session another tab stored when the first renewal is refused', async () => {
+      signIn(true);
+      passwordEndpoint();
+      const sent: string[] = [];
+      server.use(
+        mock.post(`${API}/auth/refresh`, async ({ request }) => {
+          sent.push(((await request.json()) as { refreshToken: string }).refreshToken);
+          if (sent.length === 1) {
+            localStorage.setItem(
+              AUTH_STORAGE_KEY,
+              JSON.stringify({
+                state: {
+                  refreshToken: 'T9',
+                  user: { ...doctor, passwordChangeRequired: true },
+                  pendingRefresh: null,
+                },
+                version: 1,
+              }),
+            );
+            return HttpResponse.json(
+              { status: 401, detail: 'Refresh token revoked' },
+              { status: 401 },
+            );
+          }
+          return HttpResponse.json(
+            tokens('acc-2', 'ref-2', { ...doctor, passwordChangeRequired: false }),
+          );
+        }),
+      );
+      const router = renderAt('/account/password');
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+
+      expect(await screen.findByText('Password changed')).toBeInTheDocument();
+      expect(sent).toEqual(['ref', 'T9']);
+      expect(router.state.location.pathname).not.toBe('/login');
+      expect(useAuthStore.getState().passwordChangedSignIn).toBe(false);
+    });
+
+    it('changes nothing for the next user when the change is answered after the user changed', async () => {
+      signIn(true);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      passwordEndpoint(async () => {
+        await held;
+        return new HttpResponse(null, { status: 204 });
+      });
+      refreshEndpoint();
+      const rec = recordRequests();
+      const router = renderAt('/account/password');
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      await waitFor(() => expect(rec.all.some((r) => r.path.endsWith('/me/password'))).toBe(true));
+
+      changeUser({ ...admin, passwordChangeRequired: true });
+      await quiet();
+      const from = rec.all.length;
+      release();
+      await quiet();
+      rec.stop();
+
+      expect(rec.since(from)).toEqual([]);
+      expect(screen.queryByText('Password changed')).not.toBeInTheDocument();
+      expect(document.querySelector('.ant-message-notice')).toBeNull();
+      expect(router.state.location.pathname).toBe('/account/password');
+      expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
+    });
+
+    it('changes nothing for the next user when the renewal is answered after the user changed', async () => {
+      signIn(true);
+      passwordEndpoint();
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const rec = recordRequests();
+      server.use(
+        mock.post(`${API}/auth/refresh`, async () => {
+          await held;
+          return HttpResponse.json(
+            tokens('acc-2', 'ref-2', { ...doctor, passwordChangeRequired: false }),
+          );
+        }),
+      );
+      const router = renderAt('/account/password');
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      await waitFor(() => expect(rec.all.some((r) => r.path.endsWith('/auth/refresh'))).toBe(true));
+
+      changeUser({ ...admin, passwordChangeRequired: true });
+      await quiet();
+      const from = rec.all.length;
+      release();
+      await quiet();
+      rec.stop();
+
+      // The session the late renewal made for the first user is ended on the server: the only request.
+      expect(rec.since(from).map((r) => `${r.method} ${r.path}`)).toEqual([
+        'POST /api/v1/auth/logout',
+      ]);
+      expect(screen.queryByText('Password changed')).not.toBeInTheDocument();
+      expect(document.querySelector('.ant-message-notice')).toBeNull();
+      expect(router.state.location.pathname).toBe('/account/password');
+      expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
+    });
+
+    it.each([
+      ['a server error', () => new HttpResponse(null, { status: 503 })],
+      ['a network error', () => HttpResponse.error()],
+    ])(
+      'changes nothing for the next user when the renewal fails with %s after the user changed',
+      async (_how, fail) => {
+        signIn(true);
+        passwordEndpoint();
+        let release: () => void = () => undefined;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const rec = recordRequests();
+        server.use(
+          mock.post(`${API}/auth/refresh`, async () => {
+            await held;
+            return fail();
+          }),
+        );
+        const router = renderAt('/account/password');
+        const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+        await user.click(screen.getByRole('button', { name: 'Change password' }));
+        await waitFor(() =>
+          expect(rec.all.some((r) => r.path.endsWith('/auth/refresh'))).toBe(true),
+        );
+
+        changeUser({ ...admin, passwordChangeRequired: true });
+        await quiet();
+        const from = rec.all.length;
+        release();
+        await quiet();
+        rec.stop();
+
+        expect(rec.since(from)).toEqual([]);
+        expect(screen.queryByText('Password changed')).not.toBeInTheDocument();
+        expect(document.querySelector('.ant-message-notice')).toBeNull();
+        expect(router.state.location.pathname).toBe('/account/password');
+        expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
+      },
+    );
+
+    it('still renews the session when the page was left before the change was answered', async () => {
+      signIn(true);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      passwordEndpoint(async () => {
+        await held;
+        return new HttpResponse(null, { status: 204 });
+      });
+      const refreshes = refreshEndpoint();
+      renderAt('/account/password', undefined, <PageThenAway />);
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      await waitFor(() => expect(screen.getByLabelText('New password')).toBeDisabled());
+
+      await user.click(screen.getByRole('button', { name: 'Leave the page' }));
+      release();
+
+      expect(await screen.findByText('Password changed')).toBeInTheDocument();
+      expect(refreshes).toHaveLength(1);
+      expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(false);
+    });
+
+    it('goes on for the same user who gets new tokens while the change is answered', async () => {
+      signIn(true);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      passwordEndpoint(async () => {
+        await held;
+        return new HttpResponse(null, { status: 204 });
+      });
+      refreshEndpoint();
+      renderAt('/account/password');
+      const user = await fill('Temp-Pass-123', NEW_PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+      await waitFor(() => expect(screen.getByLabelText('New password')).toBeDisabled());
+
+      renewTokens({ ...doctor, passwordChangeRequired: true });
+      release();
+
+      expect(await screen.findByTestId('location')).toHaveTextContent('/dashboard');
+      expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(false);
     });
 
     it('asks to sign in again when the server ended the session with the change', async () => {

@@ -15,6 +15,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import com.medimg.identity.application.AccountAccess;
+import com.medimg.identity.application.AuthService;
+import com.medimg.identity.application.SessionsRevoked;
 import com.medimg.prediction.application.PredictionDtos.PredictionChanged;
 import com.medimg.prediction.application.PredictionDtos.PredictionDto;
 import com.medimg.prediction.domain.JobStatus;
@@ -22,7 +25,8 @@ import com.medimg.shared.web.ApiException;
 
 /**
  * Server-Sent Events for job progress. Subscribers are kept in memory, so a client only receives the
- * {@link PredictionChanged} events of the instance it is connected to (the deployment runs a single instance).
+ * {@link PredictionChanged} events of the instance it is connected to (the deployment runs a single instance);
+ * for the same reason it closes only its own streams when a user's sessions are revoked.
  */
 @Component
 public class PredictionSseHub {
@@ -32,13 +36,16 @@ public class PredictionSseHub {
     record ProgressEvent(UUID jobId, String status, int progress) {
     }
 
-    private final Map<UUID, Set<SseEmitter>> emitters = new ConcurrentHashMap<>();
+    /** The open streams of each job, each with the user who opened it. */
+    private final Map<UUID, Map<SseEmitter, UUID>> emitters = new ConcurrentHashMap<>();
     private final PredictionService predictions;
     private final PredictionProperties props;
+    private final AuthService auth;
 
-    PredictionSseHub(PredictionService predictions, PredictionProperties props) {
+    PredictionSseHub(PredictionService predictions, PredictionProperties props, AuthService auth) {
         this.predictions = predictions;
         this.props = props;
+        this.auth = auth;
     }
 
     /**
@@ -46,19 +53,27 @@ public class PredictionSseHub {
      * reaches the emitter through {@link #on}; the other order lost it, and a client that had been given a stale
      * "running" snapshot waited for ever. A terminal event completes the emitter, so a snapshot sent after it is
      * refused by the emitter and never reaches the client.
+     *
+     * <p>A stream belongs to the user who opened it and ends when that user's sessions are revoked
+     * ({@link #on(SessionsRevoked)}). The account is checked once after the stream is registered, so a lock that
+     * commits while the stream opens closes it as well: the stream is then returned closed and empty.
      */
-    public SseEmitter subscribe(UUID jobId) {
+    public SseEmitter subscribe(UUID jobId, UUID userId) {
         SseEmitter emitter = new SseEmitter(props.sseTimeout().toMillis());
-        // one atomic step: a concurrent removal of another emitter cannot drop the set this one is added to
+        // one atomic step: a concurrent removal of another emitter cannot drop the map this one is added to
         emitters.compute(jobId, (k, v) -> {
-            Set<SseEmitter> set = v == null ? ConcurrentHashMap.newKeySet() : v;
-            set.add(emitter);
-            return set;
+            Map<SseEmitter, UUID> owners = v == null ? new ConcurrentHashMap<>() : v;
+            owners.put(emitter, userId);
+            return owners;
         });
         Runnable remove = () -> forget(jobId, emitter);
         emitter.onCompletion(remove);
         emitter.onTimeout(remove);
         emitter.onError(e -> remove.run());
+        if (auth.access(userId) != AccountAccess.FULL) {
+            finish(jobId, emitter);
+            return emitter;
+        }
         PredictionDto current;
         try {
             current = predictions.get(jobId); // 404 for unknown jobs, before the stream is returned
@@ -79,16 +94,26 @@ public class PredictionSseHub {
 
     /** Number of open streams of a job; for tests. */
     int subscriberCount(UUID jobId) {
-        Set<SseEmitter> set = emitters.get(jobId);
-        return set == null ? 0 : set.size();
+        Map<SseEmitter, UUID> owners = emitters.get(jobId);
+        return owners == null ? 0 : owners.size();
+    }
+
+    @TransactionalEventListener(fallbackExecution = true)
+    void on(SessionsRevoked revoked) {
+        emitters.forEach((jobId, owners) -> owners.forEach((emitter, userId) -> {
+            if (userId.equals(revoked.userId())) {
+                finish(jobId, emitter);
+            }
+        }));
     }
 
     @TransactionalEventListener(fallbackExecution = true)
     void on(PredictionChanged change) {
-        Set<SseEmitter> set = emitters.get(change.jobId());
-        if (set == null || set.isEmpty()) {
+        Map<SseEmitter, UUID> owners = emitters.get(change.jobId());
+        if (owners == null || owners.isEmpty()) {
             return;
         }
+        Set<SseEmitter> set = owners.keySet();
         PredictionDto dto = null;
         if (JobStatus.valueOf(change.status()).isTerminal()) {
             try {
@@ -112,7 +137,7 @@ public class PredictionSseHub {
 
     @Scheduled(fixedDelayString = "${app.ai.sse-heartbeat}")
     void heartbeat() {
-        emitters.forEach((jobId, set) -> set.forEach(e -> {
+        emitters.forEach((jobId, owners) -> owners.keySet().forEach(e -> {
             try {
                 e.send(SseEmitter.event().comment("hb"));
             } catch (IOException ex) {
@@ -139,8 +164,13 @@ public class PredictionSseHub {
 
     /** Completes the stream and forgets it: Spring registers no callbacks on an emitter completed before it starts. */
     private void finish(UUID jobId, SseEmitter emitter) {
-        emitter.complete();
-        forget(jobId, emitter);
+        try {
+            emitter.complete();
+        } catch (RuntimeException e) {
+            log.debug("SSE emitter could not be completed: {}", e.getMessage());
+        } finally {
+            forget(jobId, emitter);
+        }
     }
 
     private void send(SseEmitter emitter, String name, Object data) {

@@ -21,14 +21,15 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { auditApi } from '@/api/endpoints';
-import { errorMessage } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type { AuditEntryDto, AuditOutcome, AuditQuery } from '@/api/types';
+import { sameUserSignal } from '@/features/auth/sameUser';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { bytesToGb } from '../resources/resources';
 import { checkRange, parseDay, toDay } from '@/shared/lib/dateRange';
 import { downloadBlob, formatDateTime } from '@/shared/lib/format';
 import { useAppToday } from '@/shared/lib/appToday';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import {
   AUDIT_DEFAULT_PAGE_SIZE,
   AUDIT_ENTITY_TYPES,
@@ -41,6 +42,9 @@ import {
   workerSettingsChanges,
   type SettingsChangeField,
 } from './auditFilters';
+
+/** What an export is bound to: the user who started it, and the end of that binding. */
+type ExportOwner = ReturnType<typeof sameUserSignal>;
 
 interface FilterForm {
   period: [Dayjs | null, Dayjs | null] | null;
@@ -131,6 +135,7 @@ export default function AuditPage() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   // A readable name for the actions that have one; any other shows its code.
   const actionLabel = (code: string) =>
     t(`admin.audit.actionLabels.${code}`, { defaultValue: code });
@@ -171,17 +176,23 @@ export default function AuditPage() {
     placeholderData: keepPreviousData,
   });
 
+  // The file is saved, and the result shown, only for the user who asked for it.
   const exportCsv = useMutation({
-    mutationFn: () => auditApi.exportCsv(filters),
+    mutationFn: async ({ signal }: ExportOwner) => {
+      const exported = await auditApi.exportCsv(filters);
+      signal.throwIfAborted();
+      return exported;
+    },
     onSuccess: ({ blob, fileName }) => {
       const name = fileName ?? `audit-${filters.from}-${filters.to}.csv`;
       downloadBlob(blob, name);
       void message.success(t('admin.audit.exported', { name }));
     },
-    onError: (error) =>
-      void message.error(
-        `${t('admin.audit.exportFailed')}: ${errorMessage(error, t('common.unexpectedError'))}`,
-      ),
+    onError: (error, { signal }) => {
+      if (signal.aborted) return;
+      showProblem(error, { prefix: t('admin.audit.exportFailed') });
+    },
+    onSettled: (_data, _error, { release }) => release(),
   });
 
   const apply = (values: FilterForm) => {
@@ -267,7 +278,7 @@ export default function AuditPage() {
         <Button
           icon={<DownloadOutlined aria-hidden />}
           loading={exportCsv.isPending}
-          onClick={() => exportCsv.mutate()}
+          onClick={() => exportCsv.mutate(sameUserSignal())}
         >
           {t('admin.audit.export')}
         </Button>
@@ -285,7 +296,7 @@ export default function AuditPage() {
       <Form<FilterForm>
         form={form}
         layout="inline"
-        className="admin-filters"
+        className="admin-filters stack-form"
         role="search"
         onFinish={apply}
         initialValues={formValues(filters)}

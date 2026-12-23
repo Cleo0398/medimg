@@ -1,6 +1,6 @@
 import { ArrowLeftOutlined, CloudUploadOutlined, StarFilled } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Card, Empty, Grid, Result, Skeleton, Table, Tag, Tooltip, Typography } from 'antd';
+import { Button, Card, Empty, Result, Skeleton, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -18,8 +18,24 @@ import { PausedNote } from '@/features/workers/PausedNote';
 import { PresignedThumbnail } from '@/shared/components/PresignedThumbnail';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { hasText } from '@/shared/lib/hasText';
-import { formatDateTime } from '@/shared/lib/format';
+import { formatDateTime, formatDurationMs } from '@/shared/lib/format';
+import { useScrollsSideways } from '@/shared/lib/useScrollsSideways';
 import { CaseSummary } from './CaseSummary';
+
+/**
+ * The top finding reads "name · score 0.87". The score and its word stay on one line, so a narrow
+ * column breaks between the name and the score instead of inside a word of the score.
+ */
+function TopFindingText({ text }: { text: string }) {
+  const at = text.lastIndexOf(' · ');
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at + 3)}
+      <span className="keep-together">{text.slice(at + 3)}</span>
+    </>
+  );
+}
 
 export default function CaseDetailPage() {
   const { caseId = '' } = useParams();
@@ -166,8 +182,8 @@ function StudyCard({ study, onThumbError }: { study: StudyDto; onThumbError: () 
 function StudyJobsTable({ studyId }: { studyId: string }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  // Only a narrow screen scrolls the table, so only there the region is a tab stop.
-  const narrow = Grid.useBreakpoint().sm === false;
+  // The region is a tab stop exactly when the table scrolls inside it.
+  const { ref: regionRef, scrolls } = useScrollsSideways();
   const jobs = useQuery({
     queryKey: queryKeys.studies.predictions(studyId),
     queryFn: () => studiesApi.predictions(studyId),
@@ -205,10 +221,12 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
         if (isSegmentationResult(r)) return t('ai.structures', { count: r.findings.length });
         if (!top) return t('common.none');
         const { text, model } = topFinding(top, i18n.language, t, nameOf);
-        if (!model) return text;
+        if (!model) return <TopFindingText text={text} />;
         return (
           <Tooltip title={t('labels.modelLabel', { label: model })} trigger={['hover', 'focus']}>
-            <span tabIndex={0}>{text}</span>
+            <span tabIndex={0}>
+              <TopFindingText text={text} />
+            </span>
           </Tooltip>
         );
       },
@@ -217,7 +235,9 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
       title: t('caseDetail.duration'),
       dataIndex: 'inferenceMs',
       align: 'right',
-      render: (v: number | null) => (v != null ? `${v} ms` : t('common.none')),
+      onCell: () => ({ className: 'run-time' }),
+      render: (v: number | null) =>
+        v != null ? formatDurationMs(v, i18n.language) : t('common.none'),
     },
   ];
 
@@ -230,7 +250,8 @@ function StudyJobsTable({ studyId }: { studyId: string }) {
       <div
         className="study-jobs"
         role="region"
-        tabIndex={narrow ? 0 : undefined}
+        ref={regionRef}
+        tabIndex={scrolls ? 0 : undefined}
         aria-label={t('caseDetail.aiHistory')}
       >
         <Table<PredictionDto>

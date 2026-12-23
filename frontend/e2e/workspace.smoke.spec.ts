@@ -1,9 +1,19 @@
 /**
  * Real-browser check of the dark viewer workspace (production build, mocked API and storage): a
  * dark header on the viewer, none left on the way out, dark popups, and the navigation folded to
- * icons on the viewer but open everywhere else. Both languages.
+ * icons on the viewer but open everywhere else. The dark theme in Vietnamese and English; the
+ * layout of the viewer in all four languages.
  */
 import { expect, test, type Page } from '@playwright/test';
+import {
+  anyOf,
+  endingWithAny,
+  escapeRegExp,
+  isCjk,
+  LANGS,
+  MESSAGES,
+  type Lang,
+} from './fixtures/languages';
 import { syntheticChestXray } from './fixtures/png';
 import { DIMS, generateSyntheticStudy, LABELS, SPACING } from './fixtures/synthetic';
 
@@ -27,7 +37,6 @@ const user = {
 };
 
 type Json = Record<string, unknown>;
-type Lang = 'en' | 'vi';
 
 const finding = (id: string, label: string, confidence: number): Json => ({
   id,
@@ -436,7 +445,7 @@ async function boxOf(page: Page, selector: string) {
 }
 
 test.describe('CT report buttons with the panel open', () => {
-  for (const lang of ['en', 'vi'] as const) {
+  for (const lang of LANGS) {
     test(`stay on one row at 1280 x 800, ${lang === 'en' ? 'labelled' : 'labelled or as named icons'} (${lang})`, async ({
       page,
     }) => {
@@ -444,25 +453,29 @@ test.describe('CT report buttons with the panel open', () => {
       await OPEN_VIEWER.ct(page, lang);
 
       const bar = page.locator('.viewer-bar').first();
-      const add = bar.getByRole('button', { name: /(Add to report|Thêm vào báo cáo)$/ });
-      const open = bar.getByRole('button', { name: /(Open report|Mở báo cáo)$/ });
+      const add = bar.getByRole('button', {
+        name: endingWithAny((m) => m.reports.addImage.button),
+      });
+      const open = bar.getByRole('button', { name: endingWithAny((m) => m.reports.open) });
       await expect(add).toBeVisible();
       await expect(open).toBeVisible();
 
-      const addText = lang === 'en' ? 'Add to report' : 'Thêm vào báo cáo';
-      const openText = lang === 'en' ? 'Report' : 'Báo cáo';
+      const addText = MESSAGES[lang].reports.addImage.button;
+      const openText = MESSAGES[lang].reports.short;
       if (lang === 'en') {
         await expect(add).toContainText(addText);
         await expect(open).toContainText(openText);
       } else {
-        // Vietnamese is the longest copy: the labels, or the same two buttons as named icons.
+        // The labels, or the same two buttons as named icons: the bar measures itself.
         const labelled = ((await add.textContent()) ?? '').includes(addText);
         if (labelled) {
           await expect(add).toContainText(addText);
           await expect(open).toContainText(openText);
         } else {
-          await expect(add).toHaveAccessibleName(/Thêm vào báo cáo$/);
-          await expect(open).toHaveAccessibleName(/Mở báo cáo$/);
+          await expect(add).toHaveAccessibleName(new RegExp(`${escapeRegExp(addText)}$`));
+          await expect(open).toHaveAccessibleName(
+            new RegExp(`${escapeRegExp(MESSAGES[lang].reports.open)}$`),
+          );
           await expect(add.locator('.anticon-file-add')).toHaveCount(1);
           await expect(open.locator('.anticon-file-text')).toHaveCount(1);
         }
@@ -471,6 +484,9 @@ test.describe('CT report buttons with the panel open', () => {
       // One row, nothing wrapped or cut off: two rows would not fit in 48 px.
       expect((await bar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
       expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      for (const button of [add, open]) {
+        expect(await button.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
     });
   }
 });
@@ -520,9 +536,9 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
   });
 }
 
-for (const lang of ['en', 'vi'] as const) {
+for (const lang of LANGS) {
   test.describe(`CT pane names (${lang})`, () => {
-    for (const width of [1440, 1280]) {
+    for (const width of isCjk(lang) ? [1280] : [1440, 1280]) {
       test(`the full names fit at ${width}`, async ({ page }) => {
         await page.setViewportSize({ width, height: width === 1440 ? 900 : 800 });
         await OPEN_VIEWER.ct(page, lang);
@@ -637,10 +653,41 @@ test('the crosshair still follows a click on the axial pane with the readouts in
   await expect.poll(async () => (await crosshair.textContent()) ?? '').not.toBe(before);
 });
 
+/** The CT bar keeps both tabs, and its report actions, inside the centre column. */
+async function expectCtBarInsideColumn(page: Page) {
+  const tabs = page.locator('.volume-tabs [role="tab"]');
+  await expect(tabs).toHaveCount(2);
+  for (const tab of await tabs.all()) await expect(tab).toBeVisible();
+  await expect(
+    page.locator('.ant-tabs-nav-operations:not(.ant-tabs-nav-operations-hidden)'),
+  ).toHaveCount(0);
+
+  const column = await boxOf(page, '.viewer-page__center');
+  const right = column.x + column.width + 1;
+  const bar = page.locator('.viewer-bar').first();
+  await expect(bar).toBeVisible();
+  const reach = await bar.evaluate((el) =>
+    Array.from(el.querySelectorAll('*'))
+      .filter((child) => {
+        const box = child.getBoundingClientRect();
+        const style = getComputedStyle(child);
+        return box.width > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      })
+      .map((child) => child.getBoundingClientRect().right),
+  );
+  expect(Math.max(...reach)).toBeLessThanOrEqual(right);
+  const add = page.getByRole('button', { name: anyOf((m) => m.reports.addImage.button) });
+  await expect(add).toBeVisible();
+  const addBox = await add.boundingBox();
+  expect((addBox?.x ?? 0) + (addBox?.width ?? 0)).toBeLessThanOrEqual(right);
+}
+
 for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
   test.describe(`nothing sticks out of the toolbar, ${kind}`, () => {
-    for (const lang of ['en', 'vi'] as const) {
-      for (const width of [1440, 1280, 1150, 1101, 1024, 768, 320]) {
+    for (const lang of LANGS) {
+      for (const width of isCjk(lang)
+        ? [1440, 1280, 1150, 1024, 768, 320]
+        : [1440, 1280, 1150, 1101, 1024, 768, 320]) {
         test(`at ${width} px (${lang})`, async ({ page }) => {
           await page.setViewportSize({ width, height: 900 });
           await OPEN_VIEWER[kind](page, lang);
@@ -653,10 +700,38 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
           }));
           expect(fits.content).toBeLessThanOrEqual(0);
           expect(fits.page).toBeLessThanOrEqual(0);
+          // Japanese and Korean tool names are drawn whole or not at all, never clipped.
+          if (isCjk(lang)) {
+            const clipped = await toolbar
+              .getByRole('button')
+              .evaluateAll((buttons) =>
+                buttons
+                  .filter((button) => button.scrollWidth > button.clientWidth)
+                  .map((button) => button.textContent),
+              );
+            expect(clipped).toEqual([]);
+          }
           // On one row wherever the row is wide enough for the More layout.
           if (width >= 768) {
             expect((await toolbar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
           }
+          // The header holds its language switch and account menu without a scroll of its own.
+          if (width === 1440 || width === 1280 || width === 768) {
+            const header = page.locator('.app-header');
+            expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+          }
+          // At 1440 and 1280 px the buttons share one centre line and the hint is one line.
+          if (width === 1440 || width === 1280) {
+            const centres: number[] = [];
+            for (const child of await toolbar.locator(':scope > *').all()) {
+              const b = await child.boundingBox();
+              if (b && b.width > 0) centres.push(b.y + b.height / 2);
+            }
+            expect(centres.length).toBeGreaterThan(1);
+            expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(2);
+            expect((await boxOf(page, '.viewer-page__hint')).height).toBeLessThanOrEqual(32);
+          }
+          if (kind === 'ct') await expectCtBarInsideColumn(page);
         });
       }
     }
@@ -692,49 +767,9 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
   }
 }
 
-test.describe('CT viewer bar', () => {
-  for (const lang of ['en', 'vi'] as const) {
-    for (const width of [1440, 1280, 1150, 1101, 1024, 768, 320]) {
-      test(`keeps both tabs and the report actions inside the column at ${width} px (${lang})`, async ({
-        page,
-      }) => {
-        await page.setViewportSize({ width, height: 900 });
-        await OPEN_VIEWER.ct(page, lang);
-
-        const tabs = page.locator('.volume-tabs [role="tab"]');
-        await expect(tabs).toHaveCount(2);
-        for (const tab of await tabs.all()) await expect(tab).toBeVisible();
-        await expect(
-          page.locator('.ant-tabs-nav-operations:not(.ant-tabs-nav-operations-hidden)'),
-        ).toHaveCount(0);
-
-        const column = await boxOf(page, '.viewer-page__center');
-        const right = column.x + column.width + 1;
-        const bar = page.locator('.viewer-bar').first();
-        await expect(bar).toBeVisible();
-        const reach = await bar.evaluate((el) =>
-          Array.from(el.querySelectorAll('*'))
-            .filter((child) => {
-              const box = child.getBoundingClientRect();
-              const style = getComputedStyle(child);
-              return box.width > 0 && style.visibility !== 'hidden' && style.display !== 'none';
-            })
-            .map((child) => child.getBoundingClientRect().right),
-        );
-        expect(Math.max(...reach)).toBeLessThanOrEqual(right);
-        // The report actions are on the MPR tab and fully inside the column.
-        const add = page.getByRole('button', { name: /Add to report|Thêm vào báo cáo/ });
-        await expect(add).toBeVisible();
-        const addBox = await add.boundingBox();
-        expect((addBox?.x ?? 0) + (addBox?.width ?? 0)).toBeLessThanOrEqual(right);
-      });
-    }
-  }
-});
-
 for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
   test.describe(`the bar above the image is one row, ${kind}`, () => {
-    for (const lang of ['en', 'vi'] as const) {
+    for (const lang of kind === 'ct' ? (['en', 'vi'] as const) : LANGS) {
       for (const size of IMAGE_SHARE) {
         test(`at ${size.width} x ${size.height} (${lang})`, async ({ page }) => {
           await page.setViewportSize({ width: size.width, height: size.height });
@@ -744,7 +779,9 @@ for (const kind of ['xray', 'ct'] as const satisfies readonly Kind[]) {
           await expect(bar).toBeVisible();
           expect((await bar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
           // Named by role whether the button shows its text or only its icon.
-          const add = page.getByRole('button', { name: /(Add to report|Thêm vào báo cáo)$/ });
+          const add = page.getByRole('button', {
+            name: endingWithAny((m) => m.reports.addImage.button),
+          });
           await expect(add).toBeVisible();
         });
       }
