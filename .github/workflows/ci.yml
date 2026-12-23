@@ -18,9 +18,10 @@ permissions:
 
 env:
   # Floor of the core-service jar count, passed to both platforms' facts steps: it keeps an empty or
-  # nearly empty jar list from passing as equal to another one. The report fails if the two
-  # platforms were given different floors.
-  CORE_MIN_JARS: "50"
+  # nearly empty jar list from passing as equal to another one. The image holds 177 dependency jars
+  # on both platforms, and the floor sits 10 % under that. The report fails if the two platforms
+  # were given different floors.
+  CORE_MIN_JARS: "159"
 
 concurrency:
   group: ci-${{ github.ref }}
