@@ -118,7 +118,7 @@ public abstract class StreamConsumer implements SmartLifecycle {
             if (page.size() < PENDING_PAGE_SIZE) {
                 return;
             }
-            from = successor(page.get(page.size() - 1).getId());
+            from = TrimFloor.successor(page.get(page.size() - 1).getId().getValue());
         }
     }
 
@@ -154,11 +154,6 @@ public abstract class StreamConsumer implements SmartLifecycle {
         redis.opsForStream().add(deadLetterStream, entry);
         redis.opsForStream().acknowledge(stream, group, id);
         log.error("{} message {} moved to {}: {}", stream, id, deadLetterStream, reason);
-    }
-
-    /** Smallest stream id greater than {@code id}. */
-    private static String successor(RecordId id) {
-        return id.getTimestamp() + "-" + (id.getSequence() + 1);
     }
 
     /** Creates the group (and the stream) on first start. Workers own the groups of the job streams. */
