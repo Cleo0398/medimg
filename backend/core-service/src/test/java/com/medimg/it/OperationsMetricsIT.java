@@ -41,7 +41,7 @@ class OperationsMetricsIT extends IntegrationTest {
         redis.delete(GPU_KEY);
         redis.delete(INGEST_KEY);
         redis.delete(STREAM);
-        jdbc.update("update worker_queue_settings set paused = false where queue = 'INGEST'");
+        jdbc.update("update worker_queue_settings set paused = false, paused_at = null where queue = 'INGEST'");
     }
 
     @Test
@@ -72,8 +72,6 @@ class OperationsMetricsIT extends IntegrationTest {
         } catch (RuntimeException e) {
             // the group exists already (BUSYGROUP)
         }
-        // nothing else may be publishing to the stream while its length is compared
-        awaitScrape(s -> s.valueOrZero("medimg_outbox_pending") == 0);
         MetricsScrape before = awaitScrape(s -> s.value("medimg_stream_backlog", "stream", stream, "group", group,
                 "state", "pending").isPresent());
         double length = before.valueOrZero("medimg_stream_length", "stream", stream);
@@ -84,22 +82,28 @@ class OperationsMetricsIT extends IntegrationTest {
 
         RecordId id = redis.opsForStream().add(stream, Map.of("probe", UUID.randomUUID().toString()));
         try {
-            MetricsScrape added = awaitScrape(s -> s.valueOrZero("medimg_stream_length", "stream", stream) == length + 1);
+            // other tests may publish to the stream meanwhile; every new entry is undelivered, so the two move together
+            MetricsScrape added = awaitScrape(s -> s.valueOrZero("medimg_stream_length", "stream", stream) > length);
             assertThat(added.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state",
-                    "undelivered")).isEqualTo(undelivered + 1);
+                    "undelivered") - undelivered)
+                    .isEqualTo(added.valueOrZero("medimg_stream_length", "stream", stream) - length);
 
             redis.opsForStream().read(Consumer.from(group, "it-metrics-reader"), StreamReadOptions.empty().count(1000),
                     StreamOffset.create(stream, ReadOffset.lastConsumed()));
             MetricsScrape read = awaitScrape(s -> s.valueOrZero("medimg_stream_backlog", "stream", stream, "group",
-                    group, "state", "undelivered") == 0);
-            assertThat(read.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state", "pending"))
-                    .isGreaterThan(pending);
+                    group, "state", "pending") > pending);
+            // the read took everything that was there, so only entries added since can still be undelivered
+            assertThat(read.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state",
+                    "undelivered")).isLessThanOrEqualTo(read.valueOrZero("medimg_stream_length", "stream", stream)
+                            - added.valueOrZero("medimg_stream_length", "stream", stream));
+            double pendingAfterRead = read.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group,
+                    "state", "pending");
 
             redis.opsForStream().acknowledge(stream, group, id);
             MetricsScrape acknowledged = awaitScrape(s -> s.valueOrZero("medimg_stream_backlog", "stream", stream,
-                    "group", group, "state", "pending") <= pending);
+                    "group", group, "state", "pending") < pendingAfterRead);
             assertThat(acknowledged.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state",
-                    "undelivered")).isZero();
+                    "pending")).isEqualTo(pendingAfterRead - 1);
         } finally {
             redis.opsForStream().delete(stream, id);
         }
@@ -160,7 +164,7 @@ class OperationsMetricsIT extends IntegrationTest {
 
     @Test
     void anUnpublishedOutboxRowAndAPausedQueueShow() {
-        jdbc.update("update worker_queue_settings set paused = true where queue = 'INGEST'");
+        jdbc.update("update worker_queue_settings set paused = true, paused_at = now() where queue = 'INGEST'");
         UUID aggregate = UUID.randomUUID();
         jdbc.update("""
                 insert into outbox_message (type, aggregate_id, payload, available_at, created_at, attempts)
@@ -181,7 +185,7 @@ class OperationsMetricsIT extends IntegrationTest {
         awaitScrape(s -> true);
         Thread.sleep(1100); // longer than the refresh interval of the tests (1 s), so the next scrape reads again
 
-        StatementCounter.start();
+        StatementCounter.startOnAllThreads();
         try {
             scrape();
             scrape();
@@ -189,7 +193,7 @@ class OperationsMetricsIT extends IntegrationTest {
             StatementCounter.stop();
         }
 
-        long pausedReads = StatementCounter.statements().stream().filter(s -> s.contains("worker_queue_settings"))
+        long pausedReads = StatementCounter.statements().stream().filter(s -> s.contains("lower(queue)"))
                 .count();
         assertThat(pausedReads).isEqualTo(1);
     }
@@ -202,11 +206,11 @@ class OperationsMetricsIT extends IntegrationTest {
                 .mapToDouble(MetricsScrape.Sample::value).sum();
         double running = scrape.find("medimg_ai_jobs", "state", "running").stream()
                 .mapToDouble(MetricsScrape.Sample::value).sum();
-        return scrape.valueOrZero("medimg_ingest_jobs", "state", "waiting") == resources.get("ingest").get("waiting").asDouble()
+        return scrape.valueOrZero("medimg_ingest_jobs", "state", "waiting") == resources.get("ingestJobs").get("waiting").asDouble()
                 && scrape.valueOrZero("medimg_ingest_jobs", "state", "processing")
-                        == resources.get("ingest").get("running").asDouble()
-                && queued == resources.get("ai").get("waiting").asDouble()
-                && running == resources.get("ai").get("running").asDouble();
+                        == resources.get("ingestJobs").get("running").asDouble()
+                && queued == resources.get("aiJobs").get("waiting").asDouble()
+                && running == resources.get("aiJobs").get("running").asDouble();
     }
 
     private MetricsScrape awaitScrape(Predicate<MetricsScrape> condition) {

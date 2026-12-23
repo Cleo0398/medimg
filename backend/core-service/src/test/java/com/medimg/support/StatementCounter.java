@@ -28,10 +28,19 @@ public class StatementCounter {
 
     private static final List<String> STATEMENTS = new CopyOnWriteArrayList<>();
     private static volatile boolean counting;
+    private static volatile boolean everyThread;
 
     /** Forgets earlier statements and starts recording. */
     public static void start() {
         STATEMENTS.clear();
+        everyThread = false;
+        counting = true;
+    }
+
+    /** Like {@link #start()}, but records the statements of every thread, for requests the main server does not serve. */
+    public static void startOnAllThreads() {
+        STATEMENTS.clear();
+        everyThread = true;
         counting = true;
     }
 
@@ -63,7 +72,7 @@ public class StatementCounter {
     private static Connection countingConnection(Connection delegate) {
         InvocationHandler handler = (proxy, method, args) -> {
             String name = method.getName();
-            if (counting && Thread.currentThread().getName().startsWith("tomcat-handler-")
+            if (counting && (everyThread || Thread.currentThread().getName().startsWith("tomcat-handler-"))
                     && (name.equals("prepareStatement") || name.equals("prepareCall") || name.equals("createStatement"))) {
                 STATEMENTS.add(name + (args != null && args.length > 0 ? " " + args[0] : ""));
             }

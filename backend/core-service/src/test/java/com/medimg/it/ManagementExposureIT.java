@@ -8,11 +8,16 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.actuate.endpoint.web.PathMappedEndpoints;
 
 import com.medimg.support.IntegrationTest;
 
 /** The metrics are served on the management port only, and the health probes stay on the application port. */
 class ManagementExposureIT extends IntegrationTest {
+
+    @Autowired
+    PathMappedEndpoints endpoints;
 
     @Test
     void theManagementPortServesPrometheusText() {
@@ -64,9 +69,18 @@ class ManagementExposureIT extends IntegrationTest {
 
     @Test
     void onlyHealthInfoAndPrometheusAreExposed() {
-        assertThat(managementGet("/actuator/env").statusCode()).isEqualTo(404);
-        assertThat(managementGet("/actuator/metrics").statusCode()).isEqualTo(404);
-        assertThat(managementGet("/actuator/beans").statusCode()).isEqualTo(404);
+        assertThat(endpoints.stream().map(endpoint -> endpoint.getRootPath()))
+                .containsExactlyInAnyOrder("health", "info", "prometheus");
+    }
+
+    /** Whatever is exposed, an anonymous request to the management port is refused for the paths below. */
+    @Test
+    void anonymousRequestsForOtherEndpointsAreRefused() {
+        for (String path : new String[] {"/actuator/env", "/actuator/metrics", "/actuator/beans"}) {
+            HttpResponse<String> response = managementGet(path);
+            assertThat(response.statusCode()).as(path).isEqualTo(401);
+            assertThat(response.body()).as(path).isEmpty();
+        }
     }
 
     private static void assertRefusedWithoutMetrics(HttpResponse<String> response, int status) {
