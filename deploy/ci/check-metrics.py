@@ -2,6 +2,7 @@
 """Checks one scrape of core-service's Prometheus metrics, taken from inside the CI stack.
 
 Usage: check-metrics.py <scrape.txt> --seconds <time of the scrape> [--bytes <size>] [--seeds <file>] [--model <code>]
+                        [--stream-bound <stream>=<length> ...] [--expect-trimmed <stream> ...] [--pending-zero]
        check-metrics.py --self-test
 
 Fails when:
@@ -11,6 +12,10 @@ Fails when:
 - any label value of the whole scrape (Spring's meters too) holds a UUID, an IP address, an e-mail address
   or one of the seeded values (one per line in --seeds; values shorter than 4 characters are ignored);
 - the scrape has more than 2000 series, is larger than 256 KB or took 0.5 s or more.
+
+With --stream-bound, --expect-trimmed and --pending-zero it also waits for the stream trim to have shown: each
+named stream no longer than its bound, each named stream with at least one entry removed, and no consumer group
+with an unacknowledged entry. These are values the trim may still produce, so the caller may scrape again.
 
 Standard library only. Prints one summary line and then each problem.
 """
@@ -177,8 +182,33 @@ def expected(samples: list[Sample], model: str | None) -> list[str]:
     return problems
 
 
+def trim_pending(samples: list[Sample], bounds: dict[str, int], trimmed: list[str], pending_zero: bool) -> list[str]:
+    """What the stream trim has not shown yet: a stream over its bound, a stream with nothing removed, a group
+    with an unacknowledged entry (or no reading of it)."""
+    waiting = []
+    for stream, bound in sorted(bounds.items()):
+        lengths = [s.value for s in samples if s.name == "medimg_stream_length" and s.labels.get("stream") == stream]
+        if not lengths or lengths[0] != lengths[0]:
+            waiting.append(f"medimg_stream_length for {stream} has no reading")
+        elif lengths[0] > bound:
+            waiting.append(f"medimg_stream_length for {stream} is {lengths[0]:g}, over the bound {bound}")
+    for stream in trimmed:
+        if total(samples, "medimg_stream_trimmed_total", stream=stream) < 1:
+            waiting.append(f"medimg_stream_trimmed_total for {stream} is below 1")
+    if pending_zero:
+        for group in sorted(GROUPS):
+            held = [s.value for s in samples if s.name == "medimg_stream_backlog"
+                    and s.labels.get("group") == group and s.labels.get("state") == "pending"]
+            if not held or any(v != v for v in held):
+                waiting.append(f"medimg_stream_backlog pending of group {group} has no reading")
+            elif sum(held) > 0:
+                waiting.append(f"medimg_stream_backlog pending of group {group} is {sum(held):g}, not 0")
+    return waiting
+
+
 def check(text: str, seconds: float, size: int | None = None, seeds: list[str] | None = None,
-          model: str | None = None) -> tuple[str, list[str], list[str]]:
+          model: str | None = None, bounds: dict[str, int] | None = None, trimmed: list[str] | None = None,
+          pending_zero: bool = False) -> tuple[str, list[str], list[str]]:
     """The summary line, the problems that will not go away, and the values not there yet.
 
     A value not there yet (a counter, a series or a worker the earlier steps have not produced) may still
@@ -186,7 +216,7 @@ def check(text: str, seconds: float, size: int | None = None, seeds: list[str] |
     samples, problems = parse(text)
     size = len(text.encode()) if size is None else size
     summary = f"series={len(samples)} bytes={size} seconds={seconds:.3f}"
-    pending = expected(samples, model)
+    pending = expected(samples, model) + trim_pending(samples, bounds or {}, trimmed or [], pending_zero)
     problems += medimg_labels(samples)
     problems += label_rule(samples, [s for s in (seeds or []) if len(s) >= MIN_SEED])
     if len(samples) > MAX_SERIES:
@@ -196,6 +226,19 @@ def check(text: str, seconds: float, size: int | None = None, seeds: list[str] |
     if seconds >= MAX_SECONDS:
         problems.append(f"{seconds:.3f} s, not under {MAX_SECONDS} s")
     return summary, problems, pending
+
+
+def trim_report(samples: list[Sample], bounds: dict[str, int]) -> list[str]:
+    """One line per stream: its length, its bound, the entries its groups hold unacknowledged, the entries removed."""
+    lines = []
+    for stream in sorted(STREAMS):
+        lengths = [s.value for s in samples if s.name == "medimg_stream_length" and s.labels.get("stream") == stream]
+        held = total(samples, "medimg_stream_backlog", stream=stream, state="pending")
+        removed = total(samples, "medimg_stream_trimmed_total", stream=stream)
+        bound = bounds.get(stream)
+        lines.append(f"{stream}: length={lengths[0]:g} bound={'none' if bound is None else bound} "
+                     f"pending={held:g} trimmed={removed:g}" if lengths else f"{stream}: no length reading")
+    return lines
 
 
 NOT_YET = 3
@@ -229,6 +272,10 @@ def good_scrape(extra: str = "", drop: str = "", done: int = 3, ready: int = 1, 
         'medimg_ingest_duration_seconds_count{outcome="ready"} 1',
         'medimg_stream_backlog{stream="ai.jobs.cpu",group="ai-workers",state="pending"} 0.0',
         'medimg_stream_backlog{stream="ai.results",group="core",state="undelivered"} NaN',
+        'medimg_stream_backlog{stream="ai.results",group="core",state="pending"} 0.0',
+        'medimg_stream_backlog{stream="imaging.jobs",group="ingest-workers",state="pending"} 0.0',
+        'medimg_stream_backlog{stream="imaging.results",group="core-imaging",state="pending"} 0.0',
+        'medimg_stream_trimmed_total{stream="ai.results"} 4.0',
         f'medimg_workers_alive{{kind="cpu"}} {cpu}.0',
         'medimg_workers_alive{kind="gpu"} 0.0',
         'medimg_workers_alive{kind="ingest"} 1.0',
@@ -296,6 +343,39 @@ def self_test() -> int:
     expect("a missing outbox gauge fails", False, good_scrape(drop="medimg_outbox_pending"), mention="outbox_pending")
     expect("a missing paused gauge fails", False, good_scrape(drop="medimg_workers_paused"), mention="workers_paused")
 
+    def trim(text: str, bounds: dict[str, int] | None = None, trimmed: list[str] | None = None,
+             pending_zero: bool = False) -> tuple[list[str], list[str]]:
+        _, hard, pending = check(text, 0.1, None, None, None, bounds, trimmed, pending_zero)
+        return hard, pending
+
+    def expect_trim(name: str, want_pending: bool, mention: str, *args, **kwargs) -> None:
+        nonlocal fails
+        hard, pending = trim(*args, **kwargs)
+        ok = not hard and bool(pending) == want_pending and (not want_pending or any(mention in p for p in pending))
+        print(f"{'ok  ' if ok else 'FAIL'} {name}")
+        fails += not ok
+
+    bounds = {"ai.results": 20, "ai.jobs.cpu": 10}
+    expect_trim("streams within their bounds pass", False, "", good_scrape(), bounds, ["ai.results"], True)
+    expect_trim("a stream over its bound is not there yet", True, "over the bound",
+                good_scrape('medimg_stream_length{stream="ai.results"} 21.0', drop='medimg_stream_length{stream="ai.results"} 7'),
+                bounds)
+    expect_trim("a stream at its bound passes", False, "", good_scrape(), {"ai.jobs.cpu": 7})
+    expect_trim("a stream without a reading is not there yet", True, "no reading",
+                good_scrape(drop='medimg_stream_length{stream="ai.jobs.cpu"}'), bounds)
+    expect_trim("nothing removed from a stream is not there yet", True, "below 1",
+                good_scrape(drop="medimg_stream_trimmed_total"), {}, ["ai.results"])
+    expect_trim("an entry still pending is not there yet", True, "is 1, not 0",
+                good_scrape(drop='group="core",state="pending"', extra='medimg_stream_backlog{stream="ai.results",'
+                            'group="core",state="pending"} 1.0'), {}, [], True)
+    expect_trim("a group without a pending reading is not there yet", True, "core-imaging",
+                good_scrape(drop='group="core-imaging",state="pending"'), {}, [], True)
+    expect_trim("the trim options off check nothing more", False, "", good_scrape(drop="medimg_stream_trimmed_total"))
+    hard, pending = trim(good_scrape(drop="medimg_stream_trimmed_total"), {}, ["ai.results"])
+    got = exit_code(hard, pending)
+    print(f"{'ok  ' if got == 3 else 'FAIL'} nothing removed yet exits 3 (exit {got})")
+    fails += got != 3
+
     def code(text: str, **kwargs) -> int:
         _, hard, pending = check(text, kwargs.pop("seconds", 0.1), None, kwargs.pop("seeds", None))
         return exit_code(hard, pending)
@@ -329,6 +409,11 @@ def main() -> int:
     parser.add_argument("--bytes", type=int, dest="size", help="size of the response (default: the file's size)")
     parser.add_argument("--seeds", help="file with values that must not appear in a label, one per line")
     parser.add_argument("--model", help="model code that must have a finished AI job")
+    parser.add_argument("--stream-bound", action="append", default=[], metavar="STREAM=LENGTH",
+                        help="the stream must be no longer than this (repeatable)")
+    parser.add_argument("--expect-trimmed", action="append", default=[], metavar="STREAM",
+                        help="the trim must have removed at least one entry of this stream (repeatable)")
+    parser.add_argument("--pending-zero", action="store_true", help="no group may have an unacknowledged entry")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -336,9 +421,19 @@ def main() -> int:
     if not args.scrape or args.seconds is None:
         parser.error("a scrape file and --seconds are required")
     seeds = Path(args.seeds).read_text(encoding="utf-8").splitlines() if args.seeds else []
+    bounds = {}
+    for item in args.stream_bound:
+        stream, _, length = item.partition("=")
+        if stream not in STREAMS or not length.isdigit():
+            parser.error(f"--stream-bound wants one of the seven streams and a number: {item}")
+        bounds[stream] = int(length)
     summary, problems, pending = check(Path(args.scrape).read_text(encoding="utf-8"), args.seconds, args.size,
-                                       [s.strip() for s in seeds if s.strip()], args.model)
+                                       [s.strip() for s in seeds if s.strip()], args.model, bounds,
+                                       args.expect_trimmed, args.pending_zero)
     print(summary)
+    if bounds or args.expect_trimmed or args.pending_zero:
+        for line in trim_report(parse(Path(args.scrape).read_text(encoding="utf-8"))[0], bounds):
+            print(f"  {line}")
     for problem in problems + pending:
         print(f"  {problem}")
     return exit_code(problems, pending)

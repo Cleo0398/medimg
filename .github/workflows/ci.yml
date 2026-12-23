@@ -821,8 +821,10 @@ jobs:
           docker run --rm medimg-web:dev nginx -t
           bash deploy/ci/check-trusted-proxies.sh --self-test
           bash deploy/ci/check-trusted-proxies.sh
+      # The stream bounds are lowered for this run (core-service settings only), so that the trim shows
+      # within the end-to-end tests; the check after the CT restart proof reads its effect.
       - name: Start the stack
-        run: docker compose -f deploy/docker-compose.yml --profile full up -d --no-build --wait --wait-timeout 420
+        run: docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.stream-trim.yml --profile full up -d --no-build --wait --wait-timeout 420
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
@@ -871,9 +873,15 @@ jobs:
       # One scrape of core's management port from inside the stack, retried until the counters of the
       # steps above are in: the metrics, the label rule and the cost bounds. The same step proves the
       # metrics are refused through Nginx, on the host's port 8081 and on core's published port, and
-      # prints the memory of the core container once.
+      # prints the memory of the core container once. The same scrape must show the stream trim: every
+      # stream within its lowered bound, entries removed from the result stream, and no entry left pending.
       - name: Metrics from inside the stack
         timeout-minutes: 3
+        env:
+          METRICS_CHECK_EXTRA: >-
+            --stream-bound ai.jobs.cpu=5 --stream-bound imaging.jobs=5
+            --stream-bound ai.results=20 --stream-bound imaging.results=20
+            --expect-trimmed ai.results --pending-zero
         run: bash deploy/ci/metrics-check.sh deploy/docker-compose.yml backend/core-service/src/main/resources/application.yml
       # Last, so its buckets never meet the E2E tests: a real core 429, Nginx's own 429, a field-by-field
       # comparison of the two bodies, and a client outside the trusted ranges forging X-Forwarded-For.

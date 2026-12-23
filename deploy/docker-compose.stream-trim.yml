@@ -1,0 +1,9 @@
+# CI only: low stream bounds and a short trim interval, so that the stream trim shows within the end-to-end run.
+# Used on top of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.stream-trim.yml --profile full up -d
+services:
+  core-service:
+    environment:
+      APP_STREAMS_TRIM_INTERVAL: "5s"
+      APP_STREAMS_JOBS_MAXLENGTH: "5"
+      APP_STREAMS_RESULTS_MAXLENGTH: "20"
