@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { render, screen } from '@testing-library/react';
 import {
   Alert,
@@ -6,9 +8,11 @@ import {
   Card,
   ConfigProvider,
   Input,
+  InputNumber,
   Modal,
   Result,
   Select,
+  Slider,
   Statistic,
   Table,
   Tag,
@@ -263,7 +267,10 @@ describe('viewer theme inside the app theme', () => {
         <Tag color="processing">run</Tag>
         <Statistic title="Count" value={3} />
         <Input aria-label="name" />
+        <Input.TextArea aria-label="note" />
+        <InputNumber aria-label="count" />
         <Select aria-label="pick" />
+        <Slider defaultValue={30} />
       </>
     );
     render(
@@ -293,17 +300,70 @@ describe('viewer theme inside the app theme', () => {
     const before = rulesOf('viewer-before');
     const after = rulesOf('viewer-after');
     expect(before.size).toBeGreaterThan(5);
+    // The viewer's fields differ from the dark algorithm alone in exactly these three variables.
+    const focusBorder = /^--ant-(input|input-number|select)-active-border-color:(.*)$/;
+    const changed = new Map<string, string>();
     for (const [selector, body] of before) {
       const got = new Set((after.get(selector) ?? '').split(';'));
       const wanted = new Set(body.split(';'));
+      const lost = [...wanted].filter((d) => !got.has(d));
+      const gained = [...got].filter((d) => !wanted.has(d));
+      for (const d of gained) {
+        const match = focusBorder.exec(d);
+        if (match) changed.set(`${match[1]}`, `${match[2]}`);
+      }
       expect(
-        [...wanted].filter((d) => !got.has(d)),
+        lost.filter((d) => !focusBorder.test(d)),
         selector,
       ).toEqual([]);
       expect(
-        [...got].filter((d) => !wanted.has(d)),
+        gained.filter((d) => !focusBorder.test(d)),
         selector,
       ).toEqual([]);
+    }
+    expect(Object.fromEntries(changed)).toEqual({
+      input: '#5cc8cf',
+      'input-number': '#5cc8cf',
+      select: '#5cc8cf',
+    });
+  });
+
+  it("gives the viewer's focused fields the ring colour and nothing else", () => {
+    const globalCss = readFileSync(path.resolve(import.meta.dirname, 'global.css'), 'utf8');
+    const ring = /--teal-300:\s*(#[0-9a-f]{6})/i.exec(globalCss)?.[1];
+    expect(ring).toBe('#5cc8cf');
+    const fields = viewerTheme.components;
+    expect(fields?.Input?.activeBorderColor).toBe(ring);
+    expect(fields?.InputNumber?.activeBorderColor).toBe(ring);
+    expect(fields?.Select?.activeBorderColor).toBe(ring);
+
+    render(
+      <ConfigProvider theme={appTheme}>
+        <ConfigProvider theme={viewerTheme}>
+          <Input aria-label="name" />
+          <Input.TextArea aria-label="note" />
+          <InputNumber aria-label="count" />
+          <Select aria-label="pick" />
+        </ConfigProvider>
+      </ConfigProvider>,
+    );
+    const css = injectedCss();
+    const scope = declarationsFor(css, 'viewer-theme');
+    for (const name of ['input', 'input-number', 'select']) {
+      expect(scope, name).toContain(`--ant-${name}-active-border-color:#5cc8cf`);
+    }
+
+    // An error or warning field of the outlined kind, the one the viewer uses, takes its border
+    // from the status colours, never from the focus one.
+    const focusState = /:focus(-within)?\b|-focused/;
+    const statusRules = (css.match(/[^{}]*\{[^}]*\}/g) ?? []).filter((rule) => {
+      const selector = rule.split('{')[0] ?? '';
+      return /-outlined.*-status-(error|warning)/.test(selector) && focusState.test(selector);
+    });
+    expect(statusRules.length).toBeGreaterThan(0);
+    for (const rule of statusRules) {
+      expect(rule).not.toContain('active-border-color');
+      expect(rule).toMatch(/--ant-color-(error|warning)/);
     }
   });
 });
