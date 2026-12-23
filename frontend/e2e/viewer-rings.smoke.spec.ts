@@ -241,13 +241,11 @@ test('a mouse press shows no ring on the viewer or in its dialog', async ({ page
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   const cancel = dialog.getByRole('button', { name: 'Cancel' });
-  const box = await cancel.boundingBox();
-  if (!box) throw new Error('Cancel has no size');
-  const title = await dialog.locator('.ant-modal-title').boundingBox();
-  if (!title) throw new Error('the dialog has no title');
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // The dialog zooms in when it opens; hover waits until its target has stopped moving, so the
+  // press lands on the button and not on the mask.
+  await cancel.hover();
   await page.mouse.down();
-  await page.mouse.move(title.x + 4, title.y + title.height / 2, { steps: 4 });
+  await dialog.locator('.ant-modal-title').hover({ position: { x: 4, y: 12 } });
   await page.mouse.up();
   await expect(dialog).toBeVisible();
   await expectNoRing(page);
