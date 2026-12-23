@@ -35,11 +35,11 @@ problem() { echo "FAIL $*"; fail=1; }
 # Values that must never appear in a label: the stack's own patient codes, file names, e-mail addresses
 # and full names. User names are left out: the demo ones are also route words.
 "${compose[@]}" exec -T postgres psql -U postgres -d medimg -At -c "
-  SELECT code FROM patient
-  UNION SELECT original_name FROM image_file
-  UNION SELECT name FROM upload_file
-  UNION SELECT email FROM app_user
-  UNION SELECT full_name FROM app_user" | sed '/^$/d' > "$work/seeds.txt"
+  SELECT code FROM medimg.patient
+  UNION SELECT original_name FROM medimg.image_file
+  UNION SELECT name FROM medimg.upload_file
+  UNION SELECT email FROM medimg.app_user
+  UNION SELECT full_name FROM medimg.app_user" | sed '/^$/d' > "$work/seeds.txt"
 echo "$(wc -l < "$work/seeds.txt") seeded values read"
 
 scrape() {
