@@ -352,6 +352,7 @@ export const vi = {
     start: 'Tải lên',
     removeFile: 'Bỏ chọn',
     phases: {
+      preparing: 'Đang đóng gói thư mục…',
       initializing: 'Khởi tạo phiên tải lên…',
       uploading: 'Đang tải tệp lên kho lưu trữ…',
       completing: 'Xác nhận tải lên…',
@@ -381,6 +382,7 @@ export const vi = {
     another: 'Tải ảnh khác',
     tryAgain: 'Thử lại',
     chooseAnother: 'Chọn tệp khác',
+    chooseAnotherFolder: 'Chọn thư mục khác',
     cancel: 'Huỷ tải lên',
     partsProgress: 'Đã tải {{done}}/{{total}} phần',
     progressLabel: 'Tiến độ tải lên',
@@ -394,6 +396,40 @@ export const vi = {
       partNetwork:
         'Không tải được phần {{part}} của tệp (kho lưu trữ không trả lời hợp lệ). Hãy thử lại.',
       invalidResponse: 'Máy chủ không trả về địa chỉ tải lên. Hãy thử lại.',
+    },
+    folder: {
+      mode: {
+        label: 'Chọn nội dung cần tải lên',
+        file: 'Tệp',
+        folder: 'Thư mục',
+      },
+      dropTitle: 'Kéo thả thư mục chứa tệp DICOM vào đây, hoặc nhấn để chọn',
+      dropHint:
+        'Một series CT hoặc MR, tối đa {{maxFiles}} tệp và tổng cộng {{maxSize}}. Tệp không phải DICOM sẽ bị bỏ qua. Nếu thư mục có nhiều series, series có nhiều lát nhất sẽ được dùng.',
+      reading: 'Đang đọc thư mục…',
+      kind: 'Series DICOM (3D)',
+      files: '{{files}}\u00a0tệp DICOM',
+      leftOut: 'Đã bỏ qua (không phải DICOM): {{others}}',
+      useFolderMode: 'Để tải lên một thư mục, hãy chọn Thư mục ở trên.',
+      packed: 'Đã đóng gói: {{done}}/{{total}} tệp',
+      packingLabel: 'Tiến độ đóng gói',
+      errors: {
+        empty: 'Thư mục này trống.',
+        noFolderPath:
+          'Trình duyệt này không chọn được thư mục. Hãy nén series thành tệp ZIP rồi chọn ở mục Tệp.',
+        looseFiles:
+          'Hãy thả cả thư mục chứa các tệp này, không thả từng tệp, hoặc nhấn để chọn thư mục.',
+        noDicom:
+          'Không tìm thấy tệp DICOM nào trong thư mục này. Hãy chọn thư mục chứa series, hoặc tải lên dưới dạng tệp ZIP.',
+        tooFewSlices:
+          'Số tệp DICOM tìm thấy: {{files}}. Cần ít nhất {{min}}\u00a0tệp. Hãy chọn thư mục của cả series.',
+        tooMany:
+          'Thư mục này có {{files}}\u00a0tệp DICOM; mỗi lần chỉ tải lên được tối đa {{max}}\u00a0tệp. Hãy chọn thư mục của một series.',
+        tooLarge:
+          'Các tệp DICOM có tổng dung lượng {{size}}; chỉ tải lên được tối đa {{max}}. Hãy chọn thư mục của một series.',
+        severalFolders: 'Mỗi lần chỉ thả một thư mục.',
+        readFailed: 'Không đọc được một tệp trong thư mục. Hãy chọn lại thư mục.',
+      },
     },
     failure: {
       wrongContent: 'Nội dung tệp không khớp với tên hoặc đuôi tệp. Hãy chọn đúng tệp.',

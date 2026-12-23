@@ -353,6 +353,7 @@ export const ja: Messages = {
     start: 'アップロード',
     removeFile: '削除',
     phases: {
+      preparing: 'フォルダーをまとめています…',
       initializing: 'アップロードセッションを開始しています…',
       uploading: 'ファイルをストレージにアップロードしています…',
       completing: 'アップロードを確認しています…',
@@ -382,6 +383,7 @@ export const ja: Messages = {
     another: '別の画像をアップロード',
     tryAgain: 'もう一度試す',
     chooseAnother: '別のファイルを選ぶ',
+    chooseAnotherFolder: '別のフォルダーを選ぶ',
     cancel: 'アップロードを取り消す',
     partsProgress: 'アップロード済みのパート: {{done}} / {{total}}',
     progressLabel: 'アップロードの進行状況',
@@ -398,6 +400,41 @@ export const ja: Messages = {
       partNetwork:
         'ファイルのパート{{part}}をアップロードできませんでした (ストレージから有効な応答がありません)。もう一度お試しください。',
       invalidResponse: 'サーバーがアップロードURLを返しませんでした。もう一度お試しください。',
+    },
+    folder: {
+      mode: {
+        label: 'アップロードするものを選択',
+        file: 'ファイル',
+        folder: 'フォルダー',
+      },
+      dropTitle: 'DICOMファイルのフォルダーをここにドラッグするか、クリックして選択してください',
+      dropHint:
+        'CTまたはMRのシリーズ1つ。最大{{maxFiles}}個、合計{{maxSize}}まで。DICOM以外のファイルは対象外です。フォルダーに複数のシリーズがある場合は、スライス数が最も多いものを使用します。',
+      reading: 'フォルダーを読み取っています…',
+      kind: 'DICOMシリーズ (3D)',
+      files: 'DICOMファイル{{files}}個',
+      leftOut: '対象外 (DICOMではない): {{others}}個',
+      useFolderMode: 'フォルダーをアップロードするには、上でフォルダーを選んでください。',
+      packed: 'まとめたファイル: {{done}} / {{total}}個',
+      packingLabel: 'まとめの進捗',
+      errors: {
+        empty: 'このフォルダーは空です。',
+        noFolderPath:
+          'このブラウザでは、フォルダーを選択できません。シリーズをZIPファイルにまとめてから、上のファイルの項目で選択してください。',
+        looseFiles:
+          'ファイルそのものではなく、ファイルが入っているフォルダーをドロップするか、クリックしてフォルダーを選択してください。',
+        noDicom:
+          'このフォルダーにDICOMファイルが見つかりません。シリーズが入っているフォルダーを選ぶか、ZIPファイルにしてアップロードしてください。',
+        tooFewSlices:
+          '見つかったDICOMファイル: {{files}}個。{{min}}個以上が必要です。シリーズ全体のフォルダーを選んでください。',
+        tooMany:
+          'このフォルダーにはDICOMファイルが{{files}}個あります。一度にアップロードできるのは{{max}}個までです。1つのシリーズのフォルダーを選んでください。',
+        tooLarge:
+          'DICOMファイルの合計は{{size}}で、アップロードできるのは{{max}}までです。1つのシリーズのフォルダーを選んでください。',
+        severalFolders: 'フォルダーは一度に1つずつドロップしてください。',
+        readFailed:
+          'フォルダー内のファイルを読み取れませんでした。もう一度フォルダーを選んでください。',
+      },
     },
     failure: {
       wrongContent:

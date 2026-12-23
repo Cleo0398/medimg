@@ -5,6 +5,7 @@ import {
   ExperimentOutlined,
   EyeOutlined,
   FileImageOutlined,
+  FolderOpenOutlined,
   InboxOutlined,
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
@@ -17,6 +18,7 @@ import {
   Grid,
   Progress,
   Result,
+  Segmented,
   Select,
   Space,
   Spin,
@@ -26,6 +28,7 @@ import {
   Upload,
 } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 import { patientsApi, studiesApi } from '@/api/endpoints';
@@ -37,8 +40,17 @@ import { DEFAULT_THRESHOLD, isSegmentationModel } from '@/features/ai/findings';
 import { PausedNote } from '@/features/workers/PausedNote';
 import { ProblemBody } from '@/shared/components/ProblemBody';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
+import { formatBytes as formatSize, formatNumber } from '@/shared/lib/format';
 import { useProblemToast } from '@/shared/lib/useProblemToast';
 import { CasePicker } from './CasePicker';
+import {
+  MAX_FOLDER_FILES,
+  MIN_FOLDER_SLICES,
+  readDicomFolder,
+  sizeComparedWith,
+  type DicomFolder,
+  type FolderProblem,
+} from './dicomFolder';
 import { uploadFailureParts } from './uploadFailure';
 import {
   ACCEPT_ATTRIBUTE,
@@ -46,6 +58,7 @@ import {
   checkUploadFile,
   formatBytes,
   isZipFile,
+  MAX_UPLOAD_BYTES,
   type SpacingValues,
   type UploadFileSpec,
   type UploadKind,
@@ -57,7 +70,7 @@ import {
   type UploadFailure,
   type UploadPhase,
 } from './useUploadFlow';
-import { StepCaseCode, StepFileName } from './StepTexts';
+import { StepCaseCode, StepFileName, StepFolderName } from './StepTexts';
 import { ZipContentFields } from './ZipContentFields';
 
 /**
@@ -68,10 +81,13 @@ function modalityOptions(kind: UploadKind, zip: ZipContent | null): readonly str
   if (kind === 'volume') return zip === 'imageStack' ? ['OT'] : ['CT', 'MR'];
   return ['CR', 'DX'];
 }
+/** The alert under the drop zone, which the drop zone's button points to. */
+const NOTICE_ID = 'upload-folder-notice';
 const BODY_PARTS = ['CHEST', 'ABDOMEN', 'SKULL', 'EXTREMITY', 'OTHER'];
 
 const PHASE_PERCENT: Record<UploadPhase, number> = {
   idle: 0,
+  preparing: 0, // real progress
   initializing: 5,
   uploading: 0, // real progress
   completing: 100,
@@ -86,17 +102,61 @@ interface PickedFile {
   zip: boolean;
 }
 
+type UploadMode = 'file' | 'folder';
+
+/** What sits under the drop zone: why a pick was refused, or where a dropped folder belongs. */
+type FolderNotice =
+  | { type: 'error'; problem: FolderProblem | 'readFailed'; count?: number; bytes?: number }
+  | { type: 'info' };
+
+/** Whether a drop holds a folder, which a drop zone for one file cannot take. */
+function dropHasFolder(dataTransfer: DataTransfer | null): boolean {
+  const items = Array.from(dataTransfer?.items ?? []);
+  return items.some((item) => item.webkitGetAsEntry?.()?.isDirectory === true);
+}
+
+function noticeText(notice: FolderNotice, t: TFunction, language: string): string {
+  if (notice.type === 'info') return t('upload.folder.useFolderMode');
+  const key = `upload.folder.errors.${notice.problem}` as const;
+  switch (notice.problem) {
+    case 'tooFewSlices':
+      return t(key, {
+        files: formatNumber(notice.count ?? 0, language),
+        min: formatNumber(MIN_FOLDER_SLICES, language),
+      });
+    case 'tooMany':
+      return t(key, {
+        files: formatNumber(notice.count ?? 0, language),
+        max: formatNumber(MAX_FOLDER_FILES, language),
+      });
+    case 'tooLarge':
+      return t(key, {
+        size: sizeComparedWith(notice.bytes ?? 0, MAX_UPLOAD_BYTES.volume, language),
+        max: formatSize(MAX_UPLOAD_BYTES.volume, language),
+      });
+    default:
+      return t(key);
+  }
+}
+
 export default function UploadWizardPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { message } = App.useApp();
   const [params] = useSearchParams();
   const preselectedId = params.get('caseId');
   // The steps lie side by side only where the side menu is open; below that they stack.
-  const wide = Grid.useBreakpoint().lg === true;
+  const breakpoints = Grid.useBreakpoint();
+  const wide = breakpoints.lg === true;
+  // Below 576 px the switch fills the card.
+  const narrow = breakpoints.sm === false;
 
   const [step, setStep] = useState(0);
   const [picked, setPicked] = useState<PatientDto | null>(null);
   const [file, setFile] = useState<PickedFile | null>(null);
+  const [mode, setMode] = useState<UploadMode>('file');
+  const [folder, setFolder] = useState<DicomFolder | null>(null);
+  const [notice, setNotice] = useState<FolderNotice | null>(null);
+  const [reading, setReading] = useState(false);
   const [zipContent, setZipContent] = useState<ZipContent>('dicomSeries');
   const [modality, setModality] = useState('CR');
   const [bodyPart, setBodyPart] = useState('CHEST');
@@ -113,14 +173,25 @@ export default function UploadWizardPage() {
   const patient = picked ?? preselected.data ?? null;
 
   const zip = file?.zip ? zipContent : null;
-  const modalities = modalityOptions(file?.spec.kind ?? 'image', zip);
+  const modalities = modalityOptions(file || folder ? (file?.spec.kind ?? 'volume') : 'image', zip);
 
   const applyModalities = (kind: UploadKind, zipChoice: ZipContent | null) => {
     const options = modalityOptions(kind, zipChoice);
     if (!options.includes(modality)) setModality(options[0] ?? modality);
   };
 
+  // A reading that is no longer wanted (the mode changed, the page closed) is stopped and its
+  // result is dropped.
+  const readAbort = useRef<AbortController | null>(null);
+  const stopReading = () => {
+    readAbort.current?.abort();
+    readAbort.current = null;
+    setReading(false);
+  };
+  useEffect(() => () => readAbort.current?.abort(), []);
+
   const beforeUpload = (candidate: File) => {
+    setNotice(null);
     const check = checkUploadFile(candidate);
     if (check.ok) {
       const isZip = isZipFile(candidate.name);
@@ -137,6 +208,48 @@ export default function UploadWizardPage() {
     return Upload.LIST_IGNORE; // never let antd upload by itself
   };
 
+  // Only the first file of a batch starts the reading, and a pick made while one is running is
+  // ignored; the component calls this once per file.
+  const beforeFolderUpload = (candidate: File, batch: File[]) => {
+    if (candidate === batch[0] && !readAbort.current) void readFolder(batch);
+    return Upload.LIST_IGNORE;
+  };
+
+  const readFolder = async (batch: File[]) => {
+    const reader = new AbortController();
+    readAbort.current = reader;
+    setNotice(null);
+    setFolder(null);
+    setReading(true);
+    try {
+      const read = await readDicomFolder(batch, reader.signal);
+      if (reader.signal.aborted) return;
+      if (read.ok) {
+        setFolder(read.folder);
+        applyModalities('volume', null);
+        if (bodyPart === 'CHEST') setBodyPart('ABDOMEN');
+      } else {
+        setNotice({ type: 'error', ...read });
+      }
+    } catch {
+      if (reader.signal.aborted) return;
+      setNotice({ type: 'error', problem: 'readFailed' });
+    } finally {
+      if (readAbort.current === reader) {
+        readAbort.current = null;
+        setReading(false);
+      }
+    }
+  };
+
+  const changeMode = (next: UploadMode) => {
+    stopReading();
+    setMode(next);
+    setFile(null);
+    setFolder(null);
+    setNotice(null);
+  };
+
   const changeZipContent = (next: ZipContent) => {
     setZipContent(next);
     applyModalities('volume', next);
@@ -149,7 +262,12 @@ export default function UploadWizardPage() {
   };
 
   const startUpload = async () => {
-    if (!patient || !file) return;
+    if (!patient) return;
+    if (folder) {
+      run({ patientId: patient.id, folder, modalityHint: modality, bodyPartHint: bodyPart });
+      return;
+    }
+    if (!file) return;
     let sliceSpacingMm: StartUploadInput['sliceSpacingMm'];
     if (zip === 'imageStack') {
       const values = await spacingForm.validateFields().catch(() => null);
@@ -175,8 +293,11 @@ export default function UploadWizardPage() {
   const dropZone = useRef<HTMLDivElement>(null);
   const focusDropZone = useRef(false);
   const restart = () => {
+    stopReading();
     flow.reset();
     setFile(null);
+    setFolder(null);
+    setNotice(null);
     setStep(1);
     focusDropZone.current = true;
   };
@@ -186,6 +307,14 @@ export default function UploadWizardPage() {
     focusDropZone.current = false;
     dropZone.current?.querySelector<HTMLElement>('.ant-upload-btn')?.focus();
   }, [step]);
+
+  // The drop zone's button points to the message under it, so that the next focus repeats it.
+  useEffect(() => {
+    const button = dropZone.current?.querySelector<HTMLElement>('.ant-upload-btn');
+    if (!button) return;
+    if (notice) button.setAttribute('aria-describedby', NOTICE_ID);
+    else button.removeAttribute('aria-describedby');
+  }, [notice, mode, step]);
 
   const cancel = () => {
     flow.cancel();
@@ -208,7 +337,11 @@ export default function UploadWizardPage() {
           },
           {
             title: t('upload.steps.file'),
-            content: file && <StepFileName name={file.file.name} />,
+            content: folder ? (
+              <StepFolderName name={folder.name} />
+            ) : (
+              file && <StepFileName name={file.file.name} />
+            ),
           },
           { title: t('upload.steps.process') },
         ]}
@@ -236,21 +369,78 @@ export default function UploadWizardPage() {
 
         {step === 1 && (
           <>
-            <div ref={dropZone}>
-              <Upload.Dragger
-                accept={ACCEPT_ATTRIBUTE}
-                multiple={false}
-                maxCount={1}
-                showUploadList={false}
-                beforeUpload={beforeUpload}
-              >
-                <p className="ant-upload-drag-icon">
-                  <InboxOutlined />
-                </p>
-                <p className="ant-upload-text">{t('upload.dropTitle')}</p>
-                <p className="ant-upload-hint">{t('upload.dropHint')}</p>
-              </Upload.Dragger>
+            <Segmented<UploadMode>
+              className="upload-mode"
+              aria-label={t('upload.folder.mode.label')}
+              block={narrow}
+              size={narrow ? 'large' : 'middle'}
+              value={mode}
+              onChange={changeMode}
+              options={[
+                { value: 'file', label: t('upload.folder.mode.file') },
+                { value: 'folder', label: t('upload.folder.mode.folder') },
+              ]}
+            />
+            <div
+              ref={dropZone}
+              onDropCapture={(event) => {
+                if (mode !== 'file' || !dropHasFolder(event.dataTransfer)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setNotice({ type: 'info' });
+              }}
+            >
+              {mode === 'folder' ? (
+                <Upload.Dragger
+                  className="upload-folder-drop"
+                  directory
+                  multiple
+                  showUploadList={false}
+                  beforeUpload={beforeFolderUpload}
+                >
+                  <p className="ant-upload-drag-icon">
+                    <InboxOutlined />
+                  </p>
+                  <p className="ant-upload-text">{t('upload.folder.dropTitle')}</p>
+                  {reading ? (
+                    <div className="ant-upload-hint" role="status">
+                      <Spin size="small" /> {t('upload.folder.reading')}
+                    </div>
+                  ) : (
+                    <p className="ant-upload-hint">
+                      {t('upload.folder.dropHint', {
+                        maxFiles: formatNumber(MAX_FOLDER_FILES, i18n.language),
+                        maxSize: formatSize(MAX_UPLOAD_BYTES.volume, i18n.language),
+                      })}
+                    </p>
+                  )}
+                </Upload.Dragger>
+              ) : (
+                <Upload.Dragger
+                  accept={ACCEPT_ATTRIBUTE}
+                  multiple={false}
+                  maxCount={1}
+                  showUploadList={false}
+                  beforeUpload={beforeUpload}
+                >
+                  <p className="ant-upload-drag-icon">
+                    <InboxOutlined />
+                  </p>
+                  <p className="ant-upload-text">{t('upload.dropTitle')}</p>
+                  <p className="ant-upload-hint">{t('upload.dropHint')}</p>
+                </Upload.Dragger>
+              )}
             </div>
+
+            {notice && (
+              <Alert
+                id={NOTICE_ID}
+                className="upload-folder-alert"
+                type={notice.type === 'info' ? 'info' : 'error'}
+                showIcon
+                title={noticeText(notice, t, i18n.language)}
+              />
+            )}
 
             {file && (
               <div className="picked-file" data-testid="picked-file">
@@ -269,6 +459,39 @@ export default function UploadWizardPage() {
                   aria-label={t('upload.removeFile')}
                   onClick={() => setFile(null)}
                 />
+              </div>
+            )}
+
+            {folder && (
+              <div aria-live="polite">
+                <div className="picked-file" data-testid="picked-folder">
+                  <FolderOpenOutlined />
+                  <span className="picked-file__name">{folder.name}</span>
+                  <Tag color="geekblue">{t('upload.folder.kind')}</Tag>
+                  <Tag>
+                    {t('upload.folder.files', {
+                      files: formatNumber(folder.dicom.length, i18n.language),
+                    })}
+                  </Tag>
+                  <Tag>{formatBytes(folder.zipBytes)}</Tag>
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<DeleteOutlined />}
+                    aria-label={t('upload.removeFile')}
+                    onClick={() => {
+                      setFolder(null);
+                      dropZone.current?.querySelector<HTMLElement>('.ant-upload-btn')?.focus();
+                    }}
+                  />
+                </div>
+                {folder.other > 0 && (
+                  <Typography.Text type="secondary" className="upload-folder-left-out">
+                    {t('upload.folder.leftOut', {
+                      others: formatNumber(folder.other, i18n.language),
+                    })}
+                  </Typography.Text>
+                )}
               </div>
             )}
 
@@ -302,7 +525,7 @@ export default function UploadWizardPage() {
               <Button
                 type="primary"
                 icon={<CloudUploadOutlined />}
-                disabled={!file || !patient}
+                disabled={(!file && !folder) || !patient}
                 onClick={() => void startUpload()}
               >
                 {t('upload.start')}
@@ -399,8 +622,9 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
           })
         : null;
     // A known reason is read before the button that does what it says. The same file would fail
-    // again, so the only way on is another file.
-    if (flow.failure && parts?.text) {
+    // again, so the only way on is another file. A file of a folder that cannot be read fails
+    // the same way until the folder is chosen again.
+    if (flow.failure && (parts?.text || flow.failure.kind === 'folder')) {
       return (
         <Result
           status="error"
@@ -409,7 +633,9 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
             <div className="inline-column upload-failure">
               <FailureAlert failure={flow.failure} kind={flow.kind} parts={parts} />
               <Button type="primary" className="upload-failure__choose" onClick={onRestart}>
-                {t('upload.chooseAnother')}
+                {t(
+                  flow.source === 'folder' ? 'upload.chooseAnotherFolder' : 'upload.chooseAnother',
+                )}
               </Button>
             </div>
           }
@@ -435,15 +661,18 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
   }
 
   const processing = flow.phase === 'processing';
+  const preparing = flow.phase === 'preparing';
   const percent =
     flow.phase === 'uploading'
       ? flow.percent
-      : processing
-        ? Math.round(flow.processingPercent)
-        : PHASE_PERCENT[flow.phase];
+      : preparing
+        ? Math.floor(((flow.prepared?.done ?? 0) / Math.max(flow.prepared?.total ?? 1, 1)) * 100)
+        : processing
+          ? Math.round(flow.processingPercent)
+          : PHASE_PERCENT[flow.phase];
   const phaseKey =
     flow.phase === 'idle' ? 'initializing' : processing ? processingKey(flow) : flow.phase;
-  const cancellable = flow.phase === 'initializing' || flow.phase === 'uploading';
+  const cancellable = preparing || flow.phase === 'initializing' || flow.phase === 'uploading';
 
   return (
     <div className="process-step" data-testid="process-step">
@@ -454,8 +683,22 @@ function ProcessStep({ flow, patientId, onRestart, onRetry, onCancel }: ProcessS
       <Progress
         percent={percent}
         status={processing ? 'active' : 'normal'}
-        aria-label={t(processing ? 'upload.processingLabel' : 'upload.progressLabel')}
+        aria-label={t(
+          processing
+            ? 'upload.processingLabel'
+            : preparing
+              ? 'upload.folder.packingLabel'
+              : 'upload.progressLabel',
+        )}
       />
+      {preparing && flow.prepared && (
+        <Typography.Text type="secondary" data-testid="packed-progress">
+          {t('upload.folder.packed', {
+            done: formatNumber(flow.prepared.done, i18n.language),
+            total: formatNumber(flow.prepared.total, i18n.language),
+          })}
+        </Typography.Text>
+      )}
       {flow.phase === 'uploading' && flow.parts && (
         <Typography.Text type="secondary" aria-live="polite" data-testid="parts-progress">
           {t('upload.partsProgress', { done: flow.parts.done, total: flow.parts.total })}
@@ -532,6 +775,15 @@ function FailureAlert({
     }
     case 'timeout':
       return <Alert type="error" showIcon style={FAILURE_STYLE} title={t(TIMEOUT_KEYS[kind])} />;
+    case 'folder':
+      return (
+        <Alert
+          type="error"
+          showIcon
+          style={FAILURE_STYLE}
+          title={t('upload.folder.errors.readFailed')}
+        />
+      );
     case 'invalidResponse':
       return (
         <Alert
