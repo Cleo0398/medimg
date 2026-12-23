@@ -159,6 +159,25 @@ describe('AppLayout', () => {
     expect(screen.getByRole('link', { name: 'MedImg' })).toHaveAttribute('href', '/dashboard');
   });
 
+  it('marks the current page for a screen reader, and only that page', () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    renderWithProviders(<AppLayout />, { route: '/cases' });
+
+    const current = screen
+      .getAllByRole('menuitem')
+      .filter((item) => item.getAttribute('aria-current') === 'page');
+    expect(current.map((item) => item.textContent)).toEqual(['Cases']);
+  });
+
+  it('marks no page as current outside the navigation', () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    renderWithProviders(<AppLayout />, { route: '/about' });
+
+    for (const item of screen.getAllByRole('menuitem')) {
+      expect(item).not.toHaveAttribute('aria-current');
+    }
+  });
+
   it('hides upload from a read-only researcher but keeps the sample cases', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref', researcher));
     renderWithProviders(<AppLayout />, { route: '/cases' });

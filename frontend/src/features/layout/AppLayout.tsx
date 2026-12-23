@@ -1,18 +1,10 @@
 import {
-  AppstoreOutlined,
-  AuditOutlined,
-  CloudUploadOutlined,
-  DashboardOutlined,
   DoubleLeftOutlined,
   DoubleRightOutlined,
   DownOutlined,
-  ExperimentOutlined,
-  FundProjectionScreenOutlined,
-  FolderOpenOutlined,
   KeyOutlined,
   LogoutOutlined,
   InfoCircleOutlined,
-  TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import {
@@ -22,50 +14,26 @@ import {
   ConfigProvider,
   Dropdown,
   Layout,
-  Menu,
   Space,
   Tag,
   Tooltip,
   Typography,
   type MenuProps,
 } from 'antd';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router';
-import { primaryRole, selectPasswordChangeRequired, useAuthStore } from '@/features/auth/authStore';
-import { useCan, type Permission } from '@/features/auth/permissions';
-import { CHANGE_PASSWORD_PATH, HOME_PATH } from '@/features/auth/redirects';
+import { Outlet, useLocation, useMatch, useNavigate } from 'react-router';
+import { primaryRole, useAuthStore } from '@/features/auth/authStore';
+import { CHANGE_PASSWORD_PATH } from '@/features/auth/redirects';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
-import type { Messages } from '@/i18n/locales/vi';
 import { NO_OVERRIDE, viewerTheme } from '@/app/viewerTheme';
 import { LanguageSwitch } from './LanguageSwitch';
+import { Brand, NavMenu } from './NavMenu';
 import { UnsavedDialog } from './UnsavedDialog';
 import { LeaveGuardContext } from '@/features/auth/leaveGuard';
 import { useLeaving } from './useLeaving';
+import { useNavEntries } from './useNavEntries';
 import { useWorkspaceStore } from './workspaceStore';
-
-interface NavItem {
-  path: string;
-  icon: ReactNode;
-  labelKey: `nav.${keyof Messages['nav']}`;
-  /** Shown only to users with this permission. */
-  permission?: Permission;
-}
-
-const NAV_ITEMS: NavItem[] = [
-  { path: '/dashboard', icon: <DashboardOutlined />, labelKey: 'nav.dashboard' },
-  { path: '/cases', icon: <FolderOpenOutlined />, labelKey: 'nav.cases' },
-  { path: '/samples', icon: <AppstoreOutlined />, labelKey: 'nav.samples' },
-  { path: '/upload', icon: <CloudUploadOutlined />, labelKey: 'nav.upload', permission: 'upload' },
-];
-
-/** The Administration group (admins only). */
-const ADMIN_ITEMS: NavItem[] = [
-  { path: '/admin/users', icon: <TeamOutlined />, labelKey: 'nav.users' },
-  { path: '/admin/models', icon: <ExperimentOutlined />, labelKey: 'nav.models' },
-  { path: '/admin/audit', icon: <AuditOutlined />, labelKey: 'nav.audit' },
-  { path: '/admin/resources', icon: <FundProjectionScreenOutlined />, labelKey: 'nav.resources' },
-];
 
 export function DemoBanner() {
   const { t } = useTranslation();
@@ -81,12 +49,10 @@ export default function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
-  // While a temporary password must be replaced, nothing else is offered.
-  const mustChangePassword = useAuthStore(selectPasswordChangeRequired);
   const { signOut, confirmLeave, busy, spinning, asking, stay, leave } = useLeaving();
   const logoutButton = useRef<HTMLButtonElement>(null);
   const nameId = useId();
-  const can = useCan();
+  const { items: menuItems, selected } = useNavEntries();
   const role = primaryRole(user);
 
   // The viewer is one dark workspace with its navigation folded; the report page is not part of it.
@@ -99,22 +65,6 @@ export default function AppLayout() {
   useEffect(() => {
     if (!isViewer) resetWorkspace();
   }, [isViewer, resetWorkspace]);
-
-  const navItems = mustChangePassword
-    ? []
-    : NAV_ITEMS.filter((i) => !i.permission || can(i.permission));
-  const adminItems = mustChangePassword || !can('administer') ? [] : ADMIN_ITEMS;
-  const selected = [...navItems, ...adminItems]
-    .filter((i) => location.pathname === i.path || location.pathname.startsWith(`${i.path}/`))
-    .sort((a, b) => b.path.length - a.path.length)[0]?.path;
-
-  const toMenuItem = (i: NavItem) => ({ key: i.path, icon: i.icon, label: t(i.labelKey) });
-  const menuItems: MenuProps['items'] = [
-    ...navItems.map(toMenuItem),
-    ...(adminItems.length > 0
-      ? [{ type: 'group' as const, label: t('nav.admin'), children: adminItems.map(toMenuItem) }]
-      : []),
-  ];
 
   const accountItems: MenuProps['items'] = [
     {
@@ -147,28 +97,8 @@ export default function AppLayout() {
           onBreakpoint={setBelowLg}
           trigger={null}
         >
-          <Link to={HOME_PATH} className="app-sider__brand">
-            <span className="brand-mark brand-mark--small" aria-hidden>
-              <svg viewBox="0 0 32 32" width="22" height="22">
-                <path
-                  d="M6 16h5l2.5-7 5 14 2.5-7h5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
-            <span className="app-sider__name">{t('common.appName')}</span>
-          </Link>
-          <Menu
-            theme="dark"
-            mode="inline"
-            selectedKeys={selected ? [selected] : []}
-            items={menuItems}
-            onClick={({ key }) => void navigate(key)}
-          />
+          <Brand />
+          <NavMenu items={menuItems} selected={selected} onChoose={(key) => void navigate(key)} />
           {isViewer && !belowLg && (
             <button
               type="button"
