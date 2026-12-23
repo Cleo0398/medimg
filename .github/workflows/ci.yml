@@ -529,7 +529,7 @@ jobs:
           tags: medimg-core-service:dev
           load: true
           cache-from: type=gha,scope=core-service
-      - name: Time core-service and start the web timer
+      - name: Time the core-service build and start the web timer
         run: echo "CORE_SECONDS=$(( $(date +%s) - CORE_START ))" >> "$GITHUB_ENV" && echo "WEB_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Build web image (linux/amd64)
         uses: docker/build-push-action@v7
@@ -538,12 +538,14 @@ jobs:
           tags: medimg-web:dev
           load: true
           cache-from: type=gha,scope=web
+      - name: Time the web build
+        run: echo "WEB_SECONDS=$(( $(date +%s) - WEB_START ))" >> "$GITHUB_ENV"
       - name: Facts of core-service (linux/amd64)
         id: core-facts
         run: python3 deploy/ci/image-facts.py --image medimg-core-service:dev --kind core --build-seconds "$CORE_SECONDS" --min-jars "$CORE_MIN_JARS" --output-name core-facts
       - name: Facts of web (linux/amd64)
         id: web-facts
-        run: python3 deploy/ci/image-facts.py --image medimg-web:dev --kind web --build-seconds "$(( $(date +%s) - WEB_START ))" --output-name web-facts
+        run: python3 deploy/ci/image-facts.py --image medimg-web:dev --kind web --build-seconds "$WEB_SECONDS" --output-name web-facts
 
   light-images-arm64:
     needs: changes
@@ -602,13 +604,18 @@ jobs:
       - name: Every container runs an arm64 image
         run: |
           fail=0
-          for id in $(docker compose -f deploy/docker-compose.yml --profile full ps -q); do
-            name=$(docker inspect -f '{{.Name}}' "$id")
+          for service in postgres redis seaweedfs core-service web; do
+            id=$(docker compose -f deploy/docker-compose.yml --profile full ps -q "$service" || true)
+            if [ -z "$id" ]; then
+              echo "::error::stack linux/arm64: no running container for $service"
+              fail=1
+              continue
+            fi
             arch=$(docker image inspect -f '{{.Architecture}}' "$(docker inspect -f '{{.Image}}' "$id")")
-            echo "$name $arch"
-            [ "$arch" = arm64 ] || fail=1
+            echo "$service $arch"
+            [ "$arch" = arm64 ] || { echo "::error::stack linux/arm64: $service does not run an arm64 image"; fail=1; }
           done
-          [ "$fail" = 0 ] || { echo "::error::stack linux/arm64: a container does not run an arm64 image"; exit 1; }
+          [ "$fail" = 0 ] || exit 1
       - name: core-service linux/arm64, readiness
         run: |
           body=$(curl -fsS http://localhost:8080/actuator/health/readiness) || { echo "::error::core-service linux/arm64: readiness request failed"; exit 1; }
