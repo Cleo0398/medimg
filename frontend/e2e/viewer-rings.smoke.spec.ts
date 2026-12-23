@@ -306,7 +306,7 @@ test.describe('on a touch screen', () => {
     await expectNoRing(page);
   });
 
-  test('a tap on the opacity handle keeps antd ring', async ({ page }) => {
+  test("a tap on the opacity handle keeps antd's ring", async ({ page }) => {
     await mockBackend(page);
     await page.goto(`/studies/${STUDY_ID}`);
     const handle = page.getByRole('slider', { name: OPACITY });
@@ -364,7 +364,7 @@ test('the layer opacity handle shows the light teal ring by keyboard', async ({ 
   await expectNoRing(page);
 });
 
-test('hover, press and drag on a handle keep antd ring', async ({ page }) => {
+test("hover, press and drag on a handle keep antd's ring", async ({ page }) => {
   await openViewer(page);
   const handle = page.getByRole('slider', { name: OPACITY });
   await handle.hover();
@@ -392,7 +392,7 @@ test('a key after a press on the handle shows the light teal ring', async ({ pag
   await expectHandle(handle, { ring: DARK_RING, halo: DARK_HALO });
 });
 
-test('a press on the rail keeps antd ring', async ({ page }) => {
+test("a press on the rail keeps antd's ring", async ({ page }) => {
   await openViewer(page);
   const handle = page.getByRole('slider', { name: OPACITY });
   const before = await handle.getAttribute('aria-valuenow');
@@ -534,11 +534,23 @@ test.describe('forced colours', () => {
   test('a focused slider handle and focused fields still show their focus', async ({ page }) => {
     await page.emulateMedia({ forcedColors: 'active' });
     await openViewer(page);
+    const highlight = await page.evaluate(() => {
+      const probe = document.createElement('div');
+      probe.style.cssText = 'border: 1px solid Highlight; outline: 1px solid Highlight;';
+      document.body.append(probe);
+      const style = getComputedStyle(probe);
+      const colour = style.borderTopColor;
+      const outline = style.outlineColor;
+      probe.remove();
+      return { colour, outline };
+    });
+    expect(highlight.colour).toBe(highlight.outline);
     for (const target of [model(page), page.locator('#ai-threshold')]) {
       const box = wrapperOf(page, target);
       const rest = (await fieldLook(box)).colour;
       await tabTo(page, target);
       await expect.poll(async () => (await fieldLook(box)).colour).not.toBe(rest);
+      await expect.poll(async () => (await fieldLook(box)).colour).toBe(highlight.colour);
     }
     const handle = page.getByRole('slider', { name: OPACITY });
     await tabTo(page, handle);
@@ -546,9 +558,9 @@ test.describe('forced colours', () => {
       .poll(async () =>
         handle.evaluate((el) => {
           const after = getComputedStyle(el, '::after');
-          return `${after.outlineStyle} ${after.outlineWidth}`;
+          return `${after.outlineStyle} ${after.outlineWidth} ${after.outlineColor}`;
         }),
       )
-      .toBe('solid 2px');
+      .toBe(`solid 2px ${highlight.outline}`);
   });
 });

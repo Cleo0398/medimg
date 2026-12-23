@@ -302,7 +302,7 @@ describe('viewer theme inside the app theme', () => {
     expect(before.size).toBeGreaterThan(5);
     // The viewer's fields differ from the dark algorithm alone in exactly these three variables.
     const focusBorder = /^--ant-(input|input-number|select)-active-border-color:(.*)$/;
-    const changed = new Map<string, string>();
+    const changed = new Map<string, Set<string>>();
     for (const [selector, body] of before) {
       const got = new Set((after.get(selector) ?? '').split(';'));
       const wanted = new Set(body.split(';'));
@@ -310,7 +310,11 @@ describe('viewer theme inside the app theme', () => {
       const gained = [...got].filter((d) => !wanted.has(d));
       for (const d of gained) {
         const match = focusBorder.exec(d);
-        if (match) changed.set(`${match[1]}`, `${match[2]}`);
+        if (match) {
+          const values = changed.get(`${match[1]}`) ?? new Set<string>();
+          values.add(`${match[2]}`);
+          changed.set(`${match[1]}`, values);
+        }
       }
       expect(
         lost.filter((d) => !focusBorder.test(d)),
@@ -321,10 +325,10 @@ describe('viewer theme inside the app theme', () => {
         selector,
       ).toEqual([]);
     }
-    expect(Object.fromEntries(changed)).toEqual({
-      input: '#5cc8cf',
-      'input-number': '#5cc8cf',
-      select: '#5cc8cf',
+    expect(Object.fromEntries([...changed].map(([k, v]) => [k, [...v]]))).toEqual({
+      input: ['#5cc8cf'],
+      'input-number': ['#5cc8cf'],
+      select: ['#5cc8cf'],
     });
   });
 
