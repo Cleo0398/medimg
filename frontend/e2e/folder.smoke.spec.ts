@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { LIGHT_RING, expectNoRing, expectOnlyRing, note, tabTo } from './fixtures/focusRing';
 
 const PATIENT_ID = '21212121-2121-4212-8212-212121212121';
 const UPLOAD_ID = '66666666-6666-4666-8666-666666666666';
@@ -216,4 +217,29 @@ test('a DICOM folder is packed into one ZIP in the browser and uploaded', async 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('the folder switch and the drop zone have the teal ring by Tab, and a click shows none', async ({
+  page,
+}) => {
+  await mockBackend(page);
+  await page.goto(`/upload?caseId=${PATIENT_ID}`);
+  await page.getByRole('button', { name: 'Next' }).click();
+
+  // The switch: antd draws the ring on the item around the focused radio.
+  await tabTo(page, page.getByRole('radio', { name: 'File' }));
+  const item = await expectOnlyRing(page, { colour: LIGHT_RING, offset: '1px', around: true });
+  expect(item.contrast, 'the switch').toBeGreaterThanOrEqual(3);
+  expect(item.clippedBy, 'the ring of the switch is not cut off').toBeNull();
+
+  // The drop zone: the ring is on the focused zone, and its dashed box does not cut it off.
+  await tabTo(page, page.locator('.ant-upload-btn'));
+  // antd draws this ring with no gap.
+  const zone = await expectOnlyRing(page, { colour: LIGHT_RING, offset: '0px' });
+  expect(zone.contrast, 'the drop zone').toBeGreaterThanOrEqual(3);
+  expect(zone.clippedBy, 'the ring of the drop zone is not cut off').toBeNull();
+  test.info().annotations.push({ type: 'ring', description: note('drop zone', zone) });
+
+  await page.getByText('Folder', { exact: true }).click();
+  await expectNoRing(page);
 });
