@@ -143,7 +143,24 @@ The OpenAPI document is served by core-service at `/v3/api-docs` (Swagger UI: `/
 | `ai:job:{jobId}:{attempt}:held` | worker → core; TTL 30 s, refreshed by the heartbeat while the CT job is held for memory | tells core the queued job is waiting for free memory, so the UI can say so. Deleted when the job starts or is dropped |
 | `imaging.jobs` | core → ingest-worker (group `ingest-workers`, created by the worker) | `uploadId`, `attempt`, `inputType` (`DICOM_2D`/`ZIP`/`NIFTI`), `inputUri`, `outputPrefix`, `modalityHint`, `bodyPartHint`, `sliceSpacingMm` (JSON `[x,y,z]` or empty) |
 | `imaging.results` | ingest-worker → core (group `core-imaging`) | `uploadId`, `attempt`, `workerId`, `type`, `progress`, `payload` (DONE: the final `inputType` – `DICOM_2D`, `DICOM_SERIES`, `IMAGE_STACK` or `NIFTI` – with `imageUri` for 2D or `volumeUri` and `spacingAssumed` for volumes, plus `thumbnailUri`, `modality`, `dims`, `spacing`), `error` + `retryable` |
-| `ai.results.dlq`, `imaging.results.dlq` | core | result messages that could not be applied after 5 deliveries, kept for inspection |
+| `ai.results.dlq`, `imaging.results.dlq` | core | result messages that could not be applied after 5 deliveries, kept for inspection: 30 days, at most 1 000 entries |
+
+**Stream retention.** Core removes the entries nobody needs any more, so Redis does not fill up: an entry is removed
+only after every consumer group has acknowledged it. Each bound below is the length at which trimming starts, not a
+steady length: a stream keeps its recent history up to the bound, then drops everything the groups are done with.
+Entries no worker has read are never removed, so a stream whose workers are gone keeps them, and
+`medimg_stream_backlog` shows them.
+
+| Streams | Bound | Setting |
+| --- | --- | --- |
+| `ai.jobs.cpu`, `ai.jobs.gpu`, `imaging.jobs` | 1 000 entries | `APP_STREAMS_JOBS_MAXLENGTH` |
+| `ai.results`, `imaging.results` | 2 000 entries | `APP_STREAMS_RESULTS_MAXLENGTH` |
+| `ai.results.dlq`, `imaging.results.dlq` | 30 days and at most 1 000 entries, the oldest go first | `APP_STREAMS_DEADLETTER_MAXAGE`, `APP_STREAMS_DEADLETTER_MAXLENGTH` |
+
+The pass runs every minute (`APP_STREAMS_TRIM_INTERVAL`; `APP_STREAMS_TRIM_ENABLED=false` turns it off). The entries
+left pending by a worker whose heartbeat has been missing for an hour are released by removing its consumer, and the
+trim then removes them; that hour (`APP_STREAMS_TRIM_ORPHANAFTER`) must stay above the longest attempt limit plus five
+minutes, or core does not start.
 
 A CT segmentation (`ct-totalseg`) uses the same job streams. Its DONE payload carries one finding per organ with
 `volumeMl`, the labelmap (`artifacts.segmentation`, voxel value = index + 1 in the model's `labels`) and
