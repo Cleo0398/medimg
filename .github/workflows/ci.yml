@@ -4,11 +4,24 @@ on:
   pull_request:
   push:
     branches: ["**"]
-  # Manual: the input-check-refit job only.
+  # Manual: the input-check-refit job (the default) or the image builds for both platforms.
   workflow_dispatch:
+    inputs:
+      run:
+        description: Which jobs to run
+        type: choice
+        options: [input-check-refit, arm64-images]
+        default: input-check-refit
 
 permissions:
   contents: read
+
+env:
+  # Floor of the core-service jar count, passed to both platforms' facts steps: it keeps an empty or
+  # nearly empty jar list from passing as equal to another one. The image holds 177 dependency jars
+  # on both platforms, and the floor sits 10 % under that. The report fails if the two platforms
+  # were given different floors.
+  CORE_MIN_JARS: "159"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -33,6 +46,7 @@ jobs:
       stack: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.stack == 'true' }}
       samples: ${{ steps.filter.outputs.samples == 'true' }}
       input-check: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.input-check == 'true' }}
+      light-images: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.light-images == 'true' }}
     steps:
       - id: scope
         run: echo "full=${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}" >> "$GITHUB_OUTPUT"
@@ -95,6 +109,11 @@ jobs:
               - ai/inference/Dockerfile
               - ai/inference/pyproject.toml
               - tools/fetch_samples.py
+              - .github/workflows/ci.yml
+            light-images:
+              - backend/core-service/**
+              - frontend/**
+              - deploy/**
               - .github/workflows/ci.yml
             stack:
               - backend/core-service/**
@@ -412,7 +431,7 @@ jobs:
   # 2,400-image download. Its artifact holds the statistics file, fit.md and reference_scores.csv,
   # to compare with the committed cxr_feature_stats.npz.
   input-check-refit:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.run == 'input-check-refit'
     runs-on: ubuntu-latest
     steps:
       - name: Free disk space
@@ -484,6 +503,177 @@ jobs:
       - name: Model cards match the code
         run: python check_model_cards.py
 
+  # core-service and web built for both platforms, with the same content on each. The amd64 job
+  # reads the Actions cache the e2e job fills and writes nothing; the arm64 job builds on a native
+  # arm64 runner with plain `docker build` and no cache, because arm64 layers in the cache would push
+  # the amd64 layers out of its 10 GB limit. The arm64 job also starts the unchanged compose stack
+  # with the arm64 images.
+  light-images-amd64:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.light-images == 'true' || (github.event_name == 'workflow_dispatch' && inputs.run == 'arm64-images')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      core-facts: ${{ steps.core-facts.outputs.core-facts }}
+      web-facts: ${{ steps.web-facts.outputs.web-facts }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Facts script self-test
+        run: python3 deploy/ci/image-facts.py --self-test
+      - name: Start the core-service build timer
+        run: echo "CORE_START=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Build core-service image (linux/amd64)
+        uses: docker/build-push-action@v7
+        with:
+          context: backend/core-service
+          tags: medimg-core-service:dev
+          load: true
+          cache-from: type=gha,scope=core-service
+      - name: Time the core-service build and start the web timer
+        run: echo "CORE_SECONDS=$(( $(date +%s) - CORE_START ))" >> "$GITHUB_ENV" && echo "WEB_START=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Build web image (linux/amd64)
+        uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          tags: medimg-web:dev
+          load: true
+          cache-from: type=gha,scope=web
+      - name: Time the web build
+        run: echo "WEB_SECONDS=$(( $(date +%s) - WEB_START ))" >> "$GITHUB_ENV"
+      - name: Facts of core-service (linux/amd64)
+        id: core-facts
+        run: python3 deploy/ci/image-facts.py --image medimg-core-service:dev --kind core --build-seconds "$CORE_SECONDS" --min-jars "$CORE_MIN_JARS" --output-name core-facts
+      - name: Facts of web (linux/amd64)
+        id: web-facts
+        run: python3 deploy/ci/image-facts.py --image medimg-web:dev --kind web --build-seconds "$WEB_SECONDS" --output-name web-facts
+
+  light-images-arm64:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.light-images == 'true' || (github.event_name == 'workflow_dispatch' && inputs.run == 'arm64-images')) }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    outputs:
+      core-facts: ${{ steps.core-facts.outputs.core-facts }}
+      web-facts: ${{ steps.web-facts.outputs.web-facts }}
+    steps:
+      # The runner must really be arm64 and carry the tools the job uses; the disk and Docker
+      # figures stay in the log and the summary.
+      - name: Runner check (linux/arm64)
+        run: |
+          for tool in docker python3 curl; do
+            command -v "$tool" > /dev/null || { echo "::error::linux/arm64 runner: $tool is missing"; exit 1; }
+          done
+          uname -m; nproc; free -g; df -h /
+          docker version; docker buildx version; docker compose version
+          echo "storage driver: $(docker info -f '{{.Driver}}')"
+          [ "$(uname -m)" = aarch64 ] || { echo "::error::linux/arm64 runner: uname -m is $(uname -m), expected aarch64"; exit 1; }
+          {
+            echo "### arm64 runner"
+            echo '```'
+            df -h /
+            docker --version
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v7
+      - name: Facts script self-test
+        run: python3 deploy/ci/image-facts.py --self-test
+      # Plain `docker build`, tagged the way compose expects, with no cache option.
+      - name: Build core-service image (linux/arm64)
+        run: |
+          start=$(date +%s)
+          docker build -t medimg-core-service:dev backend/core-service
+          echo "CORE_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+      - name: Build web image (linux/arm64)
+        run: |
+          start=$(date +%s)
+          docker build -t medimg-web:dev frontend
+          echo "WEB_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+      - name: Facts of core-service (linux/arm64)
+        id: core-facts
+        run: python3 deploy/ci/image-facts.py --image medimg-core-service:dev --kind core --build-seconds "$CORE_SECONDS" --min-jars "$CORE_MIN_JARS" --output-name core-facts
+      - name: Facts of web (linux/arm64)
+        id: web-facts
+        run: python3 deploy/ci/image-facts.py --image medimg-web:dev --kind web --build-seconds "$WEB_SECONDS" --output-name web-facts
+      - name: web linux/arm64, nginx -t
+        run: |
+          docker run --rm medimg-web:dev nginx -t || { echo "::error::web linux/arm64: nginx -t failed"; exit 1; }
+      # The compose file is used as it is, with the images built above; Docker pulls the arm64
+      # variants of PostgreSQL, Redis and SeaweedFS by itself. This starts them and core-service.
+      - name: Start the stack (linux/arm64)
+        run: docker compose -f deploy/docker-compose.yml --profile full up -d --no-build --wait --wait-timeout 300 web
+      - name: Every container runs an arm64 image
+        run: |
+          fail=0
+          for service in postgres redis seaweedfs core-service web; do
+            id=$(docker compose -f deploy/docker-compose.yml --profile full ps -q "$service" || true)
+            if [ -z "$id" ]; then
+              echo "::error::stack linux/arm64: no running container for $service"
+              fail=1
+              continue
+            fi
+            arch=$(docker image inspect -f '{{.Architecture}}' "$(docker inspect -f '{{.Image}}' "$id")")
+            echo "$service $arch"
+            [ "$arch" = arm64 ] || { echo "::error::stack linux/arm64: $service does not run an arm64 image"; fail=1; }
+          done
+          [ "$fail" = 0 ] || exit 1
+      - name: core-service linux/arm64, readiness
+        run: |
+          body=$(curl -fsS http://localhost:8080/actuator/health/readiness) || { echo "::error::core-service linux/arm64: readiness request failed"; exit 1; }
+          echo "$body"
+          case "$body" in *'"status":"UP"'*) ;; *) echo "::error::core-service linux/arm64: readiness is not UP"; exit 1 ;; esac
+      # The versions come from the migration file names, so a new migration needs no edit here.
+      - name: core-service linux/arm64, Flyway versions
+        run: |
+          expected=$(ls backend/core-service/src/main/resources/db/migration | sed -n 's/^V\([0-9]*\)__.*\.sql$/\1/p' | sort -n)
+          actual=$(docker compose -f deploy/docker-compose.yml exec -T postgres psql -U postgres -d medimg -Atc "select version from medimg.flyway_schema_history where success and version is not null order by version::int")
+          echo "migration files: $(echo $expected)"
+          echo "applied:         $(echo $actual)"
+          [ -n "$expected" ] && [ "$expected" = "$actual" ] || { echo "::error::core-service linux/arm64: the applied Flyway versions differ from the migration files"; exit 1; }
+      - name: web linux/arm64, /healthz and the index page
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8088/healthz)
+          [ "$code" = 200 ] || { echo "::error::web linux/arm64: /healthz answered $code"; exit 1; }
+          curl -fsS http://localhost:8088/ | grep -q '<div id="root">' || { echo "::error::web linux/arm64: the index page has no root element"; exit 1; }
+      - name: Service logs
+        if: failure()
+        run: |
+          for s in core-service web postgres redis seaweedfs; do
+            echo "::group::$s"
+            docker compose -f deploy/docker-compose.yml --profile full logs --no-color --tail 200 "$s" || true
+            echo "::endgroup::"
+          done
+      - name: Stop the stack
+        if: always()
+        run: docker compose -f deploy/docker-compose.yml --profile full down -v
+
+  # Fails unless every image job passed. On pushes to dev and main and on the manual image run the
+  # report always runs and a skipped image job fails it, so a later filter edit cannot switch the
+  # arm64 proof off unnoticed.
+  image-report:
+    needs: [light-images-amd64, light-images-arm64]
+    if: ${{ !cancelled() && (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' && inputs.run == 'arm64-images' || needs.light-images-arm64.result != 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      IMAGES_REQUIRED: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' && inputs.run == 'arm64-images' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare script self-test
+        run: python3 deploy/ci/compare-image-facts.py --self-test
+      # The facts of every image together can be larger than one environment variable may be, so the
+      # job results go through a file. The heredoc is quoted: nothing in the JSON is expanded.
+      - name: Write the job results
+        run: |
+          cat > "$RUNNER_TEMP/needs.json" <<'JSON'
+          ${{ toJSON(needs) }}
+          JSON
+          echo "job results: $(wc -c < "$RUNNER_TEMP/needs.json") bytes"
+      - name: Every image job passed
+        run: python3 deploy/ci/compare-image-facts.py --check-results --needs-file "$RUNNER_TEMP/needs.json"
+      - name: Same content on both platforms
+        run: python3 deploy/ci/compare-image-facts.py --compare --needs-file "$RUNNER_TEMP/needs.json"
+
   # Schema check of the GitHub config files: a typo in dependabot.yml or a workflow would otherwise
   # only show up when GitHub fails to read it.
   repo-config:
@@ -498,6 +688,18 @@ jobs:
         run: pipx run check-jsonschema==0.40.0 --builtin-schema vendor.github-workflows .github/workflows/*.yml
       - name: Dependency verification stays on
         run: python3 deploy/ci/check-dependency-verification.py --self-test && python3 deploy/ci/check-dependency-verification.py
+      # Every base and compose image must keep publishing linux/arm64 at its tag, so the arm64 builds
+      # and the ARM host do not break on a tag that dropped it.
+      - name: Base and compose images are published for amd64 and arm64
+        timeout-minutes: 5
+        run: |
+          python3 deploy/ci/check-image-platforms.py --self-test
+          python3 deploy/ci/check-image-platforms.py \
+            --compose deploy/docker-compose.yml \
+            --compose deploy/docker-compose.ct-restart.yml \
+            --dockerfile backend/core-service/Dockerfile \
+            --dockerfile frontend/Dockerfile \
+            --dockerfile ai/inference/Dockerfile
 
   frontend:
     needs: changes
