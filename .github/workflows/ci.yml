@@ -16,6 +16,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # Floor of the core-service jar count, passed to both platforms' facts steps: it keeps an empty or
+  # nearly empty jar list from passing as equal to another one. The report fails if the two
+  # platforms were given different floors.
+  CORE_MIN_JARS: "50"
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -534,9 +540,7 @@ jobs:
           cache-from: type=gha,scope=web
       - name: Facts of core-service (linux/amd64)
         id: core-facts
-        # --min-jars is the floor of the dependency jar count: it keeps an empty or nearly empty
-        # list from passing as equal to another one.
-        run: python3 deploy/ci/image-facts.py --image medimg-core-service:dev --kind core --build-seconds "$CORE_SECONDS" --min-jars 50 --output-name core-facts
+        run: python3 deploy/ci/image-facts.py --image medimg-core-service:dev --kind core --build-seconds "$CORE_SECONDS" --min-jars "$CORE_MIN_JARS" --output-name core-facts
       - name: Facts of web (linux/amd64)
         id: web-facts
         run: python3 deploy/ci/image-facts.py --image medimg-web:dev --kind web --build-seconds "$(( $(date +%s) - WEB_START ))" --output-name web-facts
@@ -584,8 +588,7 @@ jobs:
           echo "WEB_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
       - name: Facts of core-service (linux/arm64)
         id: core-facts
-        # Same floor as the amd64 job.
-        run: python3 deploy/ci/image-facts.py --image medimg-core-service:dev --kind core --build-seconds "$CORE_SECONDS" --min-jars 50 --output-name core-facts
+        run: python3 deploy/ci/image-facts.py --image medimg-core-service:dev --kind core --build-seconds "$CORE_SECONDS" --min-jars "$CORE_MIN_JARS" --output-name core-facts
       - name: Facts of web (linux/arm64)
         id: web-facts
         run: python3 deploy/ci/image-facts.py --image medimg-web:dev --kind web --build-seconds "$WEB_SECONDS" --output-name web-facts

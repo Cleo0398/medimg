@@ -29,6 +29,9 @@ UNAME = {"linux/amd64": "x86_64", "linux/arm64": "aarch64"}
 BUDGET_SECONDS = {"core": 600, "web": 300, "worker": 1800}
 SIZE_WARN_RATIO = 0.15
 MAX_DIFF_LINES = 80
+# The images each kind of job must report once it has succeeded, by job name prefix. A succeeded
+# job whose facts are missing would otherwise leave its image out of the comparison unnoticed.
+EXPECTED_IMAGES = {"light-images-": ("core-service", "web")}
 
 
 def load_image_facts():
@@ -49,14 +52,29 @@ def results_problems(needs, required):
             for name, job in sorted(needs.items()) if job.get("result") not in allowed]
 
 
+def job_facts(job):
+    """The facts objects in the outputs of one job (every output named *facts)."""
+    return [json.loads(value) for key, value in (job.get("outputs") or {}).items()
+            if key.endswith("facts") and value]
+
+
 def facts_of(needs):
     """The facts objects of every job output named *facts."""
-    found = []
-    for job in needs.values():
-        for key, value in (job.get("outputs") or {}).items():
-            if key.endswith("facts") and value:
-                found.append(json.loads(value))
-    return found
+    return [fact for job in needs.values() for fact in job_facts(job)]
+
+
+def missing_facts(needs):
+    """One error line for each image that a succeeded job must report and did not."""
+    errors = []
+    for name, job in sorted(needs.items()):
+        if job.get("result") != "success":
+            continue
+        for prefix, images in EXPECTED_IMAGES.items():
+            if name.startswith(prefix):
+                reported = {fact["image"] for fact in job_facts(job)}
+                errors += [f"::error::{name} succeeded but reported no facts for {image}"
+                           for image in images if image not in reported]
+    return errors
 
 
 def compare(facts, image_facts):
@@ -89,6 +107,9 @@ def compare(facts, image_facts):
             if problem:
                 floors_ok = False
                 error(f"{image} {p}: {f['kind']} list: {problem}")
+        if got[PLATFORMS[0]]["min_jars"] != got[PLATFORMS[1]]["min_jars"]:
+            error(f"{image}: min_jars is {got[PLATFORMS[0]]['min_jars']} on {PLATFORMS[0]} "
+                  f"and {got[PLATFORMS[1]]['min_jars']} on {PLATFORMS[1]}")
         equal = "not checked"
         if floors_ok:
             a, b = (got[p]["items"] for p in PLATFORMS)
@@ -121,6 +142,13 @@ def compare(facts, image_facts):
     if not by_image:
         error("no image facts to compare")
     return "\n".join(rows + messages), errors
+
+
+def compare_needs(needs, image_facts):
+    """compare() over the facts of every job, plus an error for each image a succeeded job left out."""
+    report, errors = compare(facts_of(needs), image_facts)
+    missing = missing_facts(needs)
+    return "\n".join([report, *missing]), errors + len(missing)
 
 
 def self_test():
@@ -164,6 +192,18 @@ def self_test():
     other_driver = run(fact("ai-worker", "worker", "linux/amd64", workers, driver="overlayfs"),
                        fact("ai-worker", "worker", "linux/arm64", workers, size=300_000_000, driver="overlayfs-snapshotter"))
     slow = run(fact("web", "web", "linux/amd64", web), fact("web", "web", "linux/arm64", web, build_seconds=400))
+    def light_needs(arm_result="success", arm_outputs=None):
+        def pair(platform):
+            return {"core-facts": json.dumps(fact("core-service", "core", platform, jars)),
+                    "web-facts": json.dumps(fact("web", "web", platform, web))}
+        return {"light-images-amd64": {"result": "success", "outputs": pair("linux/amd64")},
+                "light-images-arm64": {"result": arm_result,
+                                       "outputs": pair("linux/arm64") if arm_outputs is None else arm_outputs}}
+
+    only_core = {job: {"result": "success", "outputs": {"core-facts": v["outputs"]["core-facts"]}}
+                 for job, v in light_needs().items()}
+    web_missing = compare_needs(only_core, imf)
+    floors = run(fact("core-service", "core", "linux/amd64", jars), fact("core-service", "core", "linux/arm64", jars, min_jars=1))
     three = needs(fact("web", "web", "linux/arm64", web), fact("web", "web", "linux/amd64", web))
     ok_all = {"a": {"result": "success"}, "b": {"result": "success"}}
     skipped = {"a": {"result": "success"}, "b": {"result": "skipped"}}
@@ -203,6 +243,22 @@ def self_test():
          results_problems({"a": {"result": "failure"}, "b": {"result": "success"}, "c": {"result": "cancelled"}}, False),
          ["a: failure", "c: cancelled"]),
         ("no jobs fails", results_problems({}, False), ["no image job result to check"]),
+        ("a complete pair of light jobs passes", compare_needs(light_needs(), imf)[1], 0),
+        ("web facts missing on both platforms fails", web_missing[1], 2),
+        ("the missing image is named with its job",
+         "::error::light-images-arm64 succeeded but reported no facts for web" in web_missing[0]
+         and "::error::light-images-amd64 succeeded but reported no facts for web" in web_missing[0], True),
+        ("core-service facts are still compared", "| core-service | linux/arm64 |" in web_missing[0], True),
+        ("a skipped job adds nothing to the expected set",
+         missing_facts(light_needs(arm_result="skipped", arm_outputs={})), []),
+        ("two skipped jobs add nothing",
+         missing_facts({"light-images-amd64": {"result": "skipped"}, "light-images-arm64": {"result": "skipped"}}), []),
+        ("a failed job adds nothing to the expected set",
+         missing_facts(light_needs(arm_result="failure", arm_outputs={})), []),
+        ("a job outside the map adds nothing",
+         missing_facts({"other-job": {"result": "success", "outputs": {}}}), []),
+        ("different floors on the two platforms fail", floors[1], 1),
+        ("the failure names both floors", "min_jars is 50 on linux/amd64 and 1 on linux/arm64" in floors[0], True),
     ]
     failed = 0
     for name, got, want in cases:
@@ -239,7 +295,7 @@ def main(argv):
         if not problems:
             print("every image job passed" + (" (none skipped)" if required else ""))
         return 1 if problems else 0
-    report, errors = compare(facts_of(needs), load_image_facts())
+    report, errors = compare_needs(needs, load_image_facts())
     print(report)
     write_summary("### Images per platform\n\n" + report)
     return 1 if errors else 0

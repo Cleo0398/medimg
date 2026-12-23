@@ -2,7 +2,7 @@
 """Reads the facts of one built image and prints them as a single JSON line for the report job.
 
 Usage: image-facts.py --image TAG --kind core|web|worker --build-seconds N
-                      [--min-jars N] [--packages-script FILE] [--output-name NAME]
+                      [--min-jars N, required for core] [--packages-script FILE] [--output-name NAME]
        image-facts.py --self-test
 
 The facts are the platform and size from `docker image inspect`, `uname -m` run inside the image,
@@ -86,6 +86,18 @@ def check_floor(kind, items, min_jars):
     else:
         return f"unknown kind {kind}"
     return None
+
+
+def resolve_min_jars(kind, value):
+    """The jar floor: required for the core kind, unused (0) for the others."""
+    if value is None:
+        if kind == "core":
+            raise ValueError("--min-jars is required for the core kind")
+        return 0
+    try:
+        return int(value)
+    except ValueError:
+        raise ValueError("--min-jars must be a whole number") from None
 
 
 def build_facts(kind, platform_info, uname, driver, build_seconds, items, min_jars):
@@ -188,6 +200,20 @@ def self_test():
         too_big = str(e)
     cases.append(("an output above 900 kB is refused", too_big,
                   "the facts of x are larger than 900000 bytes"))
+
+    def floor_error(kind, value):
+        try:
+            return resolve_min_jars(kind, value)
+        except ValueError as e:
+            return str(e)
+
+    cases += [
+        ("core needs a jar floor", floor_error("core", None), "--min-jars is required for the core kind"),
+        ("core takes the floor it is given", floor_error("core", "63"), 63),
+        ("a floor that is not a number is refused", floor_error("core", "many"), "--min-jars must be a whole number"),
+        ("web needs no jar floor", floor_error("web", None), 0),
+        ("worker needs no jar floor", floor_error("worker", None), 0),
+    ]
     failed = 0
     for name, got, want in cases:
         ok = got == want
@@ -200,7 +226,7 @@ def self_test():
 def main(argv):
     if argv[1:] == ["--self-test"]:
         return self_test()
-    opts = {"--min-jars": "50", "--packages-script": None, "--output-name": "facts"}
+    opts = {"--min-jars": None, "--packages-script": None, "--output-name": "facts"}
     args = argv[1:]
     while args:
         if len(args) < 2 or args[0] not in ("--image", "--kind", "--build-seconds", *opts):
@@ -215,8 +241,13 @@ def main(argv):
     if kind == "worker" and not opts["--packages-script"]:
         print("::error::--packages-script is required for the worker kind", file=sys.stderr)
         return 2
+    try:
+        min_jars = resolve_min_jars(kind, opts["--min-jars"])
+    except ValueError as e:
+        print(f"::error::{e}", file=sys.stderr)
+        return 2
     info, uname, driver, items = collect(image, kind, opts["--packages-script"])
-    facts = build_facts(kind, info, uname, driver, int(opts["--build-seconds"]), items, int(opts["--min-jars"]))
+    facts = build_facts(kind, info, uname, driver, int(opts["--build-seconds"]), items, min_jars)
     problem = check_floor(kind, items, facts["min_jars"])
     if problem:
         print(f"::error::{facts['image']} {facts['platform']}: {NAMES[kind]} list: {problem}")
