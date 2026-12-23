@@ -227,6 +227,8 @@ test('the focused review button rises over its neighbours and the dialog has a r
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
+  // The ring is measured on the dialog's resting layout, after the zoom-in has ended.
+  await expect(dialog).not.toHaveClass(/ant-zoom-/);
   await tabWithin(page, dialog.getByRole('button', { name: 'Cancel' }));
   const cancel = await expectOnlyRing(page, { colour: DARK_RING, offset: '1px' });
   test.info().annotations.push({ type: 'ring', description: note('dialog Cancel', cancel) });
@@ -241,12 +243,14 @@ test('a mouse press shows no ring on the viewer or in its dialog', async ({ page
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   const cancel = dialog.getByRole('button', { name: 'Cancel' });
-  // The dialog zooms in when it opens; hover waits until its target has stopped moving, so the
-  // press lands on the button and not on the mask.
+  // The dialog zooms in when it opens. The press waits for that animation to end, so it lands on
+  // the button and not on the mask, whose click would close the dialog.
+  await expect(dialog).not.toHaveClass(/ant-zoom-/);
   await cancel.hover();
   await page.mouse.down();
   await dialog.locator('.ant-modal-title').hover({ position: { x: 4, y: 12 } });
   await page.mouse.up();
+  await expect(cancel).toBeFocused();
   await expect(dialog).toBeVisible();
   await expectNoRing(page);
   await page.keyboard.press('Escape');
