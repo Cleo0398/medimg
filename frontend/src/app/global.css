@@ -69,6 +69,16 @@ body {
   }
 }
 
+/* Forced colours drop the stripes, so the banner takes the system's opaque colours and a line
+   between it and the page. */
+@media (forced-colors: active) {
+  .demo-banner {
+    background-color: Canvas;
+    color: CanvasText;
+    border-bottom: 1px solid CanvasText;
+  }
+}
+
 /* ---------- Shell ---------- */
 .app-shell {
   min-height: 100vh;
