@@ -53,6 +53,8 @@ public final class MetricsScrape {
             Map.entry("medimg_ingest_jobs_finished_total", Map.of("outcome", Set.of("ready", "failed"))),
             Map.entry("medimg_ingest_duration_seconds", Map.of("outcome", Set.of("ready", "failed"))),
             Map.entry("medimg_stream_length", Map.of("stream", STREAMS)),
+            Map.entry("medimg_stream_trimmed_total", Map.of("stream", Set.of("ai.jobs.cpu", "ai.jobs.gpu",
+                    "imaging.jobs", "ai.results", "imaging.results", "ai.results.dlq", "imaging.results.dlq"))),
             Map.entry("medimg_stream_backlog", Map.of("stream", STREAMS, "group", GROUPS, "state",
                     Set.of("undelivered", "pending"))),
             Map.entry("medimg_workers_alive", Map.of("kind", Set.of("cpu", "gpu", "ingest", "other"))),

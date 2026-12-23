@@ -103,6 +103,8 @@ public abstract class IntegrationTest {
         // a free management port, so that several test JVMs on one machine do not clash on 8081
         r.add("management.server.port", () -> "0");
         r.add("app.metrics.gauge-refresh", () -> "1s");
+        // the tests read the streams back, so nothing trims them behind their backs
+        r.add("app.streams.trim.enabled", () -> "false");
     }
 
     @LocalServerPort

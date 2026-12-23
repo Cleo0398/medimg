@@ -152,7 +152,7 @@ class AiJobMetersTest {
         var before = meters.snapshot(job);
         meters.changed(job, before);
 
-        assertThat(registry.getMeters()).isEmpty();
+        assertThat(registry.getMeters()).noneMatch(meter -> meter.getId().getName().startsWith("medimg.ai"));
     }
 
     @Test
@@ -204,6 +204,6 @@ class AiJobMetersTest {
 
         meters.registerModels();
 
-        assertThat(registry.getMeters()).isEmpty();
+        assertThat(registry.getMeters()).noneMatch(meter -> meter.getId().getName().startsWith("medimg.ai"));
     }
 }

@@ -189,6 +189,22 @@ app:
     publish-backoff: 5s
     max-publish-backoff: 5m
     retention: 7d
+  # How long the Redis streams keep their entries. A job or result stream longer than its max-length loses the
+  # entries every consumer group has acknowledged; entries no group has read are kept. A dead-letter stream keeps
+  # its entries for max-age and at most max-length of them. A worker whose heartbeat has been missing, and which has
+  # read nothing, for orphan-after (longer than the longest attempt plus 5 minutes) loses its pending entries.
+  streams:
+    trim:
+      enabled: true
+      interval: 60s
+      orphan-after: 1h
+    jobs:
+      max-length: 1000
+    results:
+      max-length: 2000
+    dead-letter:
+      max-age: 30d
+      max-length: 1000
 
 logging:
   level:

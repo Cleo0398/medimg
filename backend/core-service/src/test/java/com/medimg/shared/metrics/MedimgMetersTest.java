@@ -46,6 +46,33 @@ class MedimgMetersTest {
     }
 
     @Test
+    void everyStreamHasATrimCounterAtZeroFromTheStart() {
+        for (String stream : MedimgMeters.STREAMS) {
+            assertThat(registry.get("medimg.stream.trimmed").tag("stream", stream).counter().count()).isZero();
+        }
+        assertThat(registry.find("medimg.stream.trimmed").counters()).hasSize(MedimgMeters.STREAMS.size());
+    }
+
+    @Test
+    void trimmedEntriesAreCountedPerStream() {
+        meters.streamTrimmed("ai.results", 3);
+        meters.streamTrimmed("ai.results", 4);
+        meters.streamTrimmed("imaging.jobs", 1);
+
+        assertThat(registry.get("medimg.stream.trimmed").tag("stream", "ai.results").counter().count()).isEqualTo(7);
+        assertThat(registry.get("medimg.stream.trimmed").tag("stream", "imaging.jobs").counter().count()).isEqualTo(1);
+    }
+
+    @Test
+    void aStreamOutsideTheClosedSetIsCountedAsOtherAndNothingIsCountedForNoEntries() {
+        meters.streamTrimmed("it.trim.some-uuid", 2);
+        meters.streamTrimmed("ai.results", 0);
+
+        assertThat(registry.get("medimg.stream.trimmed").tag("stream", "other").counter().count()).isEqualTo(2);
+        assertThat(registry.get("medimg.stream.trimmed").tag("stream", "ai.results").counter().count()).isZero();
+    }
+
+    @Test
     void aFinishedAiJobCountsOnceAndRecordsItsDuration() {
         meters.aiJobFinished("m", "1", AiOutcome.DONE, Duration.ofSeconds(12));
 
