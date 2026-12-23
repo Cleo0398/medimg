@@ -648,16 +648,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      NEEDS: ${{ toJSON(needs) }}
       IMAGES_REQUIRED: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' && inputs.run == 'arm64-images' }}
     steps:
       - uses: actions/checkout@v7
       - name: Compare script self-test
         run: python3 deploy/ci/compare-image-facts.py --self-test
+      # The facts of every image together can be larger than one environment variable may be, so the
+      # job results go through a file. The heredoc is quoted: nothing in the JSON is expanded.
+      - name: Write the job results
+        run: |
+          cat > "$RUNNER_TEMP/needs.json" <<'JSON'
+          ${{ toJSON(needs) }}
+          JSON
+          echo "job results: $(wc -c < "$RUNNER_TEMP/needs.json") bytes"
       - name: Every image job passed
-        run: python3 deploy/ci/compare-image-facts.py --check-results
+        run: python3 deploy/ci/compare-image-facts.py --check-results --needs-file "$RUNNER_TEMP/needs.json"
       - name: Same content on both platforms
-        run: python3 deploy/ci/compare-image-facts.py --compare
+        run: python3 deploy/ci/compare-image-facts.py --compare --needs-file "$RUNNER_TEMP/needs.json"
 
   # Schema check of the GitHub config files: a typo in dependabot.yml or a workflow would otherwise
   # only show up when GitHub fails to read it.

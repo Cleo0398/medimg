@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Checks the results of the image jobs and compares the facts of each image across platforms.
 
-Usage: compare-image-facts.py --check-results
-       compare-image-facts.py --compare
+Usage: compare-image-facts.py --check-results --needs-file FILE
+       compare-image-facts.py --compare --needs-file FILE
        compare-image-facts.py --self-test
 
-Both modes read the `needs` context of the report job as JSON from the NEEDS variable
-(toJSON(needs)); --check-results also reads IMAGES_REQUIRED.
+Both modes read the `needs` context of the report job (toJSON(needs)) from FILE, because the
+facts of every image together can be larger than one environment variable may be. --check-results
+also reads IMAGES_REQUIRED.
 
 --check-results: every needed job must have succeeded. When IMAGES_REQUIRED is "true" (pushes to
   dev and main, and the manual run of the image builds) a skipped job fails too, because it would
@@ -23,6 +24,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 
 PLATFORMS = ("linux/amd64", "linux/arm64")
 UNAME = {"linux/amd64": "x86_64", "linux/arm64": "aarch64"}
@@ -41,6 +43,22 @@ def load_image_facts():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def read_needs(path):
+    """The needs context (a JSON object of jobs) from a file."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        raise ValueError(f"cannot read {path}") from None
+    try:
+        needs = json.loads(text)
+    except ValueError:
+        needs = None
+    if not isinstance(needs, dict):
+        raise ValueError(f"{path} does not hold the needs context as JSON")
+    return needs
 
 
 def results_problems(needs, required):
@@ -260,6 +278,28 @@ def self_test():
         ("different floors on the two platforms fail", floors[1], 1),
         ("the failure names both floors", "min_jars is 50 on linux/amd64 and 1 on linux/arm64" in floors[0], True),
     ]
+    def needs_file_result(text):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "needs.json")
+            if text is not None:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+            try:
+                return read_needs(path)
+            except ValueError as e:
+                return str(e).replace(tmp, "<dir>").replace(os.sep, "/")
+
+    cases += [
+        ("the needs are read from a file", needs_file_result('{"a": {"result": "success"}}'),
+         {"a": {"result": "success"}}),
+        ("a file with several lines is read", needs_file_result('{\n  "a": {\n    "result": "success"\n  }\n}\n'),
+         {"a": {"result": "success"}}),
+        ("a file that is not JSON fails", needs_file_result("not json"),
+         "<dir>/needs.json does not hold the needs context as JSON"),
+        ("a missing file fails", needs_file_result(None), "cannot read <dir>/needs.json"),
+        ("a file with something else than an object fails", needs_file_result("[1]"),
+         "<dir>/needs.json does not hold the needs context as JSON"),
+    ]
     failed = 0
     for name, got, want in cases:
         ok = got == want
@@ -279,13 +319,13 @@ def write_summary(text):
 def main(argv):
     if argv[1:] == ["--self-test"]:
         return self_test()
-    if argv[1:] not in (["--check-results"], ["--compare"]):
+    if len(argv) != 4 or argv[1] not in ("--check-results", "--compare") or argv[2] != "--needs-file":
         print(__doc__, file=sys.stderr)
         return 2
     try:
-        needs = json.loads(os.environ.get("NEEDS", ""))
-    except ValueError:
-        print("::error::NEEDS does not hold the needs context as JSON")
+        needs = read_needs(argv[3])
+    except ValueError as e:
+        print(f"::error::{e}")
         return 1
     if argv[1] == "--check-results":
         required = os.environ.get("IMAGES_REQUIRED") == "true"
