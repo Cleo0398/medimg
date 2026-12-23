@@ -402,6 +402,17 @@ class XrayFetchTest(unittest.TestCase):
         self.assertTrue(self.fetch())
         self.assertEqual(self.target.read_bytes(), self.data["00000001_000"])
 
+    def test_a_wrong_file_on_disk_is_named_in_the_log(self):
+        self.target.parent.mkdir(parents=True)
+        self.target.write_bytes(bytes(len(self.data["00000001_000"])))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            fs.fetch_xray(self.source, self.members(), self.sample, self.dest)
+        self.assertIn(
+            "00000001_000: SHA-256 differs from the pin; downloaded again", out.getvalue()
+        )
+        self.assertEqual(self.target.read_bytes(), self.data["00000001_000"])
+
     def test_checksum_mismatch_deletes_file_and_names_sample(self):
         wrong = fs.XraySample(**{**self.sample.__dict__, "sha256": "0" * 64})
         with self.assertRaisesRegex(fs.ChecksumError, "00000001_000"):
@@ -546,6 +557,48 @@ class FetchMainTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("00000011_000", err)
         self.assertFalse((self.dest / "calibration" / "nih-00000011_000.png").exists())
+
+    def test_a_ct_with_the_right_size_and_wrong_bytes_is_downloaded_again(self):
+        target = self.dest / "s0001" / "ct.nii.gz"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(bytes(len(CT)))
+        code, out, _ = self.run_main("--only", "ct")
+        self.assertEqual(code, 0)
+        self.assertNotIn("already present", out)
+        self.assertIn("s0001: size or CRC-32 differs from the archive; downloaded again", out)
+        self.assertEqual(target.read_bytes(), CT)
+
+    def test_a_correct_ct_is_accepted_without_reading_the_member(self):
+        self.run_main("--only", "ct")
+        source = self.sources[fs.ARCHIVE_URL]
+        streamed: list[int] = []
+        original = source.stream
+
+        def counting(offset, length):
+            streamed.append(length)
+            return original(offset, length)
+
+        source.stream = counting  # type: ignore[method-assign]
+        code, out, _ = self.run_main("--only", "ct")
+        self.assertEqual(code, 0)
+        self.assertIn("s0001: already present", out)
+        self.assertNotIn("differs", out)
+        member = fs.index_subjects(source, fs.read_entries(source))["s0001"].ct
+        self.assertNotIn(member.compressed_size, streamed)
+
+    def test_a_calibration_file_with_the_wrong_bytes_is_downloaded_again(self):
+        data = b"PNG cal" * 30
+        zipped = make_xray_zip({"00000011_000": data})
+        self.sources[fs.XRAY_ARCHIVE_URL] = fs.BytesSource(zipped)
+        cal = (make_sample("00000011_000", data),)
+        target = self.dest / "calibration" / "nih-00000011_000.png"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(bytes(len(data)))
+        with mock.patch.object(fs, "XRAY_CALIBRATION", cal):
+            code, out, _ = self.run_main("--only", "xray-calibration", xray_bytes=len(zipped))
+        self.assertEqual(code, 0)
+        self.assertIn("00000011_000: SHA-256 differs from the pin; downloaded again", out)
+        self.assertEqual(target.read_bytes(), data)
 
     def test_calibration_second_run_reads_nothing(self):
         data = b"PNG cal" * 30
@@ -1086,6 +1139,19 @@ class FetchReferenceTest(unittest.TestCase):
         code, _, _ = self.run_main()
         self.assertEqual(code, 0)
         self.assertEqual(reads, [])
+
+    def test_a_test_image_with_the_wrong_bytes_is_downloaded_again(self):
+        self.run_main()
+        victim = self.dest / "reference" / "test" / f"nih-{self.ids('test')[0]}.png"
+        good = victim.read_bytes()
+        victim.write_bytes(bytes(len(good)))
+        code, out, err = self.run_main()
+        self.assertEqual(code, 0, err)
+        self.assertIn(
+            f"{victim.name}: size or CRC-32 differs from the archive; downloaded again", out
+        )
+        self.assertIn("test: 8 images (1 downloaded)", out)
+        self.assertEqual(victim.read_bytes(), good)
 
     def test_a_csv_with_the_wrong_checksum_is_refused(self):
         code, _, err = self.run_main(fetch=lambda url, **kw: self.csv + b"x")

@@ -802,6 +802,9 @@ def fetch_xray(
     if xray_present(dest, sample, calibration):
         print(f"{sample.image_id}: already present ({path})")
         return False
+    if path.exists():
+        path.unlink()
+        print(f"{sample.image_id}: SHA-256 differs from the pin; downloaded again")
     entry = members.get(sample.image_id)
     if entry is None or source is None:
         raise XrayFetchError(f"{sample.image_id}.png is not in the archive")
@@ -893,9 +896,12 @@ def fetch_cts(
     for s in chosen:
         dest = args.dest / s.subject_id / "ct.nii.gz"
         write_meta(s, args.dest)
-        if dest.exists() and dest.stat().st_size == s.ct.uncompressed_size:
+        if _member_present(dest, s.ct):
             print(f"{s.subject_id}: already present ({dest})")
             continue
+        if dest.exists():
+            dest.unlink()
+            print(f"{s.subject_id}: size or CRC-32 differs from the archive; downloaded again")
         print(f"{s.subject_id}: downloading {s.ct.compressed_size / 1e6:.1f} MB -> {dest}")
         extract_member(source, s.ct, dest)
     name = "ATTRIBUTION-ct-extra.md" if extra else "ATTRIBUTION.md"
@@ -1131,6 +1137,12 @@ def fetch_reference(
                 source, entry = members[f"{image_id}.png"]
                 target = folder / split / f"nih-{image_id}.png"
                 if not _member_present(target, entry):
+                    if target.exists():
+                        target.unlink()
+                        print(
+                            f"{target.name}: size or CRC-32 differs from the archive; "
+                            "downloaded again"
+                        )
                     extract_member(source, entry, target)  # checks size and CRC-32
                     fetched += 1
             print(f"{split}: {len(ids)} images ({fetched} downloaded)")
