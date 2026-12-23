@@ -31,3 +31,13 @@ export function StepFileName({ name }: { name: string }) {
     </span>
   );
 }
+
+/** The folder name under a step: whole, since a dot in it does not start a suffix. */
+export function StepFolderName({ name }: { name: string }) {
+  return (
+    <span className="upload-steps__file" title={name}>
+      <span className="upload-steps__stem">{name}</span>
+      <span className="upload-steps__suffix"></span>
+    </span>
+  );
+}

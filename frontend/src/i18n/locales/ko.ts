@@ -351,6 +351,7 @@ export const ko: Messages = {
     start: '업로드',
     removeFile: '삭제',
     phases: {
+      preparing: '폴더를 묶는 중…',
       initializing: '업로드 세션을 시작하는 중…',
       uploading: '파일을 저장소에 업로드하는 중…',
       completing: '업로드를 확인하는 중…',
@@ -378,6 +379,7 @@ export const ko: Messages = {
     another: '다른 영상 업로드',
     tryAgain: '다시 시도',
     chooseAnother: '다른 파일 선택',
+    chooseAnotherFolder: '다른 폴더 선택',
     cancel: '업로드 취소',
     partsProgress: '업로드한 파트: {{done}} / {{total}}',
     progressLabel: '업로드 진행률',
@@ -392,6 +394,39 @@ export const ko: Messages = {
       partNetwork:
         '파일의 {{part}}번째 파트를 업로드하지 못했습니다 (저장소에서 올바른 응답이 없음). 다시 시도해 주세요.',
       invalidResponse: '서버가 업로드 URL을 반환하지 않았습니다. 다시 시도해 주세요.',
+    },
+    folder: {
+      mode: {
+        label: '업로드할 항목 선택',
+        file: '파일',
+        folder: '폴더',
+      },
+      dropTitle: 'DICOM 파일이 든 폴더를 여기로 끌어다 놓거나, 클릭하여 선택하세요',
+      dropHint:
+        'CT 또는 MR 시리즈 하나, 최대 {{maxFiles}}개 파일, 합계 {{maxSize}} 이하. DICOM이 아닌 파일은 제외됩니다. 폴더에 시리즈가 여러 개 있으면 슬라이스가 가장 많은 시리즈를 사용합니다.',
+      reading: '폴더를 읽는 중…',
+      kind: 'DICOM 시리즈 (3D)',
+      files: 'DICOM 파일 {{files}}개',
+      leftOut: '제외됨 (DICOM 아님): {{others}}개',
+      useFolderMode: '폴더를 업로드하려면 위에서 폴더를 선택하세요.',
+      packed: '묶은 파일: {{done}} / {{total}}개',
+      packingLabel: '묶기 진행률',
+      errors: {
+        empty: '이 폴더는 비어 있습니다.',
+        noFolderPath:
+          '이 브라우저에서는 폴더를 선택할 수 없습니다. 시리즈를 ZIP 파일로 압축한 뒤 위의 파일 항목에서 선택하세요.',
+        looseFiles: '파일이 아니라 파일이 들어 있는 폴더를 놓거나, 클릭하여 폴더를 선택하세요.',
+        noDicom:
+          '이 폴더에서 DICOM 파일을 찾을 수 없습니다. 시리즈가 들어 있는 폴더를 선택하거나 ZIP 파일로 업로드하세요.',
+        tooFewSlices:
+          '찾은 DICOM 파일: {{files}}개. {{min}}개 이상이 필요합니다. 시리즈 전체가 들어 있는 폴더를 선택하세요.',
+        tooMany:
+          '이 폴더에는 DICOM 파일이 {{files}}개 있습니다. 한 번에 최대 {{max}}개까지 업로드할 수 있습니다. 시리즈 하나의 폴더를 선택하세요.',
+        tooLarge:
+          'DICOM 파일의 합계 크기: {{size}}. 업로드할 수 있는 최대 크기: {{max}}. 시리즈 하나의 폴더를 선택하세요.',
+        severalFolders: '폴더는 한 번에 하나씩 놓으세요.',
+        readFailed: '폴더의 파일을 읽을 수 없습니다. 폴더를 다시 선택하세요.',
+      },
     },
     failure: {
       wrongContent:

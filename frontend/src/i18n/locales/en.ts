@@ -352,6 +352,7 @@ export const en: Messages = {
     start: 'Upload',
     removeFile: 'Remove',
     phases: {
+      preparing: 'Packing the folder…',
       initializing: 'Starting upload session…',
       uploading: 'Uploading the file to storage…',
       completing: 'Confirming upload…',
@@ -381,6 +382,7 @@ export const en: Messages = {
     another: 'Upload another image',
     tryAgain: 'Try again',
     chooseAnother: 'Choose another file',
+    chooseAnotherFolder: 'Choose another folder',
     cancel: 'Cancel upload',
     partsProgress: 'Parts uploaded: {{done}} of {{total}}',
     progressLabel: 'Upload progress',
@@ -396,6 +398,40 @@ export const en: Messages = {
       partNetwork:
         'Part {{part}} of the file could not be uploaded (no valid answer from storage). Please try again.',
       invalidResponse: 'The server returned no upload URL. Please try again.',
+    },
+    folder: {
+      mode: {
+        label: 'Choose what to upload',
+        file: 'File',
+        folder: 'Folder',
+      },
+      dropTitle: 'Drag a folder of DICOM files here, or click to choose one',
+      dropHint:
+        'One CT or MR series, up to {{maxFiles}} files and {{maxSize}} in total. Files that are not DICOM are left out. If the folder holds several series, the one with the most slices is used.',
+      reading: 'Reading the folder…',
+      kind: 'DICOM series (3D)',
+      files: '{{files}} DICOM files',
+      leftOut: 'Left out (not DICOM): {{others}}',
+      useFolderMode: 'To upload a folder, choose Folder above.',
+      packed: 'Files packed: {{done}} of {{total}}',
+      packingLabel: 'Packing progress',
+      errors: {
+        empty: 'This folder is empty.',
+        noFolderPath:
+          'This browser cannot choose a folder. Make a ZIP of the series and choose it under File.',
+        looseFiles:
+          'Drop the folder that holds these files, not the files themselves, or click to choose the folder.',
+        noDicom:
+          'No DICOM files were found in this folder. Choose the folder that holds the series, or upload it as a ZIP.',
+        tooFewSlices:
+          'DICOM files found: {{files}}. At least {{min}} are needed. Choose the folder of the whole series.',
+        tooMany:
+          'This folder has {{files}} DICOM files; at most {{max}} can be uploaded at once. Choose the folder of one series.',
+        tooLarge:
+          'The DICOM files add up to {{size}}; at most {{max}} can be uploaded. Choose the folder of one series.',
+        severalFolders: 'Drop one folder at a time.',
+        readFailed: 'A file in the folder could not be read. Choose the folder again.',
+      },
     },
     failure: {
       wrongContent:

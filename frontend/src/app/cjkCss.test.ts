@@ -40,6 +40,7 @@ describe('line breaking for Japanese and Korean', () => {
 
   it.each([
     ':root:lang(ko) .ant-typography',
+    ':root:lang(ko) .ant-alert',
     ':root:lang(ko) .ant-descriptions-item-content',
     ':root:lang(ko) .ant-steps-item-title',
     ':root:lang(ko) .ant-steps-item-content',
@@ -49,6 +50,7 @@ describe('line breaking for Japanese and Korean', () => {
 
   it.each([
     ':root:lang(ko) .ant-typography:not(.finding-label)',
+    ':root:lang(ko) .ant-alert',
     ':root:lang(ko) .ant-descriptions-item-content',
     ':root:lang(ko) .ant-steps-item-title',
     ':root:lang(ko) .ant-steps-item-content',

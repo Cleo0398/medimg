@@ -341,6 +341,32 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* The switch between one file and a folder sits above the drop zone. */
+.upload-mode {
+  margin-bottom: 12px;
+}
+
+/* On a phone the two halves share the card; less padding keeps a wide-script label whole. */
+@media (max-width: 575px) {
+  .upload-mode.ant-segmented.ant-segmented-lg .ant-segmented-item-label {
+    padding-inline: 6px;
+  }
+}
+
+.upload-folder-drop .ant-upload-text {
+  text-wrap: pretty;
+}
+
+.upload-folder-alert {
+  margin-block: 12px;
+  text-wrap: pretty;
+}
+
+.upload-folder-left-out {
+  display: block;
+  margin-top: 4px;
+}
+
 /*
  * The steps above the form name the case and the file. A title stays on one line and keeps its
  * width, so antd's minimum of 32 px for a step is lifted. The description under a step never sets
@@ -3294,6 +3320,7 @@ body {
  * ellipsis instead and keep overflow-wrap: normal.
  */
 :root:lang(ko) .ant-typography,
+:root:lang(ko) .ant-alert,
 :root:lang(ko) .ant-descriptions-item-content,
 :root:lang(ko) .ant-steps-item-title,
 :root:lang(ko) .ant-steps-item-content {
@@ -3301,6 +3328,7 @@ body {
 }
 
 :root:lang(ko) .ant-typography:not(.finding-label),
+:root:lang(ko) .ant-alert,
 :root:lang(ko) .ant-descriptions-item-content,
 :root:lang(ko) .ant-steps-item-title,
 :root:lang(ko) .ant-steps-item-content {

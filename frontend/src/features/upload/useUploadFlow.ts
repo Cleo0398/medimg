@@ -13,6 +13,7 @@ import {
   type Vec3,
 } from '@/api/types';
 import { useWorkersState } from '@/features/workers/useWorkersState';
+import { packDicomFolder, type DicomFolder } from './dicomFolder';
 import { classifyFile, type UploadKind, type ZipContent } from './fileValidation';
 
 /** Poll interval for `GET /uploads/{id}` while the server processes the file. */
@@ -30,7 +31,14 @@ export const UPLOAD_PROCESSING_TIMEOUT_MS: Record<UploadKind, number> = {
 };
 
 export type UploadPhase =
-  'idle' | 'initializing' | 'uploading' | 'completing' | 'processing' | 'done' | 'failed';
+  | 'idle'
+  | 'preparing'
+  | 'initializing'
+  | 'uploading'
+  | 'completing'
+  | 'processing'
+  | 'done'
+  | 'failed';
 
 /**
  * Why an upload failed. `request` carries the HTTP / network error (usually a ProblemDetail);
@@ -41,11 +49,11 @@ export type UploadFailure =
   | { kind: 'part'; partNumber: number; status: number | null }
   | { kind: 'processing'; detail: string | null; reason: UploadErrorReason | null }
   | { kind: 'timeout' }
-  | { kind: 'invalidResponse' };
+  | { kind: 'invalidResponse' }
+  | { kind: 'folder' };
 
-export interface StartUploadInput {
+interface StartUploadBase {
   patientId: Uuid;
-  file: File;
   modalityHint?: string;
   bodyPartHint?: string;
   /** What the user said a ZIP holds; only changes the wording while the server processes it. */
@@ -53,6 +61,10 @@ export interface StartUploadInput {
   /** Voxel spacing of a ZIP of PNG/JPG slices, in mm. */
   sliceSpacingMm?: Vec3;
 }
+
+/** What to upload: one file, or a DICOM folder that is packed into one ZIP first. */
+export type StartUploadInput = StartUploadBase &
+  ({ file: File; folder?: never } | { folder: DicomFolder; file?: never });
 
 /** Parts of a multipart upload that are done, out of all of them. */
 export interface PartsProgress {
@@ -63,6 +75,9 @@ export interface PartsProgress {
 interface LocalState {
   phase: Exclude<UploadPhase, 'done'>;
   kind: UploadKind;
+  source: 'file' | 'folder';
+  /** Files packed out of all of them while a folder is packed. */
+  prepared: PartsProgress | null;
   zipContent: ZipContent | null;
   uploadId: Uuid | null;
   percent: number;
@@ -73,6 +88,8 @@ interface LocalState {
 const INITIAL: LocalState = {
   phase: 'idle',
   kind: 'image',
+  source: 'file',
+  prepared: null,
   zipContent: null,
   uploadId: null,
   percent: 0,
@@ -81,7 +98,12 @@ const INITIAL: LocalState = {
 };
 
 /** Phases during which leaving the page loses the transfer. */
-const TRANSFERRING: ReadonlySet<UploadPhase> = new Set(['initializing', 'uploading', 'completing']);
+const TRANSFERRING: ReadonlySet<UploadPhase> = new Set([
+  'preparing',
+  'initializing',
+  'uploading',
+  'completing',
+]);
 
 class InvalidUploadResponseError extends Error {}
 
@@ -160,24 +182,38 @@ export function useUploadFlow() {
   }, [transferring]);
 
   const start = useCallback(
-    async ({
-      patientId,
-      file,
-      modalityHint,
-      bodyPartHint,
-      zipContent,
-      sliceSpacingMm,
-    }: StartUploadInput) => {
+    async (input: StartUploadInput) => {
+      const { patientId, modalityHint, bodyPartHint, zipContent, sliceSpacingMm } = input;
       abortRef.current?.abort();
       const abort = new AbortController();
       abortRef.current = abort;
-      const spec = classifyFile(file);
-      const kind = spec?.kind ?? 'image';
-      const contentType = spec?.contentType ?? 'application/octet-stream';
-      const base: LocalState = { ...INITIAL, kind, zipContent: zipContent ?? null };
+      const source = input.folder ? 'folder' : 'file';
+      const base: LocalState = {
+        ...INITIAL,
+        source,
+        kind: input.folder ? 'volume' : (classifyFile(input.file)?.kind ?? 'image'),
+        zipContent: input.folder ? 'dicomSeries' : (zipContent ?? null),
+      };
 
       try {
-        setState({ ...base, phase: 'initializing' });
+        let file: File;
+        if (input.folder) {
+          setState({
+            ...base,
+            phase: 'preparing',
+            prepared: { done: 0, total: input.folder.dicom.length },
+          });
+          file = await packDicomFolder(
+            input.folder,
+            (done, total) => setState((s) => ({ ...s, prepared: { done, total } })),
+            abort.signal,
+          );
+        } else {
+          file = input.file;
+        }
+        const spec = classifyFile(file);
+        const contentType = spec?.contentType ?? 'application/octet-stream';
+        setState((s) => ({ ...base, prepared: s.prepared, phase: 'initializing' }));
         const init = await uploadsApi.init({
           patientId,
           files: [{ name: file.name, size: file.size, contentType }],
@@ -244,6 +280,10 @@ export function useUploadFlow() {
   return {
     phase,
     kind: state.kind,
+    /** Whether the upload started from one file or from a folder. */
+    source: state.source,
+    /** Files packed out of all of them while a folder is packed; null otherwise. */
+    prepared: state.prepared,
     zipContent: state.zipContent,
     /** Upload progress of the file, 0..100 (by finished part for a multipart upload). */
     percent: state.percent,
@@ -269,8 +309,17 @@ function toFailure(error: unknown): UploadFailure {
   if (error instanceof InvalidUploadResponseError || error instanceof InvalidMultipartPlanError) {
     return { kind: 'invalidResponse' };
   }
+  if (isUnreadableFile(error)) return { kind: 'folder' };
   if (error instanceof PartUploadError) {
     return { kind: 'part', partNumber: error.partNumber, status: error.status };
   }
   return { kind: 'request', error };
+}
+
+/** A picked file that was moved, deleted or locked after the pick. */
+function isUnreadableFile(error: unknown): boolean {
+  return (
+    error instanceof DOMException &&
+    (error.name === 'NotReadableError' || error.name === 'NotFoundError')
+  );
 }
