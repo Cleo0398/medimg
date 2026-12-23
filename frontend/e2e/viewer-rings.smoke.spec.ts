@@ -563,4 +563,27 @@ test.describe('forced colours', () => {
       )
       .toBe(`solid 2px ${highlight.outline}`);
   });
+
+  test("the viewer's fields show the outline beside their border", async ({ page }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await openViewer(page);
+    const highlight = await page.evaluate(() => {
+      const probe = document.createElement('div');
+      probe.style.cssText = 'border: 1px solid Highlight; outline: 1px solid Highlight;';
+      document.body.append(probe);
+      const colour = getComputedStyle(probe).outlineColor;
+      probe.remove();
+      return colour;
+    });
+    for (const target of [model(page), page.locator('#ai-threshold')]) {
+      const box = wrapperOf(page, target);
+      await tabTo(page, target);
+      await expect
+        .poll(async () => (await ringsOnPage(page)).map((r) => `${r.width} ${r.colour}`))
+        .toEqual([`2px ${highlight}`]);
+      const ring = await expectOnlyRing(page, { colour: highlight, offset: '1px', around: true });
+      expect(ring.clippedBy, 'the ring is not cut off').toBeNull();
+      expect((await fieldLook(box)).colour).toBe(highlight);
+    }
+  });
 });
