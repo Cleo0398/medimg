@@ -6,6 +6,7 @@ import { useAuthStore } from '@/features/auth/authStore';
 import { setLanguage } from '@/i18n';
 import { finalReport, report, tokens } from '@/test/fixtures';
 import { findModal } from '@/test/modal';
+import { windowOf } from '@/test/viewport';
 import { API, server } from '@/test/server';
 import { hasBlockingWork } from '@/features/auth/unsavedWork';
 import {
@@ -84,6 +85,53 @@ describe('Leaving a draft whose save does not work', () => {
 
       expect(await screen.findByText(TITLE)).toBeInTheDocument();
       expect(screen.queryByText('The password page')).not.toBeInTheDocument();
+    });
+
+    describe('from the menu of a phone', () => {
+      let win: ReturnType<typeof windowOf>;
+      beforeEach(() => {
+        win = windowOf(375);
+      });
+      afterEach(() => win.restore());
+
+      async function chooseCases(user: ReturnType<typeof userEvent.setup>) {
+        await user.click(screen.getByRole('button', { name: 'Open menu' }));
+        const menu = await screen.findByRole('dialog', { name: 'Main menu' });
+        await user.click(within(menu).getByRole('menuitem', { name: /Cases/ }));
+      }
+
+      it('asks on an entry; Stay keeps the menu closed, focus on its button', async () => {
+        const user = userEvent.setup();
+        serveApp({ otherwise: 500 });
+        const { router } = openApp();
+        const impression = await typeImpression('From the phone menu.');
+
+        await chooseCases(user);
+
+        expect(await screen.findByText(TITLE)).toBeInTheDocument();
+        expect(screen.queryByRole('dialog', { name: 'Main menu' })).not.toBeInTheDocument();
+        expect(router.state.location.pathname).toMatch(/\/report$/);
+        expect(screen.getByRole('button', { name: STAY })).toHaveFocus();
+
+        await user.click(screen.getByRole('button', { name: STAY }));
+        expect(impression).toHaveValue('From the phone menu.');
+        const open = screen.getByRole('button', { name: 'Open menu' });
+        expect(open).toHaveFocus();
+        expect(open).toHaveAttribute('aria-expanded', 'false');
+      });
+
+      it('goes on after "Leave anyway", with the focus on the menu button', async () => {
+        const user = userEvent.setup();
+        serveApp({ otherwise: 500 });
+        openApp();
+        await typeImpression('Leaving from the phone.');
+
+        await chooseCases(user);
+        await user.click(await screen.findByRole('button', { name: LEAVE_PAGE }));
+
+        expect(await screen.findByText('The cases page')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Open menu' })).toHaveFocus();
+      });
     });
 
     it('asks on the browser Back, and Back to the draft keeps the address', async () => {

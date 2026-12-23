@@ -1,12 +1,13 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { theme } from 'antd';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AppProviders } from '@/app/AppProviders';
 import { createTestQueryClient } from '@/test/render';
 import { createMemoryRouter, Link, RouterProvider, useLocation } from 'react-router';
 import { useAuthStore } from '@/features/auth/authStore';
 import { admin, doctor, researcher, technician, tokens } from '@/test/fixtures';
+import { windowOf } from '@/test/viewport';
 import { renderWithProviders } from '@/test/render';
 import AppLayout from './AppLayout';
 import { useWorkspaceStore } from './workspaceStore';
@@ -19,6 +20,7 @@ function makeProbe(seen: Array<[string, string]>) {
     seen.push([pathname, token.colorBgContainer]);
     return (
       <div data-testid="probe" data-bg={token.colorBgContainer}>
+        <span data-testid="path">{pathname}</span>
         {to && <Link to={to}>go</Link>}
       </div>
     );
@@ -37,6 +39,7 @@ function renderRoutes(route: string, seen: Array<[string, string]> = []) {
         children: [
           { path: 'studies/:studyId', element: <Probe to="/cases" /> },
           { path: 'cases', element: <Probe to="/studies/s1" /> },
+          { path: '*', element: <Probe /> },
         ],
       },
     ],
@@ -159,6 +162,25 @@ describe('AppLayout', () => {
     expect(screen.getByRole('link', { name: 'MedImg' })).toHaveAttribute('href', '/dashboard');
   });
 
+  it('marks the current page for a screen reader, and only that page', () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    renderWithProviders(<AppLayout />, { route: '/cases' });
+
+    const current = screen
+      .getAllByRole('menuitem')
+      .filter((item) => item.getAttribute('aria-current') === 'page');
+    expect(current.map((item) => item.textContent)).toEqual(['Cases']);
+  });
+
+  it('marks no page as current outside the navigation', () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    renderWithProviders(<AppLayout />, { route: '/about' });
+
+    for (const item of screen.getAllByRole('menuitem')) {
+      expect(item).not.toHaveAttribute('aria-current');
+    }
+  });
+
   it('hides upload from a read-only researcher but keeps the sample cases', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref', researcher));
     renderWithProviders(<AppLayout />, { route: '/cases' });
@@ -246,5 +268,324 @@ describe('AppLayout', () => {
 
     await user.click(menu.getByText('About'));
     expect(await screen.findByTestId('location')).toHaveTextContent('/about');
+  });
+});
+
+describe('AppLayout on a narrow window', () => {
+  let win: ReturnType<typeof windowOf>;
+  const open = () => screen.getByRole('button', { name: 'Open menu' });
+  const drawer = () => screen.getByRole('dialog', { name: 'Main menu' });
+  const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+  afterEach(() => win.restore());
+
+  describe('the button', () => {
+    it.each([375, 991])('has no side column and one closed menu button at %i px', (width) => {
+      win = windowOf(width);
+      renderRoutes('/cases');
+
+      expect(document.querySelector('.ant-layout-sider')).not.toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Open menu' })).toHaveLength(1);
+      expect(open()).toHaveAttribute('aria-expanded', 'false');
+      expect(open()).not.toHaveAttribute('aria-controls');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('is the first control of the header', () => {
+      win = windowOf(375);
+      renderRoutes('/cases');
+
+      const header = document.querySelector('.app-header');
+      expect(header?.querySelector('button')).toBe(open());
+    });
+
+    it.each([992, 1280])('gives a side column and no menu button at %i px', (width) => {
+      win = windowOf(width);
+      renderRoutes('/cases');
+
+      expect(sider()).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Open menu' })).not.toBeInTheDocument();
+      for (const text of ['Open menu', 'Close menu', 'Main menu']) {
+        expect(document.body.innerHTML).not.toContain(text);
+      }
+    });
+
+    it('is not offered while a temporary password must be changed', () => {
+      win = windowOf(375);
+      useAuthStore
+        .getState()
+        .setSession(tokens('acc', 'ref', { ...admin, passwordChangeRequired: true }));
+      renderRoutes('/account/password');
+
+      expect(screen.queryByRole('button', { name: 'Open menu' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Log out' })).toBeInTheDocument();
+    });
+
+    it('never paints the side column on a phone', () => {
+      win = windowOf(375);
+      const added: string[] = [];
+      const collect = (records: MutationRecord[]) => {
+        for (const record of records) {
+          record.addedNodes.forEach((node) => {
+            if (!(node instanceof Element)) return;
+            if (node.matches('.ant-layout-sider') || node.querySelector('.ant-layout-sider')) {
+              added.push(node.className);
+            }
+          });
+        }
+      };
+      const observer = new MutationObserver(collect);
+      observer.observe(document.body, { childList: true, subtree: true });
+      renderRoutes('/cases');
+      // Records still queued when the render returns would otherwise be dropped.
+      collect(observer.takeRecords());
+      observer.disconnect();
+
+      expect(added).toEqual([]);
+    });
+
+    it('leaves the viewer without its fold button', () => {
+      win = windowOf(375);
+      renderRoutes('/studies/s1');
+
+      expect(
+        screen.queryByRole('button', { name: /(Expand|Collapse) menu/ }),
+      ).not.toBeInTheDocument();
+      expect(open()).toBeInTheDocument();
+    });
+  });
+
+  describe('the menu', () => {
+    it('opens as a modal dialog that the button controls', async () => {
+      win = windowOf(375);
+      const user = userEvent.setup();
+      renderRoutes('/cases');
+      await user.click(open());
+
+      expect(drawer()).toHaveAttribute('aria-modal', 'true');
+      expect(open()).toHaveAttribute('aria-expanded', 'true');
+      expect(open()).toHaveAttribute('aria-controls', drawer().id);
+      expect(within(drawer()).getByRole('link', { name: 'MedImg' })).toHaveAttribute(
+        'href',
+        '/dashboard',
+      );
+    });
+
+    it.each([doctor, technician, admin, researcher])(
+      'lists what the side column lists for $username',
+      async (who) => {
+        useAuthStore.getState().setSession(tokens('acc', 'ref', who));
+        const describeEntries = (root: HTMLElement) => ({
+          entries: within(root)
+            .getAllByRole('menuitem')
+            .map((item) => [
+              item.textContent,
+              item.querySelector('.anticon')?.getAttribute('aria-label'),
+            ]),
+          admin: within(root).queryByText('Administration') !== null,
+        });
+
+        win = windowOf(1280);
+        const wide = renderRoutes('/cases');
+        const sideColumn = describeEntries(sider() as HTMLElement);
+        wide.unmount();
+
+        win.resize(375);
+        const user = userEvent.setup();
+        renderRoutes('/cases');
+        await user.click(open());
+
+        expect(describeEntries(drawer())).toEqual(sideColumn);
+        expect(sideColumn.admin).toBe(who === admin);
+      },
+    );
+
+    it('puts the focus on the entry of the current page', async () => {
+      win = windowOf(375);
+      const user = userEvent.setup();
+      renderRoutes('/cases');
+      await user.click(open());
+
+      const current = within(drawer()).getByRole('menuitem', { name: /Cases/ });
+      expect(current).toHaveAttribute('aria-current', 'page');
+      expect(current).toHaveFocus();
+    });
+
+    it('puts the focus on the first entry when no entry is current', async () => {
+      win = windowOf(375);
+      const user = userEvent.setup();
+      renderRoutes('/about');
+      await user.click(open());
+
+      expect(within(drawer()).getByRole('menuitem', { name: /Dashboard/ })).toHaveFocus();
+    });
+
+    it('keeps Tab and Shift+Tab over the brand, the close button and the entries', async () => {
+      win = windowOf(375);
+      const user = userEvent.setup();
+      renderRoutes('/cases');
+      await user.click(open());
+      const dialog = drawer();
+      const brand = within(dialog).getByRole('link', { name: 'MedImg' });
+      const close = within(dialog).getByRole('button', { name: 'Close menu' });
+      const onEntry = () => document.activeElement?.getAttribute('role') === 'menuitem';
+
+      expect(onEntry()).toBe(true);
+      await user.tab();
+      expect(brand).toHaveFocus();
+      await user.tab();
+      expect(close).toHaveFocus();
+      await user.tab();
+      expect(onEntry()).toBe(true);
+      expect(document.activeElement).toHaveAttribute('aria-current', 'page');
+      await user.tab();
+      expect(brand).toHaveFocus();
+
+      await user.tab({ shift: true });
+      expect(onEntry()).toBe(true);
+      expect(dialog).toContainElement(document.activeElement as HTMLElement);
+      await user.tab({ shift: true });
+      expect(close).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(brand).toHaveFocus();
+    });
+
+    it.each([
+      ['Escape', async (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
+      [
+        'the close button',
+        async (user: ReturnType<typeof userEvent.setup>) =>
+          user.click(within(drawer()).getByRole('button', { name: 'Close menu' })),
+      ],
+      [
+        'a tap outside',
+        async (user: ReturnType<typeof userEvent.setup>) =>
+          user.click(document.querySelector('.ant-drawer-mask') as HTMLElement),
+      ],
+    ])('closes with %s and gives the focus back to the button', async (_way, close) => {
+      win = windowOf(375);
+      const user = userEvent.setup();
+      renderRoutes('/cases');
+      await user.click(open());
+      await close(user);
+      await closed();
+
+      expect(open()).toHaveFocus();
+      expect(open()).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it.each([
+      ['a click', null],
+      ['Enter', '{Enter}'],
+      ['Space', ' '],
+    ])('chooses an entry with %s: goes there, closes, focus on the button', async (_way, key) => {
+      win = windowOf(375);
+      const user = userEvent.setup();
+      renderRoutes('/cases');
+      await user.click(open());
+      const entry = within(drawer()).getByRole('menuitem', { name: /Sample cases/ });
+      if (key === null) {
+        await user.click(entry);
+      } else if (key === '{Enter}') {
+        // user-event's Enter does not reach rc-menu's handler in jsdom, which reads `which`.
+        entry.focus();
+        fireEvent.keyDown(entry, { key: 'Enter', keyCode: 13, which: 13 });
+      } else {
+        entry.focus();
+        await user.keyboard(key);
+      }
+
+      expect(await screen.findByTestId('path')).toHaveTextContent('/samples');
+      await closed();
+      expect(open()).toHaveFocus();
+    });
+
+    it('closes when the current entry or the brand link is chosen', async () => {
+      win = windowOf(375);
+      const user = userEvent.setup();
+      renderRoutes('/dashboard');
+      await user.click(open());
+      await user.click(within(drawer()).getByRole('menuitem', { name: /Dashboard/ }));
+      await closed();
+      expect(open()).toHaveFocus();
+
+      await user.click(open());
+      await user.click(within(drawer()).getByRole('link', { name: 'MedImg' }));
+      await closed();
+      expect(open()).toHaveFocus();
+    });
+
+    it('closes on Back and on a link in the page, and Forward does not open it again', async () => {
+      win = windowOf(375);
+      const user = userEvent.setup();
+      const { router } = renderRoutes('/cases');
+      await user.click(open());
+      await router.navigate('/studies/s1');
+      await closed();
+      expect(open()).toHaveFocus();
+
+      await user.click(open());
+      await router.navigate(-1);
+      await closed();
+      expect(screen.getByTestId('path')).toHaveTextContent('/cases');
+
+      await router.navigate(1);
+      await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent('/studies/s1'));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(open()).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('gives way to the side column when widened, and comes back closed', async () => {
+      win = windowOf(375);
+      const user = userEvent.setup();
+      renderRoutes('/cases');
+      await user.click(open());
+      expect(drawer()).toBeInTheDocument();
+
+      win.resize(1280);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Open menu' })).not.toBeInTheDocument();
+      expect(sider()).not.toHaveClass('ant-layout-sider-collapsed');
+
+      win.resize(375);
+      expect(open()).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('on the viewer', () => {
+    it('opens over the viewer and leaves it as it was', async () => {
+      win = windowOf(375);
+      const user = userEvent.setup();
+      renderRoutes('/studies/s1');
+      const probe = screen.getByTestId('probe');
+      const before = useWorkspaceStore.getState();
+      await user.click(open());
+
+      const dialog = drawer();
+      expect(dialog.closest('.app-main--viewer')).toBeNull();
+      expect(dialog).toHaveStyle({ background: 'rgb(11, 35, 51)' });
+      await user.keyboard('{Escape}');
+      await closed();
+
+      expect(screen.getByTestId('probe')).toBe(probe);
+      expect(probe).toHaveAttribute('data-bg', DARK_BG);
+      expect(useWorkspaceStore.getState()).toBe(before);
+    });
+
+    it('keeps the viewer mounted when the window is widened, with the navigation folded', () => {
+      win = windowOf(375);
+      renderRoutes('/studies/s1');
+      const probe = screen.getByTestId('probe');
+
+      win.resize(1280);
+      expect(screen.getByTestId('probe')).toBe(probe);
+      expect(sider()).toHaveClass('ant-layout-sider-collapsed');
+      expect(screen.getByRole('button', { name: 'Expand menu' })).toBeInTheDocument();
+    });
   });
 });

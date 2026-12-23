@@ -8,6 +8,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { syntheticChestXray } from './fixtures/png';
 import { dashboardBody } from './fixtures/dashboard';
+import { expectMenuOpen } from './fixtures/phoneMenu';
 import {
   LANGS,
   MESSAGES,
@@ -267,13 +268,13 @@ async function stepProblems(page: Page, titles: string[], code: string, fileName
       const orientation = vertical ? 'ant-steps-vertical' : 'ant-steps-horizontal';
       if (!steps.classList.contains(orientation)) problems.push(`the steps are not ${orientation}`);
 
-      // The side menu opens and folds over 0.2 s: until it has its final width the column is
-      // not the one this width gives.
+      // Below 992 px the navigation is a menu behind a button and there is no side column; from
+      // 992 px the column is 208 px, once it has opened over 0.2 s.
       const sider = document.querySelector('.app-sider');
-      const menu = vertical ? 64 : 208;
-      if (sider && Math.abs(sider.getBoundingClientRect().width - menu) > 0.5)
+      if (vertical && sider) problems.push('there is a side menu below 992 px');
+      if (!vertical && (!sider || Math.abs(sider.getBoundingClientRect().width - 208) > 0.5))
         problems.push(
-          `the side menu is ${sider.getBoundingClientRect().width} px wide, not ${menu}`,
+          `the side menu is ${sider ? sider.getBoundingClientRect().width : 'missing'} px wide, not 208`,
         );
 
       const box = steps.getBoundingClientRect();
@@ -812,23 +813,44 @@ function taglineAt(width: number, shortName: boolean): TaglineState {
   if (width < 1100) return 'hidden';
   return shortName ? 'whole' : 'whole or hidden';
 }
+/** The side column's width at a window width: none below 992 px, 208 px from there on a page that
+ * keeps it open, 64 px on the viewer, which folds it. */
+function menuWidth(width: number, opens: boolean): number | null {
+  if (width < 992) return null;
+  return opens ? 208 : 64;
+}
 /**
  * The boxes of the header's controls: inside the header, below the banner, none over another,
- * and a tagline that is shown whole or not at all.
+ * and a tagline that is shown whole or not at all. `menu` is the width of the side column
+ * when it is shown (from 992 px), or null below 992 px, where there is no column and one menu
+ * button comes first in the header.
  */
-async function headerProblems(page: Page, menu: number, tagline: TaglineState): Promise<string[]> {
+async function headerProblems(
+  page: Page,
+  menu: number | null,
+  tagline: TaglineState,
+): Promise<string[]> {
   return page.evaluate(
     ([menu, tagline]) => {
       const header = document.querySelector('.app-header');
       if (!header) return ['no header'];
       const problems: string[] = [];
-      // The side menu opens and folds over 0.2 s: until it has its final width the column, header
-      // included, is not the one this width gives.
+      // The side column opens over 0.2 s: until it has its final width the header is not the one
+      // this width gives.
       const sider = document.querySelector('.app-sider');
-      if (sider && Math.abs(sider.getBoundingClientRect().width - menu) > 0.5)
-        problems.push(
-          `the side menu is ${sider.getBoundingClientRect().width} px wide, not ${menu}`,
-        );
+      const buttons = header.querySelectorAll('.app-header__menu');
+      if (menu === null) {
+        if (sider) problems.push('there is a side menu');
+        if (buttons.length !== 1) problems.push(`${buttons.length} menu buttons, not one`);
+        else if (header.firstElementChild !== buttons[0])
+          problems.push('the menu button is not first');
+      } else {
+        if (!sider || Math.abs(sider.getBoundingClientRect().width - menu) > 0.5)
+          problems.push(
+            `the side menu is ${sider ? sider.getBoundingClientRect().width : 'missing'}, not ${menu} px wide`,
+          );
+        if (buttons.length > 0) problems.push('there is a menu button next to the side menu');
+      }
       const box = header.getBoundingClientRect();
       const banner = document.querySelector('.demo-banner')?.getBoundingClientRect();
       const parts = [
@@ -836,10 +858,21 @@ async function headerProblems(page: Page, menu: number, tagline: TaglineState): 
         ['account', '.app-header__account'],
         ['log out', '.app-header__actions > .ant-space-item:last-child button'],
       ] as const;
+      const menuButton = menu === null && buttons.length === 1 ? buttons[0] : undefined;
+      const menuBox = menuButton?.getBoundingClientRect();
+      if (menuBox) {
+        if (menuBox.left < box.left - 0.5 || menuBox.right > box.right + 0.5)
+          problems.push('the menu button is outside sideways');
+        if (menuBox.top < box.top - 0.5 || menuBox.bottom > box.bottom + 0.5)
+          problems.push('the menu button is outside vertically');
+        if (banner && menuBox.top < banner.bottom - 0.5)
+          problems.push('the menu button is under the banner');
+      }
       if (Math.round(box.height) !== 64) problems.push(`header is ${box.height} px high`);
       if (document.documentElement.scrollWidth > window.innerWidth)
         problems.push('the page scrolls sideways');
       const rects: Array<[string, DOMRect]> = [];
+      if (menuBox) rects.push(['menu button', menuBox]);
       for (const [name, selector] of parts) {
         const el = header.querySelector(selector);
         if (!el) {
@@ -894,6 +927,13 @@ async function headerProblems(page: Page, menu: number, tagline: TaglineState): 
           )
             state = 'whole';
         }
+        if (
+          menuBox &&
+          state === 'whole' &&
+          menuBox.left < taglineBox.right - 0.5 &&
+          taglineBox.left < menuBox.right - 0.5
+        )
+          problems.push('the menu button overlaps the tagline');
         if (state === 'cut') problems.push('the tagline is cut');
         else if (state !== tagline && tagline !== 'whole or hidden')
           problems.push(`the tagline is ${state}, not ${tagline}`);
@@ -931,22 +971,18 @@ for (const lang of LANGS) {
       for (const width of HEADER_WIDTHS) {
         await page.setViewportSize({ width, height: HEIGHT });
         await expect
-          .poll(
-            () =>
-              headerProblems(page, menuOpens && width >= 992 ? 208 : 64, taglineAt(width, false)),
-            { message: `at ${width} px` },
-          )
+          .poll(() => headerProblems(page, menuWidth(width, menuOpens), taglineAt(width, false)), {
+            message: `at ${width} px`,
+          })
           .toEqual([]);
       }
       await page.addStyleTag({ content: `html { padding-right: ${SCROLLBAR}px; }` });
       for (const width of HEADER_WIDTHS) {
         await page.setViewportSize({ width, height: HEIGHT });
         await expect
-          .poll(
-            () =>
-              headerProblems(page, menuOpens && width >= 992 ? 208 : 64, taglineAt(width, false)),
-            { message: `at ${width} px with a scrollbar` },
-          )
+          .poll(() => headerProblems(page, menuWidth(width, menuOpens), taglineAt(width, false)), {
+            message: `at ${width} px with a scrollbar`,
+          })
           .toEqual([]);
       }
       await page.setViewportSize({ width: 576, height: HEIGHT });
@@ -969,7 +1005,7 @@ for (const lang of LANGS) {
       for (const width of HEADER_WIDTHS) {
         await page.setViewportSize({ width, height: HEIGHT });
         await expect
-          .poll(() => headerProblems(page, width >= 992 ? 208 : 64, taglineAt(width, true)), {
+          .poll(() => headerProblems(page, width < 992 ? null : 208, taglineAt(width, true)), {
             message: `at ${width} px${scrollbar ? ' with a scrollbar' : ''}`,
           })
           .toEqual([]);
@@ -1059,6 +1095,44 @@ for (const lang of LANGS) {
     await expectFitsPhones(page, lang, '.unsaved-dialog');
   });
 }
+
+test('opening another page from the phone menu at 320 px asks, and Stay leaves the menu closed (en)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: HEIGHT });
+  await serve(page, 'en', doctor, reportApi(doctor, 'DRAFT', 'CASE-1'));
+  await refuseDraftSave(page);
+  await page.goto(`/studies/${STUDY_ID}/report`);
+  await page.getByLabel('Impression').fill(`${LONG_WORD} and more`);
+
+  const menuButton = page.getByRole('button', { name: 'Open menu' });
+  const drawer = page.locator('.app-nav-drawer');
+  await menuButton.click();
+  await expectMenuOpen(page);
+  await drawer.locator('.ant-menu-item', { hasText: /^Cases$/ }).click();
+
+  // The menu is closed by the choice, so nothing sits between the question and the page.
+  const dialog = page.locator('.unsaved-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(drawer).toHaveCount(0);
+  const stay = dialog.getByRole('button', { name: 'Back to the draft' });
+  const onTop = await stay.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return (
+      document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el ||
+      el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+    );
+  });
+  expect(onTop).toBe(true);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/studies/${STUDY_ID}/report`));
+  await expect(page.getByLabel('Impression')).toHaveValue(`${LONG_WORD} and more`);
+  await expect(drawer).toHaveCount(0);
+  await expect(menuButton).toBeFocused();
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+});
 
 test('browser Back from an unsaved draft asks, and going back to the draft keeps the text', async ({
   page,
@@ -1260,13 +1334,16 @@ for (const lang of LANGS) {
     await expect(page.getByText(PAUSER).first()).toBeVisible();
     for (const width of [768, 1248, 1280]) {
       await page.setViewportSize({ width, height: 900 });
-      // The side menu folds and opens over 0.2 s: until it has its final width the cards are
-      // not the ones this width gives.
-      await expect
-        .poll(() => page.locator('.app-sider').evaluate((el) => el.getBoundingClientRect().width), {
-          message: `the side menu at ${width} px`,
-        })
-        .toBe(width >= 992 ? 208 : 64);
+      // Below 992 px there is no side column; from there it opens over 0.2 s, and until it has its
+      // final width the cards are not the ones this width gives.
+      if (width < 992) await expect(page.locator('.app-sider')).toHaveCount(0);
+      else
+        await expect
+          .poll(
+            () => page.locator('.app-sider').evaluate((el) => el.getBoundingClientRect().width),
+            { message: `the side menu at ${width} px` },
+          )
+          .toBe(208);
       await expect
         .poll(
           () =>
