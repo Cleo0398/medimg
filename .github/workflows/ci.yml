@@ -308,13 +308,14 @@ jobs:
   # the 2 sample CTs and the 3 extra CTs (the check reads one middle slice of each, 5 in all),
   # and the Wikimedia Commons originals (27 files, pinned by SHA-256). The downloads are cached
   # between runs: the Commons originals under their own key, the rest under one saved by dev
-  # pushes (see the restore steps). A Commons file that is missing or whose checksum changed shows as a "skipped" line in
-  # the summary and the job judges with the rest, above a floor per group (see the docstring of
-  # scripts/calibrate_input_check.py); below a floor the job fails and names the files, which is a
-  # download problem: re-run it. The slow tests prove the layer hooks change nothing the model
-  # returns, the check's outcomes on synthetic images, and its cost (at most +1 s and +300 MB per
-  # job). Needs the weights, torch and scikit-image, so it runs in the ai-worker test image. The
-  # fit (1,200 + 1,200 NIH images) is not part of it: see input-check-refit.
+  # pushes (see the restore steps). A Commons file that is missing or whose checksum changed
+  # shows as a "skipped" line in the summary and the job judges with the rest, above a floor per
+  # group (see the docstring of scripts/calibrate_input_check.py); below a floor the job fails
+  # and names the files, which is a download problem: re-run it. The slow tests prove the layer
+  # hooks change nothing the model returns, the check's outcomes on synthetic images, and its
+  # cost (at most +1 s and +300 MB per job). Needs the weights, torch and scikit-image, so it
+  # runs in the ai-worker test image. The fit (1,200 + 1,200 NIH images) is not part of it: see
+  # input-check-refit.
   input-check:
     needs: changes
     if: needs.changes.outputs.input-check == 'true'

@@ -1732,7 +1732,10 @@ def render_summary(report: Path, cache_key: str, manifest: Path | None) -> str:
     rows: list[dict] = []
     lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
     for line in lines:
-        record = json.loads(line)
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:  # a line cut short when the run was killed
+            continue
         if record["event"] == "start":
             rows.append({"set": record["set"], "end": None})
             continue

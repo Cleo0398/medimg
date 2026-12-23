@@ -604,7 +604,7 @@ class FetchMainTest(unittest.TestCase):
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
     def test_the_report_has_a_start_and_an_end_line_with_the_counts(self):
-        report = self.dest.parent / "report" / "fetch-report.jsonl"
+        report = self.dest / "report" / "fetch-report.jsonl"
         self.assertEqual(self.run_main("--only", "ct", "--report", str(report))[0], 0)
         self.assertEqual(self.run_main("--only", "ct", "--report", str(report))[0], 0)
         first_start, first_end, second_start, second_end = self.read_report(report)
@@ -621,14 +621,14 @@ class FetchMainTest(unittest.TestCase):
         self.assertIsInstance(first_end["seconds"], float)
 
     def test_the_report_counts_files_of_the_xray_sets(self):
-        report = self.dest.parent / "xray-report.jsonl"
+        report = self.dest / "xray-report.jsonl"
         self.run_main("--only", "xray", "--report", str(report))
         self.run_main("--only", "xray", "--report", str(report))
         ends = [r for r in self.read_report(report) if r["event"] == "end"]
         self.assertEqual([(r["downloaded"], r["present"]) for r in ends], [(2, 0), (0, 2)])
 
     def test_a_set_that_raises_still_gets_an_end_line(self):
-        report = self.dest.parent / "failed-report.jsonl"
+        report = self.dest / "failed-report.jsonl"
         self.sources[fs.ARCHIVE_URL] = urllib.error.URLError("zenodo is down")
         with self.assertRaises(urllib.error.URLError):
             self.run_main("--only", "ct", "--report", str(report))
@@ -637,7 +637,7 @@ class FetchMainTest(unittest.TestCase):
         self.assertEqual((end["event"], end["result"]), ("end", "failed (URLError)"))
 
     def test_a_set_that_exits_1_is_reported_as_failed(self):
-        report = self.dest.parent / "exit-report.jsonl"
+        report = self.dest / "exit-report.jsonl"
         self.sources[fs.XRAY_ARCHIVE_URL] = urllib.error.URLError("mirror is down")
         code, _, _ = self.run_main("--only", "xray", "--report", str(report))
         self.assertEqual(code, 1)
@@ -901,11 +901,13 @@ class FetchBytesTest(unittest.TestCase):
         slept: list[float] = []
         url = self.serve([429])
         self.handler.payload = make_zip()
+        retries_before = fs._COUNTS["retries"]
         with mock.patch.object(fs.time, "sleep", slept.append):
             source = fs.HttpRangeSource(url, retries=3)
             with self.assertRaises(fs.ZipFormatError):  # the flaky server ignores Range: HTTP 200
                 _ = source.size
         self.assertEqual(slept, [2])  # the 429 was retried once, the 200 is a format error
+        self.assertEqual(fs._COUNTS["retries"], retries_before + 1)
         url = self.serve([404])
         with (
             mock.patch.object(fs.time, "sleep", slept.append),
@@ -1207,7 +1209,7 @@ class FetchReferenceTest(unittest.TestCase):
         def flaky(_url, **kwargs):
             return fs.fetch_bytes(url, sleep=lambda _delay: None, **kwargs)
 
-        report = self.dest.parent / "reference-report.jsonl"
+        report = self.dest / "reference-report.jsonl"
         code, _, err = self.run_main(
             fetch=flaky, extra=("--reference-splits", "test", "--report", str(report))
         )
@@ -1224,7 +1226,7 @@ class FetchReferenceTest(unittest.TestCase):
         def failing(url, **kw):
             raise fs.DownloadError(f"{url}: HTTP 503")
 
-        report = self.dest.parent / "reference-failed.jsonl"
+        report = self.dest / "reference-failed.jsonl"
         code, _, _ = self.run_main(fetch=failing, extra=("--report", str(report)))
         self.assertEqual(code, 1)
         end = json.loads(report.read_text().splitlines()[-1])
@@ -1768,6 +1770,13 @@ class SummaryTest(unittest.TestCase):
         text = self.summary("--manifest", str(manifest))
         self.assertIn(f"Manifest ids_sha256: `{'a' * 64}`", text)
         self.assertIn(f"Manifest csv_sha256: `{'b' * 64}`", text)
+
+    def test_a_line_cut_short_by_a_kill_is_skipped(self):
+        self.write({"event": "start", "set": "xray"}, self.end("xray", 1.0, present=4))
+        with self.report.open("a", encoding="utf-8") as handle:
+            handle.write('{"event": "start", "set": "xray-ref')
+        rows = self.rows(self.summary())
+        self.assertEqual(rows, [["xray", "0:01", "0", "4", "0", "ok"]])
 
     def test_a_missing_report_still_prints_a_table(self):
         text = self.summary()
