@@ -306,8 +306,9 @@ jobs:
   # (scripts/input_check_expected.json) or when a floor is not met. It fetches only what the
   # check needs: the 4 X-ray samples, 12 NIH calibration X-rays, the 600 NIH test-split X-rays,
   # the 2 sample CTs and the 3 extra CTs (the check reads one middle slice of each, 5 in all),
-  # and the Wikimedia Commons originals (27 files, pinned by SHA-256, cached between
-  # runs). A Commons file that is missing or whose checksum changed shows as a "skipped" line in
+  # and the Wikimedia Commons originals (27 files, pinned by SHA-256). The downloads are cached
+  # between runs: the Commons originals under their own key, the rest under one saved by dev
+  # pushes (see the restore steps). A Commons file that is missing or whose checksum changed shows as a "skipped" line in
   # the summary and the job judges with the rest, above a floor per group (see the docstring of
   # scripts/calibrate_input_check.py); below a floor the job fails and names the files, which is a
   # download problem: re-run it. The slow tests prove the layer hooks change nothing the model
@@ -336,13 +337,57 @@ jobs:
           tags: medimg-ai-worker:test
           load: true
           cache-from: type=gha,scope=ai-worker
+      # The 4 X-ray samples, the calibration and test-split X-rays and the 5 CTs are public
+      # downloads of about 400 MB that never change for a given fetch_samples.py (every pin is in
+      # it), so they are cached between runs under a key that carries the script's hash: only an
+      # entry saved by the same script is restored. fetch_samples.py then checks every restored
+      # file the way it checks a fresh download (SHA-256 for the X-ray samples and the calibration
+      # set; size and CRC-32 against the archive's directory for the test split and the CTs) and
+      # downloads again any file that fails. Only a push to dev that downloaded a file saves.
+      - name: Restore the input-check samples
+        id: samples-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ runner.temp }}/samples
+            !${{ runner.temp }}/samples/info
+            !${{ runner.temp }}/samples/web
+          key: input-samples-${{ hashFiles('tools/fetch_samples.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            input-samples-${{ hashFiles('tools/fetch_samples.py') }}-
+      # Each set is one call with its own limit; a call that runs over 45 minutes is named. Every
+      # call appends to the report that the "Sample fetch summary" step turns into a table, and
+      # `downloaded` is the number of files the five calls fetched.
       - name: Fetch the samples, the calibration and test-split X-rays and the CTs
+        id: fetch
+        timeout-minutes: 60
         run: |
-          python tools/fetch_samples.py --only xray --dest "$RUNNER_TEMP/samples"
-          python tools/fetch_samples.py --only xray-calibration --dest "$RUNNER_TEMP/samples"
-          python tools/fetch_samples.py --only xray-reference --reference-splits test --dest "$RUNNER_TEMP/samples"
-          python tools/fetch_samples.py --only ct --dest "$RUNNER_TEMP/samples"
-          python tools/fetch_samples.py --only ct-extra --dest "$RUNNER_TEMP/samples"
+          fetch() {
+            local set_name=$1
+            shift
+            local status=0
+            timeout 45m python tools/fetch_samples.py "$@" --dest "$RUNNER_TEMP/samples" \
+              --report "$RUNNER_TEMP/fetch-report.jsonl" || status=$?
+            if [ "$status" -eq 124 ]; then
+              echo "::error::$set_name did not finish within 45 min"
+            fi
+            return "$status"
+          }
+          fetch xray --only xray
+          fetch xray-calibration --only xray-calibration
+          fetch "xray-reference test" --only xray-reference --reference-splits test
+          fetch ct --only ct
+          fetch ct-extra --only ct-extra
+          echo "downloaded=$(jq -s '[.[] | select(.event == "end") | .downloaded] | add // 0' "$RUNNER_TEMP/fetch-report.jsonl")" >> "$GITHUB_OUTPUT"
+      - name: Save the input-check samples
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.fetch.outputs.downloaded != '0'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ runner.temp }}/samples
+            !${{ runner.temp }}/samples/info
+            !${{ runner.temp }}/samples/web
+          key: input-samples-${{ hashFiles('tools/fetch_samples.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
       # Wikimedia rate-limits hard (HTTP 429), so a cold fetch of the Commons originals takes
       # about an hour. They are pinned by SHA-256 and never change, so they are cached between
       # runs: fetch_samples.py re-checks the SHA-256 of every cached file and requests only the
@@ -366,8 +411,8 @@ jobs:
             find "$RUNNER_TEMP/samples/info" "$RUNNER_TEMP/samples/web" -type f ! -name '*.json' 2>/dev/null | sort
           }
           before=$(listing)
-          python tools/fetch_samples.py --only xray-info --dest "$RUNNER_TEMP/samples"
-          python tools/fetch_samples.py --only web-calibration --dest "$RUNNER_TEMP/samples"
+          python tools/fetch_samples.py --only xray-info --dest "$RUNNER_TEMP/samples" --report "$RUNNER_TEMP/fetch-report.jsonl"
+          python tools/fetch_samples.py --only web-calibration --dest "$RUNNER_TEMP/samples" --report "$RUNNER_TEMP/fetch-report.jsonl"
           if [ "$(listing)" != "$before" ]; then echo "fetched=true" >> "$GITHUB_OUTPUT"; fi
       - name: Save the Wikimedia Commons originals
         if: steps.commons.outputs.fetched == 'true'
@@ -377,6 +422,16 @@ jobs:
             ${{ runner.temp }}/samples/info
             ${{ runner.temp }}/samples/web
           key: commons-originals-${{ hashFiles('tools/fetch_samples.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # The time, files and retries of each fetch call, from the report the calls wrote; it sits
+      # outside samples/, so it is never cached. It shows on a red run too.
+      - name: Sample fetch summary
+        if: always()
+        env:
+          CACHE_KEY: ${{ steps.samples-cache.outputs.cache-matched-key }}
+        run: |
+          python tools/fetch_samples.py --summary "$RUNNER_TEMP/fetch-report.jsonl" \
+            --cache-key "$CACHE_KEY" \
+            --manifest "$RUNNER_TEMP/samples/reference/manifest.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Layer hooks leave the model output unchanged, and the check's outcomes
         run: |
           docker run --rm --cpus 3 --memory 6g medimg-ai-worker:test \
