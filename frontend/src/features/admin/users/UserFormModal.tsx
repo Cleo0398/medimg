@@ -12,7 +12,9 @@ import {
   type UserDto,
 } from '@/api/types';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
+import { ProblemBody } from '@/shared/components/ProblemBody';
 import { serverFieldErrors } from '@/shared/lib/formErrors';
+import { describeProblem, type ProblemText } from '@/shared/lib/problemText';
 import { demoteBlock } from './userRules';
 
 /** core-service: 3–50 of lowercase letters, digits, dot, underscore, hyphen. */
@@ -63,12 +65,12 @@ export function UserFormModal({
   onSaved,
   reload,
 }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [form] = Form.useForm<UserFormValues>();
   const editing = mode.kind === 'edit' ? mode.user : null;
   // The version the next PUT sends: the edited user's, or the one read again after a 409.
   const [version, setVersion] = useState<number | null>(editing?.version ?? null);
-  const [conflict, setConflict] = useState<{ detail: string } | null>(null);
+  const [conflict, setConflict] = useState<ProblemText | null>(null);
   const [gone, setGone] = useState(false);
   const [reloading, setReloading] = useState(false);
 
@@ -106,11 +108,13 @@ export function UserFormModal({
       }
       if (e.status === 409 && editing) {
         // A stale version (someone saved meanwhile), or a rule that changed under our feet
-        // (e.g. this became the last active admin): the server says which.
-        setConflict({ detail: e.detail });
+        // (e.g. this became the last active admin): a known rule has its own line.
+        setConflict(
+          describeProblem(error, t, i18n.language, { 409: t('admin.users.form.conflict') }),
+        );
         return;
       }
-      const fields = serverFieldErrors(error, FIELDS);
+      const fields = serverFieldErrors(error, FIELDS, t('errors.field'));
       if (fields.length > 0) form.setFields(fields);
     },
   });
@@ -143,9 +147,8 @@ export function UserFormModal({
   };
 
   const adminBlock = editing ? demoteBlock(editing, me, activeAdmins) : null;
-  const fieldErrorsShown =
-    save.isError &&
-    (serverFieldErrors(save.error, FIELDS).length > 0 || toAppError(save.error).status === 409);
+  // A conflict has its own alert, or a text on the username field.
+  const conflictShown = save.isError && toAppError(save.error).status === 409;
 
   return (
     <Modal
@@ -167,9 +170,15 @@ export function UserFormModal({
           type="warning"
           showIcon
           role="alert"
+          className="problem-alert"
           style={{ marginBottom: 16 }}
-          title={conflict.detail || t('admin.users.form.conflict')}
-          description={t('admin.users.form.conflict')}
+          title={t('admin.users.form.notSaved')}
+          description={
+            <>
+              <div>{conflict.lead}</div>
+              <ProblemBody detail={conflict.detail} fields={conflict.fields} />
+            </>
+          }
           action={
             <Button size="small" loading={reloading} onClick={() => void reloadUser()}>
               {t('admin.users.form.reload')}
@@ -186,7 +195,7 @@ export function UserFormModal({
           title={t('admin.users.form.gone')}
         />
       )}
-      {save.isError && !fieldErrorsShown && (
+      {save.isError && !conflictShown && (
         <ProblemAlert error={save.error} style={{ marginBottom: 16 }} />
       )}
       <Form<UserFormValues>

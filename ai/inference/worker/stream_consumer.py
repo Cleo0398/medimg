@@ -24,7 +24,7 @@ from typing import Any, Protocol
 import redis
 
 from worker.control import DEFAULT, Control, ControlReader
-from worker.errors import InvalidJobError, JobCancelled, JobError, classify
+from worker.errors import InvalidJobError, JobCancelled, JobError, RejectedUpload, classify
 from worker.logging_setup import job_context
 from worker.memory import MachineMemory
 from worker.messages import ResultSchema, held_key
@@ -526,16 +526,32 @@ class StreamConsumer[JobT: Job]:
             return
         except Exception as exc:
             error, retryable = classify(exc)
-            log.error(
-                "job failed: %s",
-                error,
-                exc_info=not isinstance(exc, JobError),  # traceback only for unexpected errors
-                extra={"retryable": retryable},
-            )
+            rejected = exc if isinstance(exc, RejectedUpload) else None
+            if rejected is not None:
+                # The sentence can hold a name from inside the file: the log gets the code only.
+                log.error(
+                    "job failed: %s",
+                    rejected.reason.value,
+                    extra={"retryable": retryable, "reasonNumbers": rejected.numbers},
+                )
+            else:
+                log.error(
+                    "job failed: %s",
+                    error,
+                    exc_info=not isinstance(exc, JobError),  # traceback only for unexpected errors
+                    extra={"retryable": retryable},
+                )
             self._finish(
                 entry_id,
                 self.results.failed(
-                    job.id, job.attempt, self.worker_id, error, retryable, progress.last
+                    job.id,
+                    job.attempt,
+                    self.worker_id,
+                    error,
+                    retryable,
+                    progress.last,
+                    reason=rejected.reason.value if rejected else None,
+                    reason_numbers=rejected.numbers if rejected else None,
                 ),
             )
             return

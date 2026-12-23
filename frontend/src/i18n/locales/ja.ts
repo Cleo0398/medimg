@@ -152,6 +152,16 @@ export const ja: Messages = {
     language: '言語',
     languageLoadFailed: 'この言語を読み込めませんでした。もう一度お試しください。',
     logout: 'ログアウト',
+    logoutUnsaved: {
+      title: '下書きの最新の変更はまだ保存されていません',
+      body: '下書きに戻ると、再試行したり内容をコピーしたりできます。今ログアウトすると、最新の変更が失われる可能性があります。',
+      stay: '下書きに戻る',
+      leave: 'このままログアウト',
+    },
+    leaveUnsaved: {
+      body: '下書きに戻ると、再試行したり内容をコピーしたりできます。今この下書きから離れると、最新の変更が失われる可能性があります。',
+      leave: 'このまま離れる',
+    },
     account: 'アカウントメニュー',
     changePassword: 'パスワードを変更',
     about: 'MedImgについて',
@@ -184,6 +194,7 @@ export const ja: Messages = {
     sessionExpired: 'セッションの有効期限が切れました。もう一度ログインしてください。',
     sessionRevoked:
       'セッションが終了しました。もう一度ログインしてください。それでもできない場合は、管理者に連絡してください。',
+    refreshDeferred: 'サーバーにまだ接続できません。時間をおいてもう一度お試しください。',
     features: {
       upload:
         'X線画像 (PNG/JPG、DICOM) や3Dスキャン (NIfTI、DICOM、画像スタック) をアップロードして、症例を管理できます',
@@ -198,7 +209,7 @@ export const ja: Messages = {
     newCase: '新規症例',
     empty: '症例はまだありません',
     noMatch: '検索に一致する症例はありません',
-    noStudies: '検査はまだありません',
+    noStudies: '検査なし',
     noAiRun: 'AI実行はまだありません',
     clearSearch: '検索をクリア',
     trySamples: 'サンプル症例を試す',
@@ -221,6 +232,7 @@ export const ja: Messages = {
       O: 'その他',
     },
     form: {
+      codeTaken: 'この症例コードはすでに使われています',
       code: '症例コード',
       codeHint: '空欄にすると自動で付けられます (CASE-xxxxxx)',
       birthYear: '生年',
@@ -341,6 +353,7 @@ export const ja: Messages = {
     start: 'アップロード',
     removeFile: '削除',
     phases: {
+      preparing: 'フォルダーをまとめています…',
       initializing: 'アップロードセッションを開始しています…',
       uploading: 'ファイルをストレージにアップロードしています…',
       completing: 'アップロードを確認しています…',
@@ -369,6 +382,8 @@ export const ja: Messages = {
     chooseModel: 'モデル',
     another: '別の画像をアップロード',
     tryAgain: 'もう一度試す',
+    chooseAnother: '別のファイルを選ぶ',
+    chooseAnotherFolder: '別のフォルダーを選ぶ',
     cancel: 'アップロードを取り消す',
     partsProgress: 'アップロード済みのパート: {{done}} / {{total}}',
     progressLabel: 'アップロードの進行状況',
@@ -385,6 +400,65 @@ export const ja: Messages = {
       partNetwork:
         'ファイルのパート{{part}}をアップロードできませんでした (ストレージから有効な応答がありません)。もう一度お試しください。',
       invalidResponse: 'サーバーがアップロードURLを返しませんでした。もう一度お試しください。',
+    },
+    folder: {
+      mode: {
+        label: 'アップロードするものを選択',
+        file: 'ファイル',
+        folder: 'フォルダー',
+      },
+      dropTitle: 'DICOMファイルのフォルダーをここにドラッグするか、クリックして選択してください',
+      dropHint:
+        'CTまたはMRのシリーズ1つ。最大{{maxFiles}}個、合計{{maxSize}}まで。DICOM以外のファイルは対象外です。フォルダーに複数のシリーズがある場合は、スライス数が最も多いものを使用します。',
+      reading: 'フォルダーを読み取っています…',
+      kind: 'DICOMシリーズ (3D)',
+      files: 'DICOMファイル{{files}}個',
+      leftOut: '対象外 (DICOMではない): {{others}}個',
+      useFolderMode: 'フォルダーをアップロードするには、上でフォルダーを選んでください。',
+      packed: 'まとめたファイル: {{done}} / {{total}}個',
+      packingLabel: 'まとめの進捗',
+      errors: {
+        empty: 'このフォルダーは空です。',
+        noFolderPath:
+          'このブラウザでは、フォルダーを選択できません。シリーズをZIPファイルにまとめてから、上のファイルの項目で選択してください。',
+        looseFiles:
+          'ファイルそのものではなく、ファイルが入っているフォルダーをドロップするか、クリックしてフォルダーを選択してください。',
+        noDicom:
+          'このフォルダーにDICOMファイルが見つかりません。シリーズが入っているフォルダーを選ぶか、ZIPファイルにしてアップロードしてください。',
+        tooFewSlices:
+          '見つかったDICOMファイル: {{files}}個。{{min}}個以上が必要です。シリーズ全体のフォルダーを選んでください。',
+        tooMany:
+          'このフォルダーにはDICOMファイルが{{files}}個あります。一度にアップロードできるのは{{max}}個までです。1つのシリーズのフォルダーを選んでください。',
+        tooLarge:
+          'DICOMファイルの合計は{{size}}で、アップロードできるのは{{max}}までです。1つのシリーズのフォルダーを選んでください。',
+        severalFolders: 'フォルダーは一度に1つずつドロップしてください。',
+        readFailed:
+          'フォルダー内のファイルを読み取れませんでした。もう一度フォルダーを選んでください。',
+      },
+    },
+    failure: {
+      wrongContent:
+        'ファイルの内容が、ファイル名や拡張子と一致しません。正しいファイルを選んでください。',
+      unreadableFile:
+        'ファイルを読み取れませんでした。破損している、途中で切れている、または対応していない形式で保存されている可能性があります。もう一度書き出してください。',
+      zipNotAccepted:
+        'このZIPファイルは使用できません。画像だけを入れた通常のZIPを作成してください。パスワード付きのZIPや、ZIPの中のZIPは使えません。',
+      noImages:
+        'ファイルにDICOM、PNG、JPGの画像が見つかりません。これらの画像が入ったファイルを選んでください。',
+      tooFewSlices:
+        '見つかったスライス: {{slices}}枚。{{minSlices}}枚以上が必要です。シリーズ全体、またはスライス数がより多いシリーズをアップロードしてください。',
+      slicesDiffer:
+        '画像のサイズまたはビット深度が揃っていません。すべてのスライスを同じ設定で書き出してください。',
+      notAnXray:
+        'このDICOMファイルはX線画像ではありません。X線画像、または3Dスキャンのシリーズ全体を1つのZIPファイルにしてアップロードしてください。',
+      unsupportedScan:
+        'このアプリは次のファイルに対応していません: 1つのDICOMファイルに複数の画像があるもの、傾いて撮影されたシリーズ、1つのファイルに複数のボリュームがあるもの。もう一度書き出すか、別のファイルを選んでください。',
+      imageTooLarge:
+        '画像のサイズは{{width}}\u00a0×\u00a0{{height}}ピクセルで、上限の{{maxMegapixels}}メガピクセルを超えています。より小さい画像をアップロードしてください。',
+      imageTooSmall:
+        '画像は{{width}}\u00a0×\u00a0{{height}}ピクセルしかありません。各辺は{{minSide}}ピクセル以上が必要です。縮小画像ではなく元の画像をアップロードしてください。',
+      scanTooLarge:
+        '3Dスキャンのファイル数、または展開後のデータ量が多すぎます。アップロードするシリーズを1つだけにするか、解像度を下げてください。',
     },
   },
   viewer: {
@@ -496,6 +570,10 @@ export const ja: Messages = {
     },
   },
   ai: {
+    cancelConflict:
+      'ジョブの状態がたった今変わったため、取り消されませんでした。もう一度試す前に、新しい状態を確認してください。',
+    retryConflict:
+      'ジョブを再実行できませんでした。再実行できるのは、失敗または取り消し済みのジョブのみです。もう一度試す前に、新しい状態を確認してください。',
     title: 'AI解析',
     model: 'モデル',
     noModels: 'この画像タイプに使えるAIモデルはありません',
@@ -533,7 +611,7 @@ export const ja: Messages = {
     },
     history: '過去の実行',
     noRuns: '実行はまだありません',
-    inference: '推論 {{ms}} ms',
+    inference: '推論時間: {{duration}}',
     attempt: '{{n}}回目の試行',
     transport: {
       sse: 'ライブ (SSE)',
@@ -568,6 +646,8 @@ export const ja: Messages = {
     },
   },
   review: {
+    inSignedReport:
+      'この所見は署名済みレポートに含まれているため、削除できません。修正が必要な場合は、レポートの修正版を作成してください。',
     column: '確認',
     status: {
       PENDING: '未確認',
@@ -688,15 +768,17 @@ export const ja: Messages = {
       vi: 'Tiếng Việt',
       en: 'English',
     },
+    languageNote: 'レポートは英語またはベトナム語で作成されます。',
     create: {
+      exists: 'この検査にはすでにレポートがあります。ページを再読み込みして開いてください。',
       title: '新規レポート',
       intro:
         '下書きには、承認・修正済みの所見 (AIと医師のもの)、ラベル・備考・測定値のある注釈、検査の撮影技法があらかじめ入力されます。',
       submit: 'レポートを作成',
       done: '下書きレポートを作成しました',
     },
-    draftTitle: '下書き、バージョン{{version}}',
-    finalTitle: '署名済みレポート、バージョン{{version}}',
+    draftTitle: '下書き、バージョン\u2060{{version}}',
+    finalTitle: '署名済みレポート、バージョン\u2060{{version}}',
     readOnlyDraft: '下書き: 署名されていないため、今後変更される可能性があります。',
     amendsNotice: '署名済みレポート v{{version}} の修正版です。',
     templateLine: 'テンプレート: {{template}} · {{language}} · 最終保存 {{time}}',
@@ -741,13 +823,15 @@ export const ja: Messages = {
       downloaded: 'ブラウザが新しいタブをブロックしたため、プレビューをダウンロードしました。',
     },
     sign: {
+      conflict:
+        'あなたの署名は記録されませんでした。レポートを再読み込みしています。続ける前に内容を確認してください。',
       button: '署名して確定',
       hint: '署名後はレポートを変更できません。訂正は修正版として作成します。',
       needsImpression: '先に結論を入力してください',
       imagesMissing: 'キー画像のアップロードが完了していません。先に削除してください',
       confirmTitle: 'このレポートに署名して確定しますか？',
       confirmBody:
-        'バージョン{{version}}に、あなたの名前と現在の日時で署名し、PDFを生成します。以後は編集できなくなります。',
+        'バージョン\u2060{{version}}に、あなたの名前と現在の日時で署名し、PDFを生成します。以後は編集できなくなります。',
       confirm: '署名',
       done: 'レポートに署名しました',
       notSaved: '下書きを保存できなかったため、署名されていません。',
@@ -768,6 +852,8 @@ export const ja: Messages = {
         '「所見」の項目に、まだ反映されていない可能性があります。「確認済みの所見から再入力」で書き直してください。',
     },
     discard: {
+      changed:
+        '下書きがたった今署名または変更されたため、破棄できませんでした。ページを再読み込みして確認してください。',
       button: '下書きを破棄',
       confirm: 'この下書きとキー画像を破棄しますか？',
       done: '下書きを破棄しました',
@@ -777,6 +863,8 @@ export const ja: Messages = {
       open: 'PDFを開く',
     },
     amend: {
+      exists:
+        'このレポートには、すでに下書きまたはより新しいバージョンがあります。ページを再読み込みして確認してください。',
       button: '修正版を作成',
       hint: '署名済みのレポートは確定済みです。訂正や追記が必要な場合は、修正版 (次のバージョン) を作成してください。',
       done: '修正版 v{{version}} を作成しました',
@@ -790,6 +878,8 @@ export const ja: Messages = {
     signedLine: '{{name}}が署名、{{time}}',
     updatedLine: '最終保存 {{time}}',
     addImage: {
+      exists:
+        'この検査のレポートが、たった今ほかのユーザーによって作成されました。もう一度「追加」を押すと、そのレポートに画像を追加できます。',
       button: 'キー画像追加',
       tooltip: '現在の表示 (表示中の注釈を含む) を、レポートのキー画像として取り込みます',
       title: 'レポートにキー画像を追加',
@@ -1108,6 +1198,7 @@ export const ja: Messages = {
         selfReset: '自分のパスワードは、アカウントメニューから変更してください。',
       },
       form: {
+        notSaved: '変更を保存できませんでした',
         createTitle: '新規ユーザー',
         editTitle: '{{username}}を編集',
         username: 'ユーザー名',
@@ -1132,7 +1223,7 @@ export const ja: Messages = {
       confirm: {
         lockTitle: '{{username}}をロックしますか？',
         lockBody:
-          'ログインやセッションの更新ができなくなります。すでに開いているセッションは、アクセストークンの有効期限が切れる15分以内に終了します。',
+          'このユーザーはログインできなくなります。すでに開いているセッションは、ブラウザが次にサーバーへ送るリクエストで終了します。それまでは、画面にすでに表示されている内容がそのまま残ります。',
         unlockTitle: '{{username}}のロックを解除しますか？',
         unlockBody: '現在のパスワードで、再びログインできるようになります。',
         resetTitle: '{{username}}のパスワードをリセットしますか？',
@@ -1275,6 +1366,32 @@ export const ja: Messages = {
     },
   },
   errors: {
+    detail: '詳細 (英語):',
+    field: '受け付けられません。理由は上に表示されています。',
+    validation: '正しくない値があります。入力欄を確認して、もう一度お試しください。',
+    forbidden: 'この操作を行う権限がありません。',
+    notFound: 'このデータが見つかりません。削除された可能性があります。',
+    conflict:
+      'データがたった今変更されたか、この操作が許可されていないため、実行できませんでした。ページを再読み込みして、もう一度お試しください。',
+    tooManyRequests: 'リクエストが多すぎます。数分待ってから、もう一度お試しください。',
+    rejected: 'サーバーがこのリクエストを受け付けませんでした (HTTP {{status}})。',
+    server: 'サーバーで問題が発生しました (HTTP {{status}})。時間をおいてもう一度お試しください。',
+    network: 'サーバーに接続できません。接続を確認して、もう一度お試しください。',
+    timeout:
+      'サーバーの応答に時間がかかりすぎています。保存や送信の操作をしていた場合は、もう一度行う前にページを再読み込みして確認してください。',
+    storage:
+      'ストレージがファイルを受け付けませんでした (HTTP {{status}})。もう一度お試しください。',
+    storageNetwork:
+      'ファイルをストレージに送信できませんでした。接続を確認して、もう一度お試しください。',
+    lastAdmin:
+      '最後の有効な管理者です。先に、ほかの有効なアカウントに管理者ロールを付与してください。',
+    modelDisabled:
+      '管理者がこのモデルを無効にしているため、実行できません。別のモデルを選ぶか、管理者に連絡してください。',
+    modelStatus:
+      'このモデルはステージング中または廃止済みのため、有効・無効を切り替えられません。一覧を再読み込みしています。',
+    exportTooLarge:
+      '出力は{{rows}}行になり、上限の{{max}}行を超えます。期間を短くするか、フィルターを追加してください。',
+    dateRange: '期間が正しくないか、長すぎます。別の期間を選択してください。',
     notFoundTitle: 'ページが見つかりません',
     notFoundBody: '開こうとしたページは存在しません。',
     boundaryTitle: '問題が発生しました',

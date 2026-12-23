@@ -63,7 +63,7 @@ export const ko: Messages = {
       inputCheck:
         '앱은 영상이 사용할 수 있는 흉부 X선처럼 보이는지도 점검하여, 그렇지 않으면 경고합니다. 이 경우에도 결과는 표시됩니다.',
       training:
-        'TorchXRayVision이 여러 흉부 X선 데이터셋 (NIH ChestX-ray14, PadChest, CheXpert, MIMIC-CXR, Google, OpenI, RSNA)으로 학습했습니다. 일부 학습 데이터셋은 연구 목적으로만 사용할 수 있습니다.',
+        'TorchXRayVision이 여러 흉부 X선 데이터셋으로 학습했습니다 (NIH ChestX-ray14, PadChest, CheXpert, MIMIC-CXR, Google, OpenI, RSNA). 일부 학습 데이터셋은 연구 목적으로만 사용할 수 있습니다.',
       licence:
         '라이브러리 코드는 Apache-2.0입니다. 가중치의 라이선스는 출처에 명시되어 있지 않습니다.',
       limit1: '성인의 정면 흉부 X선만 대상으로 합니다.',
@@ -101,7 +101,7 @@ export const ko: Messages = {
           'NIH 흉부 X선 영상의 사용에는 제한이 없습니다. 다만 이 데이터셋에는 다음과 같은 출처 표시 요건이 있습니다:',
         ackGloss:
           'NIH 다운로드 사이트로 링크하고, CVPR 2017 논문을 인용하며, NIH Clinical Center를 데이터 제공처로 명시해야 합니다.',
-        note: '위 이용 조건은 샘플 영상을 가져온 미러의 데이터셋 카드에서 인용했습니다. 미러 자체의 메타데이터 항목에는 “license: unknown”이라고 적혀 있습니다.',
+        note: '위 이용 조건은 샘플 영상을 가져온 미러의 데이터셋 카드에서 인용했습니다. 미러 자체의 메타데이터 항목에는 “license: unknown”\u2060이라고 적혀 있습니다.',
         labelsGloss:
           '질환 라벨은 프로그램이 판독문에서 추출한 것이며 정확도는 90% 이상일 것으로 예상됩니다.',
       },
@@ -152,6 +152,16 @@ export const ko: Messages = {
     language: '언어',
     languageLoadFailed: '이 언어를 불러오지 못했습니다. 다시 시도해 주세요.',
     logout: '로그아웃',
+    logoutUnsaved: {
+      title: '초안의 최근 변경 내용이 아직 저장되지 않았습니다',
+      body: '초안으로 돌아가면 다시 시도하거나 내용을 복사할 수 있습니다. 지금 로그아웃하면 최근 변경 내용이 사라질 수 있습니다.',
+      stay: '초안으로 돌아가기',
+      leave: '그대로 로그아웃',
+    },
+    leaveUnsaved: {
+      body: '초안으로 돌아가면 다시 시도하거나 내용을 복사할 수 있습니다. 지금 이 초안에서 나가면 최근 변경 내용이 사라질 수 있습니다.',
+      leave: '그대로 나가기',
+    },
     account: '계정 메뉴',
     changePassword: '비밀번호 변경',
     about: 'MedImg 소개',
@@ -183,9 +193,9 @@ export const ko: Messages = {
     signedOutElsewhere: '다른 탭에서 로그아웃했습니다.',
     sessionRevoked:
       '세션이 종료되었습니다. 다시 로그인하세요. 그래도 안 되면 관리자에게 문의하세요.',
+    refreshDeferred: '아직 서버에 연결하지 못했습니다. 잠시 후에 다시 시도해 주세요.',
     features: {
-      upload:
-        'X선 (PNG/JPG, DICOM)이나 3D 영상 (NIfTI, DICOM, 영상 스택)을 업로드하고 증례를 관리합니다',
+      upload: 'X선 (PNG/JPG, DICOM) 또는 3D 영상 (NIfTI, DICOM, 영상 스택) 업로드 및 증례 관리',
       ai: 'AI 모델을 실행하고 진행 상황을 실시간으로 확인합니다',
       viewer: 'Grad-CAM 히트맵, 3면 MPR, 3D 장기 모델을 검토합니다',
     },
@@ -220,6 +230,7 @@ export const ko: Messages = {
       O: '기타',
     },
     form: {
+      codeTaken: '이미 사용 중인 증례 코드입니다',
       code: '증례 코드',
       codeHint: '비워 두면 자동으로 생성됩니다 (CASE-xxxxxx)',
       birthYear: '출생 연도',
@@ -340,6 +351,7 @@ export const ko: Messages = {
     start: '업로드',
     removeFile: '삭제',
     phases: {
+      preparing: '폴더를 묶는 중…',
       initializing: '업로드 세션을 시작하는 중…',
       uploading: '파일을 저장소에 업로드하는 중…',
       completing: '업로드를 확인하는 중…',
@@ -366,6 +378,8 @@ export const ko: Messages = {
     chooseModel: '모델',
     another: '다른 영상 업로드',
     tryAgain: '다시 시도',
+    chooseAnother: '다른 파일 선택',
+    chooseAnotherFolder: '다른 폴더 선택',
     cancel: '업로드 취소',
     partsProgress: '업로드한 파트: {{done}} / {{total}}',
     progressLabel: '업로드 진행률',
@@ -380,6 +394,63 @@ export const ko: Messages = {
       partNetwork:
         '파일의 {{part}}번째 파트를 업로드하지 못했습니다 (저장소에서 올바른 응답이 없음). 다시 시도해 주세요.',
       invalidResponse: '서버가 업로드 URL을 반환하지 않았습니다. 다시 시도해 주세요.',
+    },
+    folder: {
+      mode: {
+        label: '업로드할 항목 선택',
+        file: '파일',
+        folder: '폴더',
+      },
+      dropTitle: 'DICOM 파일이 든 폴더를 여기로 끌어다 놓거나, 클릭하여 선택하세요',
+      dropHint:
+        'CT 또는 MR 시리즈 하나, 최대 {{maxFiles}}개 파일, 합계 {{maxSize}} 이하. DICOM이 아닌 파일은 제외됩니다. 폴더에 시리즈가 여러 개 있으면 슬라이스가 가장 많은 시리즈를 사용합니다.',
+      reading: '폴더를 읽는 중…',
+      kind: 'DICOM 시리즈 (3D)',
+      files: 'DICOM 파일 {{files}}개',
+      leftOut: '제외됨 (DICOM 아님): {{others}}개',
+      useFolderMode: '폴더를 업로드하려면 위에서 폴더를 선택하세요.',
+      packed: '묶은 파일: {{done}} / {{total}}개',
+      packingLabel: '묶기 진행률',
+      errors: {
+        empty: '이 폴더는 비어 있습니다.',
+        noFolderPath:
+          '이 브라우저에서는 폴더를 선택할 수 없습니다. 시리즈를 ZIP 파일로 압축한 뒤 위의 파일 항목에서 선택하세요.',
+        looseFiles: '파일이 아니라 파일이 들어 있는 폴더를 놓거나, 클릭하여 폴더를 선택하세요.',
+        noDicom:
+          '이 폴더에서 DICOM 파일을 찾을 수 없습니다. 시리즈가 들어 있는 폴더를 선택하거나 ZIP 파일로 업로드하세요.',
+        tooFewSlices:
+          '찾은 DICOM 파일: {{files}}개. {{min}}개 이상이 필요합니다. 시리즈 전체가 들어 있는 폴더를 선택하세요.',
+        tooMany:
+          '이 폴더에는 DICOM 파일이 {{files}}개 있습니다. 한 번에 최대 {{max}}개까지 업로드할 수 있습니다. 시리즈 하나의 폴더를 선택하세요.',
+        tooLarge:
+          'DICOM 파일의 합계 크기: {{size}}. 업로드할 수 있는 최대 크기: {{max}}. 시리즈 하나의 폴더를 선택하세요.',
+        severalFolders: '폴더는 한 번에 하나씩 놓으세요.',
+        readFailed: '폴더의 파일을 읽을 수 없습니다. 폴더를 다시 선택하세요.',
+      },
+    },
+    failure: {
+      wrongContent:
+        '파일 내용이 파일 이름이나 확장자와 일치하지 않습니다. 올바른 파일을 선택하세요.',
+      unreadableFile:
+        '파일을 읽을 수 없습니다. 파일이 손상되었거나 중간에 잘렸거나 지원하지 않는 형식으로 저장되었을 수 있습니다. 다시 내보내세요.',
+      zipNotAccepted:
+        '이 ZIP 파일은 사용할 수 없습니다. 영상만 담은 일반 ZIP 파일을 만드세요. 비밀번호가 있는 ZIP이나 ZIP 안의 ZIP은 사용할 수 없습니다.',
+      noImages:
+        '파일에서 DICOM, PNG, JPG 영상을 찾을 수 없습니다. 이 영상이 들어 있는 파일을 선택하세요.',
+      tooFewSlices:
+        '찾은 슬라이스: {{slices}}장. {{minSlices}}장 이상이 필요합니다. 시리즈 전체 또는 슬라이스가 더 많은 시리즈를 업로드하세요.',
+      slicesDiffer:
+        '영상의 크기나 비트 깊이가 서로 다릅니다. 모든 슬라이스를 같은 설정으로 내보내세요.',
+      notAnXray:
+        '이 DICOM 파일은 X선 영상이 아닙니다. X선 영상 또는 3D 영상 시리즈 전체를 ZIP 파일 하나로 업로드하세요.',
+      unsupportedScan:
+        '이 앱은 다음 파일을 지원하지 않습니다: DICOM 파일 하나에 영상이 여러 장 있는 경우, 기울어져 촬영된 시리즈, 파일 하나에 볼륨이 여러 개 있는 경우. 다시 내보내거나 다른 파일을 선택하세요.',
+      imageTooLarge:
+        '영상 크기는 {{width}}\u00a0×\u00a0{{height}}픽셀로, 상한인 {{maxMegapixels}}메가픽셀을 초과합니다. 더 작은 영상을 업로드하세요.',
+      imageTooSmall:
+        '영상 크기가 {{width}}\u00a0×\u00a0{{height}}픽셀밖에 되지 않습니다. 각 변은 {{minSide}}픽셀 이상이어야 합니다. 축소된 영상이 아닌 원본을 업로드하세요.',
+      scanTooLarge:
+        '3D 영상의 파일 수 또는 압축을 푼 뒤의 데이터 양이 너무 많습니다. 시리즈 하나만 업로드하거나 해상도를 낮추세요.',
     },
   },
   viewer: {
@@ -491,6 +562,10 @@ export const ko: Messages = {
     },
   },
   ai: {
+    cancelConflict:
+      '작업의 상태가 방금 변경되어 취소되지 않았습니다. 다시 시도하기 전에 새 상태를 확인하세요.',
+    retryConflict:
+      '작업을 재시도하지 못했습니다. 실패했거나 취소된 작업만 재시도할 수 있습니다. 다시 시도하기 전에 새 상태를 확인하세요.',
     title: 'AI 분석',
     model: '모델',
     noModels: '이 영상 유형에 사용할 AI 모델이 없습니다',
@@ -528,7 +603,7 @@ export const ko: Messages = {
     },
     history: '이전 실행',
     noRuns: '아직 실행 기록이 없습니다',
-    inference: '추론 {{ms}} ms',
+    inference: '추론 시간: {{duration}}',
     attempt: '{{n}}번째 시도',
     transport: {
       sse: '실시간 (SSE)',
@@ -547,7 +622,7 @@ export const ko: Messages = {
     inputCheck: {
       titleNotChest: '이 영상은 흉부 X선이 아닐 수 있습니다',
       descNotChest:
-        '이 모델은 정면 흉부 X선으로 학습했습니다. 다른 영상 (사진, CT 슬라이스, 다른 신체 부위)에서는 소견과 히트맵이 의미가 없습니다. 결과를 신뢰하기 전에 영상을 확인하세요.',
+        '이 모델은 정면 흉부 X선으로 학습했습니다. 사진, CT 슬라이스, 다른 신체 부위 등의 영상에서는 소견과 히트맵이 의미가 없습니다. 결과를 신뢰하기 전에 영상을 확인하세요.',
       titleQuality: '영상 품질이 이 결과에 영향을 줄 수 있습니다',
       descQuality: '소견을 신뢰하기 전에 아래 사항을 확인하세요.',
       reason: {
@@ -562,6 +637,8 @@ export const ko: Messages = {
     },
   },
   review: {
+    inSignedReport:
+      '이 소견은 서명된 보고서에 포함되어 있어 삭제할 수 없습니다. 수정이 필요하면 보고서의 정정본을 만드세요.',
     column: '검토',
     status: {
       PENDING: '미검토',
@@ -682,15 +759,17 @@ export const ko: Messages = {
       vi: 'Tiếng Việt',
       en: 'English',
     },
+    languageNote: '보고서는 영어 또는 베트남어로 작성됩니다.',
     create: {
+      exists: '이 검사에는 이미 보고서가 있습니다. 페이지를 새로고침하여 보고서를 열어 보세요.',
       title: '새 보고서',
       intro:
         '초안에는 승인되거나 수정된 소견 (AI와 의사의 소견), 라벨·메모·측정값이 있는 주석, 검사 기법이 미리 채워집니다.',
       submit: '보고서 만들기',
       done: '보고서 초안을 만들었습니다',
     },
-    draftTitle: '초안, 버전 {{version}}',
-    finalTitle: '서명된 보고서, 버전 {{version}}',
+    draftTitle: '초안, 버전\u00a0{{version}}',
+    finalTitle: '서명된 보고서, 버전\u00a0{{version}}',
     readOnlyDraft: '초안: 아직 서명되지 않았으며 변경될 수 있습니다.',
     amendsNotice: '서명된 보고서 v{{version}}의 정정본입니다.',
     templateLine: '템플릿: {{template}} · {{language}} · 마지막 저장 {{time}}',
@@ -710,14 +789,14 @@ export const ko: Messages = {
     },
     conflict: {
       title: '이 초안이 다른 곳에서 변경되었습니다',
-      body: '다른 사용자 (또는 다른 탭)가 더 새로운 버전을 저장했습니다. 계속하려면 다시 불러오세요. 보관할 내용은 먼저 복사해 두세요.',
+      body: '다른 사용자가 (또는 다른 탭에서) 더 새로운 버전을 저장했습니다. 계속하려면 다시 불러오세요. 보관할 내용은 먼저 복사해 두세요.',
       reload: '초안 다시 불러오기',
     },
     keyImages: {
       title: '주요 영상',
       none: '주요 영상 없음',
       count: '{{n}} / {{max}}',
-      hint: '뷰어에서 “보고서에 추가”로 주요 영상을 추가하세요.',
+      hint: '뷰어에서 “보고서에 추가”\u2060로 주요 영상을 추가하세요.',
       alt: '주요 영상 {{n}}',
       caption: '캡션',
       captionOf: '주요 영상 {{n}}의 캡션',
@@ -735,13 +814,15 @@ export const ko: Messages = {
       downloaded: '브라우저가 새 탭을 차단하여 미리보기를 다운로드했습니다.',
     },
     sign: {
+      conflict:
+        '서명이 기록되지 않았습니다. 보고서를 다시 불러오는 중입니다. 계속하기 전에 내용을 확인하세요.',
       button: '서명 및 확정',
       hint: '서명하면 보고서를 변경할 수 없으며, 수정 사항은 정정본에 담깁니다.',
       needsImpression: '먼저 결론을 작성하세요',
       imagesMissing: '주요 영상이 완전히 업로드되지 않았습니다. 먼저 삭제하세요',
       confirmTitle: '이 보고서에 서명하고 확정하시겠습니까?',
       confirmBody:
-        '버전 {{version}}에 이름과 현재 시각으로 서명하고 PDF를 생성하며, 이후에는 편집할 수 없습니다.',
+        '버전\u00a0{{version}}에 이름과 현재 시각으로 서명하고 PDF를 생성하며, 이후에는 편집할 수 없습니다.',
       confirm: '서명',
       done: '보고서에 서명했습니다',
       notSaved: '초안을 저장하지 못해 서명하지 않았습니다.',
@@ -759,9 +840,11 @@ export const ko: Messages = {
         '이 초안이 다른 곳에서 변경되어 다시 불러왔습니다. 필요하면 다시 채우기를 실행하세요.',
       staleTitle: '이 초안을 마지막으로 저장한 뒤에 소견을 검토했습니다',
       staleBody:
-        '소견 항목에 아직 반영되지 않았을 수 있습니다. “검토한 소견으로 다시 채우기”로 다시 작성하세요.',
+        '소견 항목에 아직 반영되지 않았을 수 있습니다. “검토한 소견으로 다시 채우기”\u2060로 다시 작성하세요.',
     },
     discard: {
+      changed:
+        '초안이 방금 서명되었거나 변경되어 폐기하지 못했습니다. 페이지를 새로고침하여 확인하세요.',
       button: '초안 폐기',
       confirm: '이 초안과 주요 영상을 폐기하시겠습니까?',
       done: '초안을 폐기했습니다',
@@ -771,8 +854,10 @@ export const ko: Messages = {
       open: 'PDF 열기',
     },
     amend: {
+      exists:
+        '이 보고서에는 이미 초안 또는 더 새로운 버전이 있습니다. 페이지를 새로고침하여 확인하세요.',
       button: '정정본 만들기',
-      hint: '서명된 보고서는 확정본입니다. 수정하거나 보완하려면 정정본 (다음 버전)을 만드세요.',
+      hint: '서명된 보고서는 확정본입니다. 수정하거나 보완하려면 다음 버전인 정정본을 만드세요.',
       done: '정정본을 만들었습니다: v{{version}}',
     },
     author: '작성자',
@@ -784,8 +869,10 @@ export const ko: Messages = {
     signedLine: '{{name}} 서명, {{time}}',
     updatedLine: '마지막 저장 {{time}}',
     addImage: {
+      exists:
+        '이 검사의 보고서를 방금 다른 사용자가 만들었습니다. “추가”\u2060를 다시 누르면 그 보고서에 영상을 추가할 수 있습니다.',
       button: '보고서에 추가',
-      tooltip: '현재 화면 (보이는 주석 포함)을 보고서의 주요 영상으로 캡처합니다',
+      tooltip: '현재 화면을 보이는 주석까지 포함하여 보고서의 주요 영상으로 캡처합니다',
       title: '보고서에 주요 영상 추가',
       submit: '추가',
       previewAlt: '캡처한 화면',
@@ -932,7 +1019,7 @@ export const ko: Messages = {
     },
     processing: {
       title: '모델별 처리 시간',
-      hint: '대기 시작부터 종료까지, 완료 (DONE)된 작업만 집계',
+      hint: '대기 시작부터 종료까지, 상태가 DONE인 작업만 집계',
       model: '모델',
       jobs: '작업',
       avg: '평균',
@@ -1009,7 +1096,7 @@ export const ko: Messages = {
         toast: 'AI 설정을 저장했습니다',
         saveError: 'AI 설정을 저장하지 못했습니다.',
         fieldError: '0.5에서 64 사이의 숫자를 입력하거나 비워 두세요.',
-        aboveTotal: '이 장비의 전체 메모리 ({{total}})를 초과합니다. CT 작업이 시작되지 않습니다.',
+        aboveTotal: '이 장비의 전체 메모리를 초과합니다 ({{total}}). CT 작업이 시작되지 않습니다.',
       },
       threadsInput: {
         label: '작업당 스레드',
@@ -1097,12 +1184,13 @@ export const ko: Messages = {
         selfReset: '자신의 비밀번호는 계정 메뉴에서 변경하세요.',
       },
       form: {
+        notSaved: '변경 사항을 저장하지 못했습니다',
         createTitle: '새 사용자',
         editTitle: '{{username}} 수정',
         username: '사용자 이름',
         usernameHelp: '영문 소문자, 숫자, “.”, “_”, “-” 3~50자. 나중에 변경할 수 없습니다',
         usernameRequired: '사용자 이름을 입력하세요',
-        usernamePattern: '영문 소문자, 숫자, “.”, “_”, “-”를 3~50자로 입력하세요',
+        usernamePattern: '영문 소문자, 숫자, “.”, “_”, “-”\u2060를 3~50자로 입력하세요',
         usernameTaken: '이미 사용 중인 사용자 이름입니다',
         fullName: '이름',
         fullNameRequired: '이름을 입력하세요',
@@ -1121,7 +1209,7 @@ export const ko: Messages = {
       confirm: {
         lockTitle: '“{{username}}” 사용자를 잠그시겠습니까?',
         lockBody:
-          '더 이상 로그인하거나 세션을 갱신할 수 없습니다. 이미 열려 있는 세션은 액세스 토큰이 만료되는 15분 이내에 종료됩니다.',
+          '이 사용자는 더 이상 로그인할 수 없습니다. 이미 열려 있는 세션은 브라우저가 서버로 다음 요청을 보낼 때 종료됩니다. 그때까지는 이미 화면에 표시된 내용이 그대로 남아 있습니다.',
         unlockTitle: '{{username}}의 잠금을 해제하시겠습니까?',
         unlockBody: '현재 비밀번호로 다시 로그인할 수 있습니다.',
         resetTitle: '{{username}}의 비밀번호를 초기화하시겠습니까?',
@@ -1263,6 +1351,30 @@ export const ko: Messages = {
     },
   },
   errors: {
+    detail: '상세 (영어):',
+    field: '허용되지 않습니다. 위의 사유를 확인하세요.',
+    validation: '올바르지 않은 값이 있습니다. 입력란을 확인한 뒤 다시 시도해 주세요.',
+    forbidden: '이 작업을 수행할 권한이 없습니다.',
+    notFound: '이 데이터를 찾을 수 없습니다. 삭제되었을 수 있습니다.',
+    conflict:
+      '데이터가 방금 변경되었거나 이 작업이 허용되지 않아 실행하지 못했습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.',
+    tooManyRequests: '요청이 너무 많습니다. 몇 분 후에 다시 시도해 주세요.',
+    rejected: '서버가 이 요청을 받아들이지 않았습니다 (HTTP {{status}}).',
+    server: '서버에 문제가 발생했습니다 (HTTP {{status}}). 잠시 후에 다시 시도해 주세요.',
+    network: '서버에 연결할 수 없습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+    timeout:
+      '서버 응답이 너무 오래 걸립니다. 저장하거나 전송하던 작업이 있었다면, 다시 하기 전에 페이지를 새로고침하여 확인하세요.',
+    storage: '저장소가 파일을 거부했습니다 (HTTP {{status}}). 다시 시도해 주세요.',
+    storageNetwork:
+      '파일을 저장소로 보내지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+    lastAdmin: '마지막 활성 관리자입니다. 먼저 다른 활성 계정에 관리자 역할을 부여하세요.',
+    modelDisabled:
+      '관리자가 이 모델을 비활성화하여 실행할 수 없습니다. 다른 모델을 선택하거나 관리자에게 문의하세요.',
+    modelStatus:
+      '이 모델은 스테이징 중이거나 사용 중단 상태여서 켜거나 끌 수 없습니다. 목록을 다시 불러오는 중입니다.',
+    exportTooLarge:
+      '내보내기 결과가 {{rows}}행이 되어 최대 {{max}}행을 초과합니다. 더 짧은 기간을 선택하거나 필터를 추가하세요.',
+    dateRange: '기간이 올바르지 않거나 너무 깁니다. 다른 기간을 선택하세요.',
     notFoundTitle: '페이지를 찾을 수 없습니다',
     notFoundBody: '열려고 한 페이지가 존재하지 않습니다.',
     boundaryTitle: '문제가 발생했습니다',

@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   createCase,
   signInToDashboard,
+  startUpload,
   syntheticTorsoNifti,
   uniqueCode,
   upload,
@@ -136,5 +137,38 @@ test('a technician uploads a CT, views it in MPR and runs the organ segmentation
       })
       .toBeGreaterThan(DRAWN);
   }
+  expect(problems).toEqual([]);
+});
+
+test('a CT with too few slices is refused with the number found and the number needed', async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  const problems = watchForErrors(page);
+  await signInToDashboard(page, 'tech');
+
+  const caseId = await createCase(page, uniqueCode('E2E-FEW'), 'end-to-end refused CT');
+  // The worker counts 8 slices and refuses the volume; core stores the reason with both numbers
+  // and the page words it from the code. The worker's English sentence carries the same numbers
+  // but is not shown for this code, so a text that came from anywhere else fails here.
+  await startUpload(page, caseId, {
+    name: 'short.nii.gz',
+    mimeType: 'application/gzip',
+    buffer: syntheticTorsoNifti({ slices: 8 }),
+  });
+
+  const alert = page.locator('.ant-alert-error');
+  await expect(alert).toContainText('Slices found: 8. At least 20 are needed.', {
+    timeout: 240_000,
+  });
+  await expect(alert.locator('[lang="en"]')).toHaveCount(0);
+  await expect(alert).not.toContainText('the volume has');
+  await expect(page.getByText('Upload failed', { exact: true }).first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'Choose another file' }).click();
+  // The file step is open again with nothing picked, and the refusal is gone.
+  await expect(page.locator('input[type=file]')).toHaveCount(1);
+  await expect(page.getByTestId('picked-file')).toHaveCount(0);
+  await expect(alert).toHaveCount(0);
   expect(problems).toEqual([]);
 });

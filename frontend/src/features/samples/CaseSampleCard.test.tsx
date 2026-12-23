@@ -5,8 +5,18 @@ import { describe, expect, it } from 'vitest';
 import type { MarkSampleRequest, PatientDto, UserDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import CaseDetailPage from '@/features/cases/CaseDetailPage';
+import i18n from '@/i18n';
 import { admin, doctor, patient, researcher, samplePatient, tokens } from '@/test/fixtures';
-import { renderWithProviders } from '@/test/render';
+import { queryKeys } from '@/api/queryKeys';
+import { currentQueryClient, renderWithProviders } from '@/test/render';
+import {
+  changeUser,
+  held,
+  nextAdmin,
+  recordRequests,
+  releaseAfterChange,
+  renewTokens,
+} from '@/test/userChange';
 import { API, server } from '@/test/server';
 import { SAMPLE_DESCRIPTION_MAX, SAMPLE_SOURCE_MAX, SAMPLE_TITLE_MAX } from './CaseSampleCard';
 
@@ -110,9 +120,9 @@ describe('Sample case section of the case page', () => {
     await user.type(dialog.getByRole('textbox', { name: 'Source / licence' }), 'x');
     await user.click(dialog.getByRole('button', { name: 'Save' }));
 
-    expect((await dialog.findAllByText('size must be between 1 and 300')).length).toBeGreaterThan(
-      0,
-    );
+    // The field points to the reason; the English sentence is above the form.
+    expect(await dialog.findByText(i18n.t('errors.field'))).toBeInTheDocument();
+    expect(dialog.getByText('size must be between 1 and 300')).toHaveAttribute('lang', 'en');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
@@ -144,5 +154,96 @@ describe('Sample case section of the case page', () => {
 
     await waitFor(() => expect(deleted).toBe(1));
     expect(await card.findByText('This case is not in the sample gallery.')).toBeInTheDocument();
+  });
+
+  it('shows nothing and caches nothing for a mark that is answered after the user changed', async () => {
+    const user = userEvent.setup();
+    const response = held();
+    server.use(
+      mock.put(`${API}/patients/${patient.id}/sample`, async () => {
+        await response.gate;
+        return HttpResponse.json<PatientDto>({
+          ...patient,
+          sample: { title: 'Marked by A', description: null, source: SOURCE },
+        });
+      }),
+    );
+    const rec = recordRequests();
+    renderCase(admin, patient);
+    const card = await section();
+    await user.click(card.getByRole('button', { name: /Mark as sample/ }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.type(dialog.getByRole('textbox', { name: 'Title' }), 'Marked by A');
+    await user.type(dialog.getByRole('textbox', { name: 'Source / licence' }), SOURCE);
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'PUT')).toBe(true));
+
+    changeUser(nextAdmin);
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    expect(screen.queryByText('Case marked as a sample')).not.toBeInTheDocument();
+    expect(
+      currentQueryClient().getQueryData<PatientDto>(queryKeys.patients.detail(patient.id))?.sample,
+    ).toBeFalsy();
+  });
+
+  it('shows nothing and caches nothing for an unmark that is answered after the user changed', async () => {
+    const user = userEvent.setup();
+    const response = held();
+    server.use(
+      mock.delete(`${API}/patients/${samplePatient.id}/sample`, async () => {
+        await response.gate;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const rec = recordRequests();
+    renderCase(admin, samplePatient);
+    const card = await section();
+    await user.click(card.getByRole('button', { name: /Remove from samples/ }));
+    const confirm = await screen.findByRole('tooltip');
+    await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(rec.all.some((r) => r.method === 'DELETE')).toBe(true));
+
+    changeUser(nextAdmin);
+    const late = await releaseAfterChange(rec, response.release);
+    rec.stop();
+
+    expect(late).toEqual([]);
+    expect(screen.queryByText(i18n.t('samples.admin.unmarked'))).not.toBeInTheDocument();
+    expect(
+      currentQueryClient().getQueryData<PatientDto>(queryKeys.patients.detail(samplePatient.id))
+        ?.sample,
+    ).toBeTruthy();
+  });
+
+  it('shows the message and keeps the case when the same user gets new tokens during a mark', async () => {
+    const user = userEvent.setup();
+    const response = held();
+    server.use(
+      mock.put(`${API}/patients/${patient.id}/sample`, async () => {
+        await response.gate;
+        return HttpResponse.json<PatientDto>({
+          ...patient,
+          sample: { title: 'Marked', description: null, source: SOURCE },
+        });
+      }),
+    );
+    renderCase(admin, patient);
+    const card = await section();
+    await user.click(card.getByRole('button', { name: /Mark as sample/ }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.type(dialog.getByRole('textbox', { name: 'Title' }), 'Marked');
+    await user.type(dialog.getByRole('textbox', { name: 'Source / licence' }), SOURCE);
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+
+    renewTokens(admin);
+    response.release();
+
+    expect(await screen.findByText('Case marked as a sample')).toBeInTheDocument();
+    expect(
+      currentQueryClient().getQueryData<PatientDto>(queryKeys.patients.detail(patient.id))?.sample,
+    ).toBeTruthy();
   });
 });

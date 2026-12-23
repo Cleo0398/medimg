@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { FindingDto, FindingReview, ReviewDecision } from '@/api/types';
+import { FINDING_LABELS } from '@/i18n/glossary';
 import { en } from '@/i18n/locales/en';
+import { ja } from '@/i18n/locales/ja';
+import { ko } from '@/i18n/locales/ko';
 import { vi as viMessages } from '@/i18n/locales/vi';
 import { findingDisplay, labelDisplay, type LabelMaps } from './labelNames';
 
@@ -107,5 +110,24 @@ describe('finding display names', () => {
       text: 'Nodule',
       model: null,
     });
+  });
+});
+
+describe.each([
+  ['ja', ja],
+  ['ko', ko],
+] as const)('the 18 chest X-ray labels in %s', (language, messages) => {
+  const maps: LabelMaps = {
+    findingLabels: messages.findingLabels,
+    structures: messages.structures,
+  };
+
+  it('resolve to the names of the glossary and keep the model name for the tooltip', () => {
+    expect(FINDING_LABELS).toHaveLength(ROWS.length);
+    for (const [label] of ROWS) {
+      const entry = FINDING_LABELS.find((candidate) => candidate.key === `findingLabels.${label}`);
+      expect(entry, label).toBeDefined();
+      expect(labelDisplay(label, maps)).toEqual({ text: entry?.[language], model: label });
+    }
   });
 });

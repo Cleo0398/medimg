@@ -26,6 +26,7 @@ import com.medimg.prediction.application.PredictionDtos.WaitInfo;
 import com.medimg.prediction.application.PredictionService;
 import com.medimg.prediction.application.PredictionSseHub;
 import com.medimg.shared.security.AccessPolicy;
+import com.medimg.shared.security.CurrentUser;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
@@ -97,6 +98,6 @@ class PredictionController {
     SseEmitter events(@PathVariable UUID id, HttpServletResponse response) {
         response.setHeader("X-Accel-Buffering", "no"); // tells the Nginx reverse proxy not to buffer the stream
         response.setHeader("Cache-Control", "no-cache, no-transform");
-        return sse.subscribe(id);
+        return sse.subscribe(id, CurrentUser.id());
     }
 }

@@ -1,6 +1,7 @@
 package com.medimg.imaging.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -18,15 +19,27 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import com.medimg.imaging.application.IngestResult.Type;
 import com.medimg.imaging.domain.IngestInput;
 import com.medimg.imaging.domain.Series;
 import com.medimg.imaging.domain.Study;
 import com.medimg.imaging.domain.Study.InputType;
+import com.medimg.imaging.domain.UploadFailureReason;
 import com.medimg.imaging.domain.UploadSession;
 import com.medimg.imaging.domain.UploadSession.Status;
 import com.medimg.imaging.infrastructure.SeriesRepository;
@@ -56,6 +69,7 @@ class IngestResultHandlerTest {
 
     private final UploadSession upload = new UploadSession(UUID.randomUUID(), "CT", "ABDOMEN", UUID.randomUUID(),
             NOW.minusSeconds(60));
+    private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     private final String rawKey;
 
     IngestResultHandlerTest() {
@@ -286,6 +300,167 @@ class IngestResultHandlerTest {
         assertUnreadable(u -> "{not json");
         assertUnreadable(u -> null);
         verifyNoInteractions(studies, series);
+    }
+
+    @BeforeEach
+    void captureLogs() {
+        logs.start();
+        ((Logger) LoggerFactory.getLogger(IngestResultHandler.class)).addAppender(logs);
+    }
+
+    @AfterEach
+    void releaseLogs() {
+        ((Logger) LoggerFactory.getLogger(IngestResultHandler.class)).detachAppender(logs);
+    }
+
+    @Test
+    void aFinalFailureStoresItsReasonAndNumbers() {
+        handler.handle(failed("Only 8 slices in DOE_JOHN.zip", "TOO_FEW_SLICES",
+                "{\"slices\":8,\"minSlices\":20,\"other\":5}", false));
+
+        assertThat(upload.getStatus()).isEqualTo(Status.FAILED);
+        assertThat(upload.getError()).isEqualTo("Only 8 slices in DOE_JOHN.zip");
+        assertThat(upload.failureReason()).contains(UploadFailureReason.TOO_FEW_SLICES);
+        assertThat(upload.failureNumbers()).containsOnly(entry("slices", 8L), entry("minSlices", 20L));
+        verify(rawUploads).deleteAfterCommit(rawKey);
+    }
+
+    @Test
+    void aReasonWithoutNumbersIgnoresTheNumbersSent() {
+        handler.handle(failed("No images", "NO_IMAGES", "{\"slices\":3}", false));
+
+        assertThat(upload.failureReason()).contains(UploadFailureReason.NO_IMAGES);
+        assertThat(upload.getErrorNumbers()).isNull();
+    }
+
+    @Test
+    void theLargestAcceptedNumberIsOneBillion() {
+        handler.handle(failed("Too large", "IMAGE_TOO_LARGE",
+                "{\"width\":1000000000,\"height\":0,\"maxMegapixels\":50}", false));
+
+        assertThat(upload.failureNumbers()).containsEntry("width", 1_000_000_000L).containsEntry("height", 0L);
+    }
+
+    @ParameterizedTest
+    @MethodSource("refusedReasons")
+    void aReasonThatCannotBeTrustedIsDroppedAndTheSentenceKept(String reason, String numbers) {
+        handler.handle(failed("Sentence of the worker", reason, numbers, false));
+
+        assertThat(upload.getStatus()).isEqualTo(Status.FAILED);
+        assertThat(upload.getError()).isEqualTo("Sentence of the worker");
+        assertThat(upload.getErrorCode()).isNull();
+        assertThat(upload.getErrorNumbers()).isNull();
+        assertThat(messages()).anyMatch(m -> m.contains("reason not accepted"));
+        assertThat(messages()).noneMatch(m -> m.contains("Sentence of the worker"));
+    }
+
+    @Test
+    void aCodeThatIsNotAcceptedIsLoggedCleanedAndCutShort() {
+        handler.handle(failed("Bad image DOE_JOHN.png", "BAD\nCODE " + "X".repeat(100), null, false));
+
+        assertThat(messages()).anyMatch(m -> m.contains("reason not accepted (BADCODE" + "X".repeat(33) + ")"));
+        assertThat(messages()).noneMatch(m -> m.contains("DOE_JOHN") || m.contains("\n"));
+    }
+
+    @Test
+    void aBlankReasonIsNoReasonAndTheSentenceIsLoggedAsBefore() {
+        handler.handle(failed("Storage unavailable", " ", null, false));
+
+        assertThat(messages()).anyMatch(m -> m.contains("Storage unavailable"));
+    }
+
+    static Stream<Arguments> refusedReasons() {
+        String ok = "{\"slices\":8,\"minSlices\":20}";
+        return Stream.of(
+                Arguments.of("SINGLE_SLICE", null),
+                Arguments.of("too_few_slices", ok),
+                Arguments.of("TOO_FEW_SLICES", null),
+                Arguments.of("TOO_FEW_SLICES", ""),
+                Arguments.of("TOO_FEW_SLICES", "{\"slices\":8}"),
+                Arguments.of("TOO_FEW_SLICES", "{\"slices\":-1,\"minSlices\":20}"),
+                Arguments.of("TOO_FEW_SLICES", "{\"slices\":\"8\",\"minSlices\":20}"),
+                Arguments.of("TOO_FEW_SLICES", "{\"slices\":8.5,\"minSlices\":20}"),
+                Arguments.of("TOO_FEW_SLICES", "{\"slices\":1000000001,\"minSlices\":20}"),
+                Arguments.of("TOO_FEW_SLICES", "{\"slices\":99999999999999999999,\"minSlices\":20}"),
+                Arguments.of("TOO_FEW_SLICES", "{\"slices\":null,\"minSlices\":20}"),
+                Arguments.of("TOO_FEW_SLICES", "{\"slices\":true,\"minSlices\":20}"),
+                Arguments.of("TOO_FEW_SLICES", "[8,20]"),
+                Arguments.of("TOO_FEW_SLICES", "\"slices\""),
+                Arguments.of("TOO_FEW_SLICES", "{{{"));
+    }
+
+    @Test
+    void aRetriedAttemptStoresNoReasonAndTheLastOneDoes() {
+        handler.handle(failed("Unreadable file", "UNREADABLE_FILE", null, true));
+        assertThat(upload.getStatus()).isEqualTo(Status.UPLOADED);
+        assertThat(upload.getErrorCode()).isNull();
+
+        handler.handle(new IngestResult(upload.getId(), 2, "w1", Type.FAILED, 0, null, "Unreadable file", true,
+                "UNREADABLE_FILE", null));
+        handler.handle(new IngestResult(upload.getId(), 3, "w1", Type.FAILED, 0, null, "Unreadable file", true,
+                "UNREADABLE_FILE", null));
+
+        assertThat(upload.getStatus()).isEqualTo(Status.FAILED);
+        assertThat(upload.failureReason()).contains(UploadFailureReason.UNREADABLE_FILE);
+    }
+
+    @Test
+    void aJobTheWorkerCouldNotReadFailsWithItsReason() {
+        handler.handle(new IngestResult(upload.getId(), 0, "w1", Type.FAILED, 0, null, "Malformed job", false,
+                "UNREADABLE_FILE", null));
+
+        assertThat(upload.getStatus()).isEqualTo(Status.FAILED);
+        assertThat(upload.failureReason()).contains(UploadFailureReason.UNREADABLE_FILE);
+    }
+
+    @Test
+    void theLogNamesTheReasonInPlaceOfTheSentence() {
+        handler.handle(failed("Bad image DOE_JOHN.png in the archive", "UNREADABLE_FILE", null, false));
+
+        assertThat(messages()).anyMatch(m -> m.contains("UNREADABLE_FILE"));
+        assertThat(messages()).noneMatch(m -> m.contains("DOE_JOHN") || m.contains("archive"));
+        assertThat(logs.list).allMatch(e -> e.getThrowableProxy() == null);
+    }
+
+    @Test
+    void theLogOfARetryNamesNoSentenceEither() {
+        handler.handle(failed("Bad image DOE_JOHN.png in the archive", "UNREADABLE_FILE", null, true));
+
+        assertThat(messages()).anyMatch(m -> m.contains("UNREADABLE_FILE"));
+        assertThat(messages()).noneMatch(m -> m.contains("DOE_JOHN"));
+    }
+
+    @Test
+    void theLogNamesTheNumbersOfTheReason() {
+        handler.handle(failed("Only 8 slices", "TOO_FEW_SLICES", "{\"slices\":8,\"minSlices\":20}", false));
+
+        assertThat(messages()).anyMatch(m -> m.contains("TOO_FEW_SLICES") && m.contains("slices=8")
+                && m.contains("minSlices=20"));
+    }
+
+    @Test
+    void aFailureWithoutAReasonIsLoggedAsBefore() {
+        handler.handle(failed("Storage unavailable", null, null, false));
+
+        assertThat(upload.getErrorCode()).isNull();
+        assertThat(messages()).anyMatch(m -> m.contains("Storage unavailable"));
+    }
+
+    @Test
+    void doneStoresNoReason() {
+        handler.handle(new IngestResult(upload.getId(), 1, "w1", Type.DONE, 0, payload(upload.outputPrefix(), "\"CT\""),
+                null, false, "UNREADABLE_FILE", null));
+
+        assertThat(upload.getStatus()).isEqualTo(Status.DONE);
+        assertThat(upload.getErrorCode()).isNull();
+    }
+
+    private List<String> messages() {
+        return logs.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
+    private IngestResult failed(String error, String reason, String numbers, boolean retryable) {
+        return new IngestResult(upload.getId(), 1, "w1", Type.FAILED, 0, null, error, retryable, reason, numbers);
     }
 
     @Test

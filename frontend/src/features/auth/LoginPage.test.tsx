@@ -1,13 +1,24 @@
-import { act, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http as mock, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
-import i18n from '@/i18n';
-import { researcher, tokens } from '@/test/fixtures';
-import { LocationProbe, renderWithProviders } from '@/test/render';
+import { Outlet, createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, describe, expect, it } from 'vitest';
+import { AppProviders } from '@/app/AppProviders';
+import ChangePasswordPage from '@/features/account/ChangePasswordPage';
+import i18n, { setLanguage } from '@/i18n';
+import { SAFETY_TEXTS } from '@/i18n/glossary';
+import { doctor, researcher, tokens } from '@/test/fixtures';
+import { chooseLanguage } from '@/test/language';
+import {
+  createTestQueryClient,
+  LocationProbe,
+  renderWithProviders,
+  sessionProviders,
+} from '@/test/render';
 import { API, server } from '@/test/server';
 import { useAuthStore } from './authStore';
 import LoginPage from './LoginPage';
+import { RequireAuth } from './RequireAuth';
 
 /** A throw-away password made at run time: tests never carry a password literal. */
 const freshPassword = () => `Pw-${crypto.randomUUID()}`;
@@ -71,7 +82,7 @@ describe('LoginPage', () => {
 
   it('explains why the user is back on the login page after the session expired', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
-    useAuthStore.getState().expire();
+    useAuthStore.getState().expire({ refreshToken: 'ref', userId: tokens('acc', 'ref').user.id });
 
     renderWithProviders(<LoginPage />, { route: '/login' });
     expect(screen.getByText('Your session has expired, please sign in again.')).toBeInTheDocument();
@@ -257,7 +268,7 @@ describe('LoginPage', () => {
     expect(link).toHaveFocus();
 
     try {
-      await user.click(screen.getByText('VI'));
+      await chooseLanguage(user, 'Tiếng Việt');
       expect(
         screen.getByRole('link', { name: 'Giới thiệu MedImg: mô hình và dữ liệu' }),
       ).toHaveAttribute('href', '/about');
@@ -268,8 +279,9 @@ describe('LoginPage', () => {
 
   it('says the password was changed when the session ended with the change', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
-    useAuthStore.getState().expire();
-    useAuthStore.getState().signOutAfterPasswordChange();
+    const session = { refreshToken: 'ref', userId: tokens('acc', 'ref').user.id };
+    useAuthStore.getState().expire(session);
+    useAuthStore.getState().signOutAfterPasswordChange(session);
 
     renderWithProviders(<LoginPage />, { route: '/login' });
     expect(
@@ -298,5 +310,150 @@ describe('LoginPage', () => {
     // The route guard (tested with RequireAuth) then keeps the user on the password page.
     expect(await screen.findByTestId('location')).toHaveTextContent('/dashboard');
     expect(useAuthStore.getState().user?.passwordChangeRequired).toBe(true);
+  });
+});
+
+describe('the notice on the sign-in page', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it.each(['ja', 'ko'] as const)(
+    'is the agreed short sentence in %s, word for word',
+    async (language) => {
+      const short = SAFETY_TEXTS.find((entry) => entry.key === 'banner.demo');
+      await setLanguage(language);
+      renderWithProviders(<LoginPage />, { route: '/login' });
+
+      expect(screen.getByText(short?.[language] ?? '')).toBeInTheDocument();
+      expect(
+        screen.getByRole('combobox', { name: language === 'ja' ? '言語' : '언어' }),
+      ).toBeInTheDocument();
+    },
+  );
+});
+
+/** The sign-in page and the guard as in the app: any other path shows its location. */
+function renderApp(entry: string | { pathname: string; state: unknown }) {
+  const router = createMemoryRouter(
+    [
+      { path: '/login', element: <LoginPage /> },
+      {
+        path: '/',
+        element: (
+          <RequireAuth>
+            <Outlet />
+          </RequireAuth>
+        ),
+        children: [
+          { path: 'account/password', element: <ChangePasswordPage /> },
+          { path: '*', element: <LocationProbe /> },
+        ],
+      },
+    ],
+    { initialEntries: [entry] },
+  );
+  render(
+    <AppProviders {...sessionProviders(createTestQueryClient())}>
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  return router;
+}
+
+/** The server accepts the sign-in and answers with the session of `user`. */
+function signInAs(user: typeof doctor, passwordChangeRequired?: boolean) {
+  server.use(
+    mock.post(`${API}/auth/login`, () =>
+      HttpResponse.json(tokens('acc-in', 'ref-in', { ...user, passwordChangeRequired })),
+    ),
+  );
+}
+
+async function signInFromDemo() {
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: /doctor/ }));
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
+}
+
+/** A is signed in on a case page when the server ends the session. */
+async function serverEndsSessionOfDoctor() {
+  useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+  const router = renderApp('/cases/c1');
+  await screen.findByTestId('location');
+  act(() => {
+    useAuthStore.getState().expire({ refreshToken: 'ref', userId: doctor.id });
+  });
+  await screen.findByRole('button', { name: 'Sign in' });
+  return router;
+}
+
+describe('LoginPage, the page to return to', () => {
+  it('returns the same user to the page the server ended', async () => {
+    const router = await serverEndsSessionOfDoctor();
+    signInAs(doctor);
+    await signInFromDemo();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cases/c1'));
+  });
+
+  it('lands another user on the dashboard', async () => {
+    const router = await serverEndsSessionOfDoctor();
+    signInAs(researcher);
+    await signInFromDemo();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/dashboard'));
+  });
+
+  it('still says why the session ended, as the notice of the sign-in page', async () => {
+    await serverEndsSessionOfDoctor();
+    expect(screen.getByText('Your session has expired, please sign in again.')).toBeInTheDocument();
+  });
+
+  it('honours a link opened before anyone signed in', async () => {
+    const router = renderApp('/cases/c1');
+    await screen.findByRole('button', { name: 'Sign in' });
+    signInAs(researcher);
+    await signInFromDemo();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cases/c1'));
+  });
+
+  it('lands everyone on the dashboard after a sign-out the user made', async () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref', doctor));
+    const router = renderApp('/cases/c1');
+    await screen.findByTestId('location');
+    act(() => useAuthStore.getState().clear());
+    await act(() => router.navigate('/login', { replace: true }));
+    signInAs(doctor);
+    await signInFromDemo();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/dashboard'));
+  });
+
+  it.each([
+    ['the same user', doctor, '/cases/c1'],
+    ['another user', researcher, '/dashboard'],
+  ])('keeps the rule on a reloaded sign-in page: %s', async (_who, user, expected) => {
+    const router = renderApp({
+      pathname: '/login',
+      state: { from: '/cases/c1', user: doctor.id },
+    });
+    await screen.findByRole('button', { name: 'Sign in' });
+    signInAs(user);
+    await signInFromDemo();
+    await waitFor(() => expect(router.state.location.pathname).toBe(expected));
+  });
+
+  it('sends a user with a temporary password to the password page, then to the page they may return to', async () => {
+    const router = await serverEndsSessionOfDoctor();
+    signInAs(doctor, true);
+    await signInFromDemo();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/account/password'));
+    expect(router.state.location.state).toMatchObject({ from: '/cases/c1' });
+  });
+
+  it('sends another user with a temporary password to the password page, then to the dashboard', async () => {
+    const router = await serverEndsSessionOfDoctor();
+    signInAs(researcher, true);
+    await signInFromDemo();
+    await waitFor(() => expect(router.state.location.pathname).toBe('/account/password'));
+    expect(router.state.location.state).toMatchObject({ from: '/dashboard' });
   });
 });

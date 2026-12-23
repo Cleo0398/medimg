@@ -8,8 +8,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from tests.reasons import rejected
 from tests.volumes import nifti_bytes
-from worker.errors import BadInputError
+from worker.errors import UploadReason
 from worker.ingest.nifti import load_nifti
 from worker.ingest.volume import axial_thumbnail, canonical_volume, infer_modality
 from worker.ingest.workload import ingest_nifti
@@ -88,17 +89,17 @@ def test_4d_with_one_volume_is_accepted(tmp_path):
 
 
 def test_4d_with_several_volumes_is_rejected(tmp_path):
-    with pytest.raises(BadInputError, match="3D"):
+    with rejected(UploadReason.UNSUPPORTED_SCAN, match="3D"):
         ingest(tmp_path, nifti_bytes(np.zeros((4, 4, 24, 2), np.int16), np.eye(4)))
 
 
 def test_2d_is_rejected(tmp_path):
-    with pytest.raises(BadInputError, match="3D"):
+    with rejected(UploadReason.UNSUPPORTED_SCAN, match="3D"):
         ingest(tmp_path, nifti_bytes(np.zeros((64, 64), np.int16), np.eye(4)))
 
 
 def test_too_few_slices_is_rejected(tmp_path):
-    with pytest.raises(BadInputError, match="19 slices"):
+    with rejected(UploadReason.TOO_FEW_SLICES, match="19 slices", slices=19, minSlices=20):
         ingest(tmp_path, nifti_bytes(np.zeros((32, 32, 19), np.int16), np.eye(4)))
 
 
@@ -106,13 +107,13 @@ def test_voxel_cap_is_checked_on_the_header(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     path = upload(tmp_path, nifti_bytes(np.zeros((10, 10, 20), np.int16), np.eye(4)))
-    with pytest.raises(BadInputError, match="million voxels"):
+    with rejected(UploadReason.SCAN_TOO_LARGE, match="million voxels"):
         load_nifti(path, work, max_voxels=1_999)
 
 
 def test_truncated_gzip_is_rejected(tmp_path):
     data = nifti_bytes(volume(), np.eye(4))
-    with pytest.raises(BadInputError):
+    with rejected(UploadReason.UNREADABLE_FILE):
         ingest(tmp_path, data[: len(data) // 2])
 
 
@@ -126,7 +127,7 @@ def test_gzip_bomb_stops_at_the_declared_size(tmp_path):
 
 @pytest.mark.parametrize("data", [b"\x1f\x8b" + b"not really gzip", b"plain garbage" * 50])
 def test_garbage_is_rejected(tmp_path, data):
-    with pytest.raises(BadInputError, match="NIfTI"):
+    with rejected(UploadReason.UNREADABLE_FILE, match="NIfTI"):
         ingest(tmp_path, data)
 
 

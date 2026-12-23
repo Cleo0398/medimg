@@ -18,7 +18,8 @@ from tests.radiographs import (
     save,
     with_voi_lut,
 )
-from worker.errors import BadInputError
+from tests.reasons import rejected
+from worker.errors import UploadReason
 from worker.ingest.radiograph import ingest_radiograph, window
 
 
@@ -202,7 +203,7 @@ def test_lossless_jpeg_family_through_gdcm(tmp_path, syntax):
 
 @pytest.mark.parametrize("modality", ["CT", "MR", "PT", "US"])
 def test_a_single_slice_of_a_series_is_refused(tmp_path, modality):
-    with pytest.raises(BadInputError) as exc:
+    with rejected(UploadReason.NOT_AN_XRAY) as exc:
         ingest(tmp_path, radiograph(modality=modality))
     assert str(exc.value) == (
         f"this DICOM file is a single {modality} slice; "
@@ -211,7 +212,7 @@ def test_a_single_slice_of_a_series_is_refused(tmp_path, modality):
 
 
 def test_other_modalities_are_refused(tmp_path):
-    with pytest.raises(BadInputError, match=r"modality XA is not supported .*CR, DX, MG, OT"):
+    with rejected(UploadReason.NOT_AN_XRAY, match=r"modality XA is not supported .*CR, DX, MG, OT"):
         ingest(tmp_path, radiograph(modality="XA"))
 
 
@@ -221,39 +222,53 @@ def test_radiograph_modalities_are_accepted(tmp_path, modality):
 
 
 def test_multi_frame_is_refused(tmp_path):
-    with pytest.raises(BadInputError, match=r"multi-frame DICOM \(3 frames\)"):
+    with rejected(UploadReason.UNSUPPORTED_SCAN, match=r"multi-frame DICOM \(3 frames\)"):
         ingest(tmp_path, radiograph(NumberOfFrames=3))
 
 
 def test_no_pixel_data_is_refused(tmp_path):
     ds = radiograph()
     del ds.PixelData
-    with pytest.raises(BadInputError, match="no pixel data"):
+    with rejected(UploadReason.NO_IMAGES, match="no pixel data"):
         ingest(tmp_path, ds)
 
 
 @pytest.mark.parametrize(("rows", "cols"), [(255, 300), (300, 100)])
 def test_too_small_is_refused(tmp_path, rows, cols):
-    with pytest.raises(BadInputError, match=f"is {cols}x{rows} pixels; at least 256"):
+    with rejected(
+        UploadReason.IMAGE_TOO_SMALL,
+        match=f"is {cols}x{rows} pixels; at least 256",
+        width=cols,
+        height=rows,
+        minSide=256,
+    ):
         ingest(tmp_path, radiograph(ramp(rows=rows, columns=cols)))
 
 
 def test_too_large_is_refused_before_decoding(tmp_path):
     ds = radiograph(ramp(rows=256, columns=256))
     ds.Rows, ds.Columns = 8000, 7000  # pixel data far too short: never decoded
-    with pytest.raises(BadInputError, match="56 million pixels; at most 50 million"):
+    with rejected(
+        UploadReason.IMAGE_TOO_LARGE,
+        match="56 million pixels; at most 50 million",
+        width=7000,
+        height=8000,
+        maxMegapixels=50,
+    ):
         ingest(tmp_path, ds)
 
 
 def test_not_dicom_is_refused(tmp_path):
     path = tmp_path / "upload"
     path.write_bytes(b"\0" * 128 + b"DICM" + b"\xff" * 64)
-    with pytest.raises(BadInputError, match=r"not a readable DICOM|no pixel data"):
+    with rejected(UploadReason.NO_IMAGES, match="no pixel data"):
         ingest_radiograph(path, lambda _: None)
 
 
 def test_undecodable_pixel_data_is_refused(tmp_path):
     ds = jpeg_baseline(np.zeros((256, 256)))
     ds.PixelData = ds.PixelData[:40] + b"\x00" * 200
-    with pytest.raises(BadInputError, match=r"cannot decode the DICOM pixel data \(JPEG Baseline"):
+    with rejected(
+        UploadReason.UNREADABLE_FILE, match=r"cannot decode the DICOM pixel data \(JPEG Baseline"
+    ):
         ingest(tmp_path, ds)

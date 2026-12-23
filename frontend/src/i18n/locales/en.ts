@@ -122,7 +122,7 @@ export const en: Messages = {
         name: 'Report font',
         usedFor: 'The Noto Sans font in the PDF report.',
         sourceLink: 'OFL.txt in the repository',
-        termsGloss: 'This font is licensed under the SIL Open Font License, version 1.1.',
+        termsGloss: 'This font is licensed under the SIL Open Font License, version\u00a01.1.',
       },
     },
     quote: {
@@ -152,6 +152,16 @@ export const en: Messages = {
     language: 'Language',
     languageLoadFailed: 'Could not load this language. Try again.',
     logout: 'Log out',
+    logoutUnsaved: {
+      title: 'Your latest changes to the draft are not saved yet',
+      body: 'Go back to the draft to try again or copy the text. If you log out now, the latest changes may be lost.',
+      stay: 'Back to the draft',
+      leave: 'Log out anyway',
+    },
+    leaveUnsaved: {
+      body: 'Go back to the draft to try again or copy the text. If you leave this draft now, the latest changes may be lost.',
+      leave: 'Leave anyway',
+    },
     account: 'Account menu',
     changePassword: 'Change password',
     about: 'About',
@@ -183,6 +193,7 @@ export const en: Messages = {
     signedOutElsewhere: 'You signed out in another tab.',
     sessionRevoked:
       'Your session was ended. Sign in again; if that fails, contact an administrator.',
+    refreshDeferred: 'Cannot reach the server yet. Please try again in a moment.',
     features: {
       upload:
         'Upload X-rays (PNG/JPG, DICOM) or 3D scans (NIfTI, DICOM, image stacks) and manage cases',
@@ -220,6 +231,7 @@ export const en: Messages = {
       O: 'Other',
     },
     form: {
+      codeTaken: 'This case code already exists',
       code: 'Case code',
       codeHint: 'Leave empty to auto-generate (CASE-xxxxxx)',
       birthYear: 'Birth year',
@@ -340,6 +352,7 @@ export const en: Messages = {
     start: 'Upload',
     removeFile: 'Remove',
     phases: {
+      preparing: 'Packing the folder…',
       initializing: 'Starting upload session…',
       uploading: 'Uploading the file to storage…',
       completing: 'Confirming upload…',
@@ -368,6 +381,8 @@ export const en: Messages = {
     chooseModel: 'Model',
     another: 'Upload another image',
     tryAgain: 'Try again',
+    chooseAnother: 'Choose another file',
+    chooseAnotherFolder: 'Choose another folder',
     cancel: 'Cancel upload',
     partsProgress: 'Parts uploaded: {{done}} of {{total}}',
     progressLabel: 'Upload progress',
@@ -383,6 +398,63 @@ export const en: Messages = {
       partNetwork:
         'Part {{part}} of the file could not be uploaded (no valid answer from storage). Please try again.',
       invalidResponse: 'The server returned no upload URL. Please try again.',
+    },
+    folder: {
+      mode: {
+        label: 'Choose what to upload',
+        file: 'File',
+        folder: 'Folder',
+      },
+      dropTitle: 'Drag a folder of DICOM files here, or click to choose one',
+      dropHint:
+        'One CT or MR series, up to {{maxFiles}} files and {{maxSize}} in total. Files that are not DICOM are left out. If the folder holds several series, the one with the most slices is used.',
+      reading: 'Reading the folder…',
+      kind: 'DICOM series (3D)',
+      files: '{{files}} DICOM files',
+      leftOut: 'Left out (not DICOM): {{others}}',
+      useFolderMode: 'To upload a folder, choose Folder above.',
+      packed: 'Files packed: {{done}} of {{total}}',
+      packingLabel: 'Packing progress',
+      errors: {
+        empty: 'This folder is empty.',
+        noFolderPath:
+          'This browser cannot choose a folder. Make a ZIP of the series and choose it under File.',
+        looseFiles:
+          'Drop the folder that holds these files, not the files themselves, or click to choose the folder.',
+        noDicom:
+          'No DICOM files were found in this folder. Choose the folder that holds the series, or upload it as a ZIP.',
+        tooFewSlices:
+          'DICOM files found: {{files}}. At least {{min}} are needed. Choose the folder of the whole series.',
+        tooMany:
+          'This folder has {{files}} DICOM files; at most {{max}} can be uploaded at once. Choose the folder of one series.',
+        tooLarge:
+          'The DICOM files add up to {{size}}; at most {{max}} can be uploaded. Choose the folder of one series.',
+        severalFolders: 'Drop one folder at a time.',
+        readFailed: 'A file in the folder could not be read. Choose the folder again.',
+      },
+    },
+    failure: {
+      wrongContent:
+        'The content of the file does not match its name or extension. Choose the right file.',
+      unreadableFile:
+        'The file could not be read. It may be damaged, cut off or saved in a format we do not read. Export it again.',
+      zipNotAccepted:
+        'This ZIP file cannot be used. Make a plain ZIP with only the images: no password, no ZIP inside it.',
+      noImages: 'No DICOM, PNG or JPG images were found in the file. Choose a file that has them.',
+      tooFewSlices:
+        'Slices found: {{slices}}. At least {{minSlices}} are needed. Upload the whole series, or one with more slices.',
+      slicesDiffer:
+        'The images are not all the same size or bit depth. Export all slices the same way.',
+      notAnXray:
+        'This DICOM file is not an X-ray. Upload an X-ray, or the whole series of a 3D scan as one ZIP file.',
+      unsupportedScan:
+        'The app does not support this file: several images in one DICOM file, a tilted series, or several volumes in one file. Export it again, or choose another file.',
+      imageTooLarge:
+        'The image is {{width}}\u00a0×\u00a0{{height}}\u00a0pixels, over the limit of {{maxMegapixels}}\u00a0megapixels. Upload a smaller image.',
+      imageTooSmall:
+        'The image is only {{width}}\u00a0×\u00a0{{height}}\u00a0pixels. Each side must be at least {{minSide}}\u00a0pixels. Upload the original, not a thumbnail.',
+      scanTooLarge:
+        'The scan has too many files or too much data once unpacked. Upload one series only, or a lower resolution.',
     },
   },
   viewer: {
@@ -494,6 +566,10 @@ export const en: Messages = {
     },
   },
   ai: {
+    cancelConflict:
+      'The job was not cancelled because its status has just changed. Check the new status before you try again.',
+    retryConflict:
+      'The job was not retried: only a failed or cancelled job can be retried. Check the new status before you try again.',
     title: 'AI analysis',
     model: 'Model',
     noModels: 'No AI model for this image type',
@@ -531,7 +607,7 @@ export const en: Messages = {
     },
     history: 'Previous runs',
     noRuns: 'No runs yet',
-    inference: 'Inference {{ms}} ms',
+    inference: 'Inference time: {{duration}}',
     attempt: 'Attempt {{n}}',
     transport: {
       sse: 'Live (SSE)',
@@ -566,6 +642,8 @@ export const en: Messages = {
     },
   },
   review: {
+    inSignedReport:
+      'This finding is part of a signed report, so it cannot be deleted. To correct it, create an amendment to the report.',
     column: 'Review',
     status: {
       PENDING: 'Unreviewed',
@@ -686,15 +764,17 @@ export const en: Messages = {
       vi: 'Vietnamese',
       en: 'English',
     },
+    languageNote: 'Reports are written in English or Vietnamese.',
     create: {
+      exists: 'This study already has a report. Reload the page to open it.',
       title: 'New report',
       intro:
         'The draft is pre-filled with the accepted and edited findings (AI and doctors’), the annotations with a label, note or measurement, and the technique of the study.',
       submit: 'Create report',
       done: 'Draft report created',
     },
-    draftTitle: 'Draft, version {{version}}',
-    finalTitle: 'Signed report, version {{version}}',
+    draftTitle: 'Draft, version\u00a0{{version}}',
+    finalTitle: 'Signed report, version\u00a0{{version}}',
     readOnlyDraft: 'Draft: not signed yet, may still change.',
     amendsNotice: 'Amendment to the signed report v{{version}}.',
     templateLine: 'Template: {{template}} · {{language}} · last saved {{time}}',
@@ -739,13 +819,15 @@ export const en: Messages = {
       downloaded: 'The browser blocked the new tab, so the preview was downloaded.',
     },
     sign: {
+      conflict:
+        'Your signature was not recorded. The report is being reloaded; check it before you continue.',
       button: 'Sign and finalize',
       hint: 'Once signed the report cannot be changed; corrections go into an amendment.',
       needsImpression: 'Write the impression first',
       imagesMissing: 'A key image was not uploaded completely: remove it first',
       confirmTitle: 'Sign and finalize this report?',
       confirmBody:
-        'Version {{version}} will be signed with your name and the current time, its PDF generated, and it can no longer be edited.',
+        'Version\u00a0{{version}} will be signed with your name and the current time, its PDF generated, and it can no longer be edited.',
       confirm: 'Sign',
       done: 'Report signed',
       notSaved: 'The draft could not be saved, so it was not signed.',
@@ -766,6 +848,8 @@ export const en: Messages = {
         'The Findings section may not include them yet. Use “Refill from reviewed findings” to write it again.',
     },
     discard: {
+      changed:
+        'This draft could not be discarded because it was just signed or changed. Reload the page to see it.',
       button: 'Discard draft',
       confirm: 'Discard this draft and its key images?',
       done: 'Draft discarded',
@@ -775,6 +859,7 @@ export const en: Messages = {
       open: 'Open PDF',
     },
     amend: {
+      exists: 'This report already has a draft or a newer version. Reload the page to see it.',
       button: 'Create amendment',
       hint: 'A signed report is final. To correct or complete it, create an amendment (next version).',
       done: 'Amendment v{{version}} created',
@@ -788,6 +873,8 @@ export const en: Messages = {
     signedLine: 'Signed by {{name}}, {{time}}',
     updatedLine: 'Last saved {{time}}',
     addImage: {
+      exists:
+        'Someone else has just created a report for this study. Press Add again to add the image to it.',
       button: 'Add to report',
       tooltip: 'Capture the current view (with visible annotations) as a key image of the report',
       title: 'Add a key image to the report',
@@ -1101,6 +1188,7 @@ export const en: Messages = {
         selfReset: 'Change your own password from the account menu instead.',
       },
       form: {
+        notSaved: 'Your changes were not saved',
         createTitle: 'New user',
         editTitle: 'Edit {{username}}',
         username: 'Username',
@@ -1125,7 +1213,7 @@ export const en: Messages = {
       confirm: {
         lockTitle: 'Lock {{username}}?',
         lockBody:
-          'They can no longer sign in or renew a session. A session already open ends within 15 minutes, when its access token expires.',
+          'They can no longer sign in. Any session they have open ends at the next request their browser sends to the server; until then, what is already on their screen stays there.',
         unlockTitle: 'Unlock {{username}}?',
         unlockBody: 'They can sign in again with their current password.',
         resetTitle: 'Reset the password of {{username}}?',
@@ -1268,6 +1356,30 @@ export const en: Messages = {
     },
   },
   errors: {
+    detail: 'Details:',
+    field: 'Not accepted. See the reason above.',
+    validation: 'Some values are not valid. Check the fields and try again.',
+    forbidden: 'You do not have permission to do this.',
+    notFound: 'This item was not found. It may have been deleted.',
+    conflict:
+      'This could not be done because the data has just changed or does not allow it. Reload the page and try again.',
+    tooManyRequests: 'Too many requests. Please wait a few minutes and try again.',
+    rejected: 'The server did not accept this request (HTTP {{status}}).',
+    server: 'The server ran into a problem (HTTP {{status}}). Please try again in a moment.',
+    network: 'Cannot reach the server. Check your connection and try again.',
+    timeout:
+      'The server took too long to answer. If you were saving or sending something, reload the page to check before you do it again.',
+    storage: 'Storage refused the file (HTTP {{status}}). Please try again.',
+    storageNetwork: 'The file could not be sent to storage. Check your connection and try again.',
+    lastAdmin:
+      'This is the last active admin. First give the Admin role to another active account.',
+    modelDisabled:
+      'An administrator has disabled this model, so it cannot run. Choose another model or contact an administrator.',
+    modelStatus:
+      'This model is in staging or retired, so it cannot be enabled or disabled. The list is being reloaded.',
+    exportTooLarge:
+      'The export would have {{rows}} rows, more than the maximum of {{max}}. Choose a shorter period or add a filter.',
+    dateRange: 'The period is not valid or is too long. Choose another one.',
     notFoundTitle: 'Page not found',
     notFoundBody: 'The page you opened does not exist.',
     boundaryTitle: 'Something broke',

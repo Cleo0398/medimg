@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import logging
 
 import nibabel as nib
 import numpy as np
@@ -253,6 +254,8 @@ def test_ct_slice_as_dicom_2d_fails_with_a_readable_message(redis_client, ingest
     assert failed["error"] == (
         "this DICOM file is a single CT slice; upload the whole series as a ZIP of its DICOM files"
     )
+    assert failed["reason"] == "NOT_AN_XRAY"
+    assert "reasonNumbers" not in failed
     assert pending(redis_client) == 0
 
 
@@ -269,6 +272,8 @@ def test_bad_data_fails_not_retryable_with_a_clear_message(redis_client, ingest,
     assert failed["retryable"] == "false"
     assert failed["error"] == "the series has 5 slices; a 3D volume needs at least 20"
     assert failed["progress"] == "10"
+    assert failed["reason"] == "TOO_FEW_SLICES"
+    assert json.loads(failed["reasonNumbers"]) == {"slices": 5, "minSlices": 20}
     assert pending(redis_client) == 0
 
 
@@ -283,6 +288,8 @@ def test_storage_outage_is_retryable(redis_client, ingest, monkeypatch):
         ("STARTED", None),
         ("FAILED", "true"),
     ]
+    assert "reason" not in out(redis_client)[-1]
+    assert "reasonNumbers" not in out(redis_client)[-1]
 
 
 def test_missing_upload_is_not_retryable(redis_client, ingest):
@@ -290,6 +297,46 @@ def test_missing_upload_is_not_retryable(redis_client, ingest):
     ingest.poll_once()
     failed = out(redis_client)[-1]
     assert (failed["type"], failed["retryable"]) == ("FAILED", "false")
+    assert "reason" not in failed and "reasonNumbers" not in failed
+
+
+def test_a_zip_of_five_slices_is_too_short_with_both_numbers(redis_client, ingest, s3):
+    entries = [(f"s/{k}.png", image_bytes(slice_image(k, width=40, height=30))) for k in range(5)]
+    put(s3, "uploads/u/f/short.zip", zip_files(entries))
+    redis_client.xadd(
+        IMAGING_JOBS_STREAM,
+        ingest_fields(inputType="ZIP", inputUri=f"s3://{BUCKET}/uploads/u/f/short.zip"),
+    )
+    ingest.poll_once()
+    failed = out(redis_client)[-1]
+    assert failed["reason"] == "TOO_FEW_SLICES"
+    assert json.loads(failed["reasonNumbers"]) == {"slices": 5, "minSlices": 20}
+
+
+def test_the_name_of_a_damaged_image_is_in_neither_the_reason_nor_the_log(
+    redis_client, ingest, s3, caplog
+):
+    entries = [(f"s/{k}.png", image_bytes(slice_image(k, width=40, height=30))) for k in range(20)]
+    entries[3] = ("s/DOE_JOHN.png", entries[3][1][:45])
+    put(s3, "uploads/u/f/stack.zip", zip_files(entries))
+    redis_client.xadd(
+        IMAGING_JOBS_STREAM,
+        ingest_fields(inputType="ZIP", inputUri=f"s3://{BUCKET}/uploads/u/f/stack.zip"),
+    )
+    with caplog.at_level(logging.DEBUG):
+        ingest.poll_once()
+
+    failed = out(redis_client)[-1]
+    assert failed["reason"] == "UNREADABLE_FILE"
+    assert "DOE_JOHN" not in failed.get("reasonNumbers", "")
+    assert "DOE_JOHN" not in failed["reason"]
+    assert "UNREADABLE_FILE" in caplog.text
+    for record in caplog.records:
+        text = " ".join(
+            str(part) for part in (record.getMessage(), record.exc_text, record.__dict__)
+        )
+        assert "DOE_JOHN" not in text
+        assert record.exc_info is None
 
 
 @pytest.mark.parametrize(

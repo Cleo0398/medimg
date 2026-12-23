@@ -32,10 +32,11 @@ describe('templates', () => {
     expect(defaultTemplate('IMAGE_STACK')).toBe('CT');
   });
 
-  it('defaults the language to the UI language', () => {
+  it('defaults the language to the UI language, and to English where reports have none', () => {
     expect(defaultLanguage('en')).toBe('en');
     expect(defaultLanguage('vi')).toBe('vi');
-    expect(defaultLanguage('fr')).toBe('vi');
+    expect(defaultLanguage('ja')).toBe('en');
+    expect(defaultLanguage('ko')).toBe('en');
   });
 });
 

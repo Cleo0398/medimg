@@ -1,5 +1,8 @@
 /** Steps shared by the end-to-end tests on the real stack: sign-in, cases and uploads. */
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Locator, type Page } from '@playwright/test';
 
@@ -94,12 +97,11 @@ export async function createCase(page: Page, code: string, note: string): Promis
   return page.url().split('/').at(-1) ?? '';
 }
 
-/** Uploads one file to the case through the wizard and waits until the server has processed it. */
-export async function upload(
+/** Starts an upload of one file to the case through the wizard and returns once it has begun. */
+export async function startUpload(
   page: Page,
   caseId: string,
   file: { name: string; mimeType: string; buffer: Buffer },
-  ready: string,
 ) {
   await page.goto(`/upload?caseId=${caseId}`);
   // Step 1 shows the case chosen from the address; step 2 takes the file.
@@ -109,16 +111,26 @@ export async function upload(
   await expect(page.getByTestId('picked-file')).toContainText(file.name);
   // The accessible name includes the icon's ("cloud-upload Upload").
   await page.getByRole('button', { name: 'Upload' }).click();
+}
+
+/** Uploads one file to the case through the wizard and waits until the server has processed it. */
+export async function upload(
+  page: Page,
+  caseId: string,
+  file: { name: string; mimeType: string; buffer: Buffer },
+  ready: string,
+) {
+  await startUpload(page, caseId, file);
   await expect(page.getByText(ready, { exact: true })).toBeVisible({ timeout: 240_000 });
 }
 
 /**
  * A small synthetic CT (int16 HU, 110 × 90 × 70 voxels of 3 mm): air around an elliptic body
  * with two lungs, a liver and a spine column, as a canonical NIfTI. The same phantom the AI
- * worker's real-model test segments; no patient data.
+ * worker's real-model test segments; no patient data. `slices` sets the number of slices (z).
  */
-export function syntheticTorsoNifti(): Buffer {
-  const [nx, ny, nz] = [110, 90, 70];
+export function syntheticTorsoNifti({ slices = 70 }: { slices?: number } = {}): Buffer {
+  const [nx, ny, nz] = [110, 90, slices];
   const spacing = 3;
   const header = Buffer.alloc(352);
   header.writeInt32LE(348, 0);
@@ -165,4 +177,91 @@ export function syntheticTorsoNifti(): Buffer {
     }
   }
   return gzipSync(Buffer.concat([header, data]));
+}
+
+/** One data element of a DICOM file in explicit VR little endian. */
+function dicomElement(group: number, element: number, vr: string, value: Buffer): Buffer {
+  const even =
+    value.length % 2 === 0
+      ? value
+      : Buffer.concat([value, Buffer.alloc(1, vr === 'UI' ? 0 : 0x20)]);
+  const long = ['OB', 'OW', 'OF', 'SQ', 'UT', 'UN'].includes(vr);
+  const head = Buffer.alloc(long ? 12 : 8);
+  head.writeUInt16LE(group, 0);
+  head.writeUInt16LE(element, 2);
+  head.write(vr, 4, 'latin1');
+  if (long) head.writeUInt32LE(even.length, 8);
+  else head.writeUInt16LE(even.length, 6);
+  return Buffer.concat([head, even]);
+}
+
+const text = (value: string) => Buffer.from(value, 'latin1');
+const us = (value: number) => {
+  const out = Buffer.alloc(2);
+  out.writeUInt16LE(value, 0);
+  return out;
+};
+
+/**
+ * A synthetic CT series as a folder of DICOM files without a `.dcm` suffix (`slices` files of
+ * 64 × 64 pixels, 3 mm apart, explicit VR little endian, signed 16-bit Hounsfield units): air
+ * around an elliptic body, one subfolder holding the last few slices. It carries no patient data.
+ * Returns the folder's path; its name says nothing about a person.
+ */
+export function syntheticDicomSeriesFolder({ slices = 24 }: { slices?: number } = {}): string {
+  const root = mkdtempSync(join(tmpdir(), 'dicom-series-'));
+  const folder = join(root, 'series-fixture');
+  mkdirSync(join(folder, 'part2'), { recursive: true });
+  const seriesUid = '1.2.826.0.1.3680043.8.498.1';
+  const size = 64;
+  for (let k = 0; k < slices; k += 1) {
+    const pixels = Buffer.alloc(size * size * 2);
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const inside = ((x - 32) / 24) ** 2 + ((y - 32) / 18) ** 2 < 1;
+        pixels.writeInt16LE(inside ? 40 : -1000, (y * size + x) * 2);
+      }
+    }
+    const sopUid = `${seriesUid}.${k + 1}`;
+    const classUid = '1.2.840.10008.5.1.4.1.1.2';
+    const meta = Buffer.concat([
+      dicomElement(0x0002, 0x0001, 'OB', Buffer.from([0, 1])),
+      dicomElement(0x0002, 0x0002, 'UI', text(classUid)),
+      dicomElement(0x0002, 0x0003, 'UI', text(sopUid)),
+      dicomElement(0x0002, 0x0010, 'UI', text('1.2.840.10008.1.2.1')),
+      dicomElement(0x0002, 0x0012, 'UI', text('1.2.826.0.1.3680043.8.498.0')),
+    ]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(meta.length, 0);
+    const body = Buffer.concat([
+      dicomElement(0x0008, 0x0016, 'UI', text(classUid)),
+      dicomElement(0x0008, 0x0018, 'UI', text(sopUid)),
+      dicomElement(0x0008, 0x0060, 'CS', text('CT')),
+      dicomElement(0x0020, 0x000e, 'UI', text(seriesUid)),
+      dicomElement(0x0020, 0x0013, 'IS', text(String(k + 1))),
+      dicomElement(0x0020, 0x0032, 'DS', text(`-96\\-96\\${k * 3}`)),
+      dicomElement(0x0020, 0x0037, 'DS', text('1\\0\\0\\0\\1\\0')),
+      dicomElement(0x0028, 0x0002, 'US', us(1)),
+      dicomElement(0x0028, 0x0004, 'CS', text('MONOCHROME2')),
+      dicomElement(0x0028, 0x0010, 'US', us(size)),
+      dicomElement(0x0028, 0x0011, 'US', us(size)),
+      dicomElement(0x0028, 0x0030, 'DS', text('3\\3')),
+      dicomElement(0x0028, 0x0100, 'US', us(16)),
+      dicomElement(0x0028, 0x0101, 'US', us(16)),
+      dicomElement(0x0028, 0x0102, 'US', us(15)),
+      dicomElement(0x0028, 0x0103, 'US', us(1)),
+      dicomElement(0x0028, 0x1052, 'DS', text('0')),
+      dicomElement(0x0028, 0x1053, 'DS', text('1')),
+      dicomElement(0x7fe0, 0x0010, 'OW', pixels),
+    ]);
+    const file = Buffer.concat([
+      Buffer.alloc(128),
+      text('DICM'),
+      dicomElement(0x0002, 0x0000, 'UL', length),
+      meta,
+      body,
+    ]);
+    writeFileSync(join(k < slices - 4 ? folder : join(folder, 'part2'), `IM${k + 1}`), file);
+  }
+  return folder;
 }

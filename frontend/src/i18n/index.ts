@@ -7,9 +7,6 @@ import { createLanguageLoader, type LanguageLoader } from './loadLanguage';
 export const SUPPORTED_LANGUAGES = ['vi', 'en', 'ja', 'ko'] as const;
 export type Language = (typeof SUPPORTED_LANGUAGES)[number];
 
-/** The languages the switch offers; a language is added here once its copy has been reviewed. */
-export const OFFERED_LANGUAGES = ['vi', 'en'] as const satisfies readonly Language[];
-
 const LANGUAGE_STORAGE_KEY = 'medimg.lang';
 const DEFAULT_LANGUAGE = 'vi';
 
@@ -49,19 +46,27 @@ export interface I18nHandle {
   instance: I18n;
   /** Resolves once the first language is in and applied. */
   ready: Promise<void>;
-  /** Changes the language once its bundle is loaded; rejects, and keeps the current language, if not. */
+  /**
+   * Changes the language once its bundle is loaded; rejects, and keeps the current language, if
+   * not. Only the latest call changes the language: an earlier one that is still loading ends
+   * without effect, whether it finishes or fails.
+   */
   setLanguage: (language: string) => Promise<void>;
 }
 
 export function createI18n(options: I18nOptions): I18nHandle {
   const { supported, loader } = options;
   const instance = i18next.createInstance();
+  let latestRequest = 0;
+  // While the page falls back from a stored language it could not load, the stored choice stays.
+  let keepStoredChoice = false;
 
   // Registered before init so the initial language is applied too.
   instance.on('languageChanged', (lng) => {
     loader.applyDayjsLocale(lng);
     document.documentElement.lang = lng;
     document.title = instance.t('common.documentTitle');
+    if (keepStoredChoice) return;
     try {
       localStorage.setItem(LANGUAGE_STORAGE_KEY, lng);
     } catch {
@@ -83,9 +88,15 @@ export function createI18n(options: I18nOptions): I18nHandle {
       returnNull: false,
     })
     .then(async () => {
-      // A stored language whose bundle cannot be loaded gives way to the default.
+      // A stored language whose bundle cannot be loaded gives way to the default for this page
+      // load only; the stored choice is tried again next time.
       if (!instance.hasResourceBundle(instance.language, 'translation')) {
-        await instance.changeLanguage(DEFAULT_LANGUAGE);
+        keepStoredChoice = true;
+        try {
+          await instance.changeLanguage(DEFAULT_LANGUAGE);
+        } finally {
+          keepStoredChoice = false;
+        }
       }
     });
 
@@ -93,11 +104,19 @@ export function createI18n(options: I18nOptions): I18nHandle {
     instance,
     ready,
     async setLanguage(language) {
-      const messages = await loader.load(language);
+      const request = ++latestRequest;
+      let messages: object | undefined;
+      try {
+        messages = await loader.load(language);
+      } catch (error) {
+        if (request !== latestRequest) return;
+        throw error;
+      }
       // i18next does not ask the backend again for a bundle that failed once, so it is handed over.
       if (messages && !instance.hasResourceBundle(language, 'translation')) {
         instance.addResourceBundle(language, 'translation', messages, true, true);
       }
+      if (request !== latestRequest) return;
       await instance.changeLanguage(language);
     },
   };

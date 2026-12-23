@@ -121,7 +121,7 @@ export const vi = {
         name: 'Phông chữ của báo cáo',
         usedFor: 'Phông Noto Sans trong báo cáo PDF.',
         sourceLink: 'OFL.txt trong kho mã nguồn',
-        termsGloss: 'Phông chữ này được cấp phép theo SIL Open Font License, phiên bản 1.1.',
+        termsGloss: 'Phông chữ này được cấp phép theo SIL Open Font License, phiên bản\u00a01.1.',
       },
     },
     quote: {
@@ -151,6 +151,16 @@ export const vi = {
     language: 'Ngôn ngữ',
     languageLoadFailed: 'Không tải được ngôn ngữ này. Hãy thử lại.',
     logout: 'Đăng xuất',
+    logoutUnsaved: {
+      title: 'Thay đổi mới nhất trong bản nháp chưa được lưu',
+      body: 'Nếu quay lại bản nháp, bạn có thể thử lưu lại hoặc sao chép nội dung. Nếu đăng xuất bây giờ, thay đổi mới nhất có thể bị mất.',
+      stay: 'Quay lại bản nháp',
+      leave: 'Vẫn đăng xuất',
+    },
+    leaveUnsaved: {
+      body: 'Nếu quay lại bản nháp, bạn có thể thử lưu lại hoặc sao chép nội dung. Nếu rời khỏi bản nháp này bây giờ, thay đổi mới nhất có thể bị mất.',
+      leave: 'Vẫn rời đi',
+    },
     account: 'Menu tài khoản',
     changePassword: 'Đổi mật khẩu',
     about: 'Giới thiệu',
@@ -183,6 +193,7 @@ export const vi = {
     signedOutElsewhere: 'Bạn đã đăng xuất ở một thẻ khác.',
     sessionRevoked:
       'Phiên đăng nhập của bạn đã bị kết thúc. Hãy đăng nhập lại; nếu không được, hãy liên hệ quản trị viên.',
+    refreshDeferred: 'Chưa kết nối lại được máy chủ. Vui lòng thử lại sau giây lát.',
     features: {
       upload:
         'Tải X-quang (PNG/JPG, DICOM) hoặc ảnh 3D (NIfTI, DICOM, chồng ảnh) và quản lý ca bệnh',
@@ -220,6 +231,7 @@ export const vi = {
       O: 'Khác',
     },
     form: {
+      codeTaken: 'Mã ca này đã tồn tại',
       code: 'Mã ca',
       codeHint: 'Để trống để tự sinh (CASE-xxxxxx)',
       birthYear: 'Năm sinh',
@@ -340,6 +352,7 @@ export const vi = {
     start: 'Tải lên',
     removeFile: 'Bỏ chọn',
     phases: {
+      preparing: 'Đang đóng gói thư mục…',
       initializing: 'Khởi tạo phiên tải lên…',
       uploading: 'Đang tải tệp lên kho lưu trữ…',
       completing: 'Xác nhận tải lên…',
@@ -368,6 +381,8 @@ export const vi = {
     chooseModel: 'Mô hình',
     another: 'Tải ảnh khác',
     tryAgain: 'Thử lại',
+    chooseAnother: 'Chọn tệp khác',
+    chooseAnotherFolder: 'Chọn thư mục khác',
     cancel: 'Huỷ tải lên',
     partsProgress: 'Đã tải {{done}}/{{total}} phần',
     progressLabel: 'Tiến độ tải lên',
@@ -381,6 +396,62 @@ export const vi = {
       partNetwork:
         'Không tải được phần {{part}} của tệp (kho lưu trữ không trả lời hợp lệ). Hãy thử lại.',
       invalidResponse: 'Máy chủ không trả về địa chỉ tải lên. Hãy thử lại.',
+    },
+    folder: {
+      mode: {
+        label: 'Chọn nội dung cần tải lên',
+        file: 'Tệp',
+        folder: 'Thư mục',
+      },
+      dropTitle: 'Kéo thả thư mục chứa tệp DICOM vào đây, hoặc nhấn để chọn',
+      dropHint:
+        'Một series CT hoặc MR, tối đa {{maxFiles}} tệp và tổng cộng {{maxSize}}. Tệp không phải DICOM sẽ bị bỏ qua. Nếu thư mục có nhiều series, series có nhiều lát nhất sẽ được dùng.',
+      reading: 'Đang đọc thư mục…',
+      kind: 'Series DICOM (3D)',
+      files: '{{files}}\u00a0tệp DICOM',
+      leftOut: 'Đã bỏ qua (không phải DICOM): {{others}}',
+      useFolderMode: 'Để tải lên một thư mục, hãy chọn Thư mục ở trên.',
+      packed: 'Đã đóng gói: {{done}}/{{total}} tệp',
+      packingLabel: 'Tiến độ đóng gói',
+      errors: {
+        empty: 'Thư mục này trống.',
+        noFolderPath:
+          'Trình duyệt này không chọn được thư mục. Hãy nén series thành tệp ZIP rồi chọn ở mục Tệp.',
+        looseFiles:
+          'Hãy thả cả thư mục chứa các tệp này, không thả từng tệp, hoặc nhấn để chọn thư mục.',
+        noDicom:
+          'Không tìm thấy tệp DICOM nào trong thư mục này. Hãy chọn thư mục chứa series, hoặc tải lên dưới dạng tệp ZIP.',
+        tooFewSlices:
+          'Số tệp DICOM tìm thấy: {{files}}. Cần ít nhất {{min}}\u00a0tệp. Hãy chọn thư mục của cả series.',
+        tooMany:
+          'Thư mục này có {{files}}\u00a0tệp DICOM; mỗi lần chỉ tải lên được tối đa {{max}}\u00a0tệp. Hãy chọn thư mục của một series.',
+        tooLarge:
+          'Các tệp DICOM có tổng dung lượng {{size}}; chỉ tải lên được tối đa {{max}}. Hãy chọn thư mục của một series.',
+        severalFolders: 'Mỗi lần chỉ thả một thư mục.',
+        readFailed: 'Không đọc được một tệp trong thư mục. Hãy chọn lại thư mục.',
+      },
+    },
+    failure: {
+      wrongContent: 'Nội dung tệp không khớp với tên hoặc đuôi tệp. Hãy chọn đúng tệp.',
+      unreadableFile:
+        'Không đọc được tệp. Tệp có thể bị hỏng, bị cắt dở hoặc được lưu ở định dạng chưa hỗ trợ. Hãy xuất lại tệp.',
+      zipNotAccepted:
+        'Không dùng được tệp ZIP này. Hãy tạo ZIP thường chỉ chứa ảnh: không đặt mật khẩu, không có ZIP bên trong.',
+      noImages: 'Không tìm thấy ảnh DICOM, PNG hoặc JPG trong tệp. Hãy chọn tệp có các ảnh này.',
+      tooFewSlices:
+        'Số lát tìm thấy: {{slices}}. Cần ít nhất {{minSlices}}\u00a0lát. Hãy tải lên cả series, hoặc một series có nhiều lát hơn.',
+      slicesDiffer:
+        'Các ảnh không cùng kích thước hoặc độ sâu bit. Hãy xuất mọi lát theo cùng một cách.',
+      notAnXray:
+        'Tệp DICOM này không phải ảnh X-quang. Hãy tải lên ảnh X-quang, hoặc cả series của ảnh 3D trong một tệp ZIP.',
+      unsupportedScan:
+        'Ứng dụng chưa hỗ trợ tệp này: nhiều ảnh trong một tệp DICOM, series chụp nghiêng, hoặc nhiều khối ảnh trong một tệp. Hãy xuất lại, hoặc chọn tệp khác.',
+      imageTooLarge:
+        'Ảnh có kích thước {{width}}\u00a0×\u00a0{{height}}\u00a0điểm ảnh, vượt giới hạn {{maxMegapixels}}\u00a0megapixel. Hãy tải lên ảnh nhỏ hơn.',
+      imageTooSmall:
+        'Ảnh chỉ có {{width}}\u00a0×\u00a0{{height}}\u00a0điểm ảnh. Mỗi cạnh cần ít nhất {{minSide}}\u00a0điểm ảnh. Hãy tải lên ảnh gốc, không phải ảnh thu nhỏ.',
+      scanTooLarge:
+        'Ảnh 3D có quá nhiều tệp hoặc quá nhiều dữ liệu sau khi giải nén. Hãy chỉ tải lên một series, hoặc ảnh có độ phân giải thấp hơn.',
     },
   },
   viewer: {
@@ -492,6 +563,10 @@ export const vi = {
     },
   },
   ai: {
+    cancelConflict:
+      'Chưa huỷ được vì trạng thái của lượt chạy vừa thay đổi. Hãy xem trạng thái mới trước khi thử lại.',
+    retryConflict:
+      'Chưa chạy lại được: chỉ chạy lại được lượt chạy đã thất bại hoặc đã huỷ. Hãy xem trạng thái mới trước khi thử lại.',
     title: 'Phân tích AI',
     model: 'Mô hình',
     noModels: 'Chưa có mô hình AI cho loại ảnh này',
@@ -529,7 +604,7 @@ export const vi = {
     },
     history: 'Các lần chạy trước',
     noRuns: 'Chưa có lần chạy nào',
-    inference: 'Suy luận {{ms}} ms',
+    inference: 'Thời gian suy luận: {{duration}}',
     attempt: 'Lần thử {{n}}',
     transport: {
       sse: 'Trực tiếp (SSE)',
@@ -564,6 +639,8 @@ export const vi = {
     },
   },
   review: {
+    inSignedReport:
+      'Phát hiện này nằm trong báo cáo đã ký nên không xoá được. Nếu cần sửa, hãy tạo bản bổ sung cho báo cáo.',
     column: 'Duyệt',
     status: {
       PENDING: 'Chưa duyệt',
@@ -684,15 +761,17 @@ export const vi = {
       vi: 'Tiếng Việt',
       en: 'Tiếng Anh',
     },
+    languageNote: 'Báo cáo được viết bằng tiếng Anh hoặc tiếng Việt.',
     create: {
+      exists: 'Ca chụp này đã có báo cáo. Hãy tải lại trang để mở báo cáo đó.',
       title: 'Báo cáo mới',
       intro:
         'Bản nháp được điền sẵn các phát hiện đã chấp nhận hoặc đã sửa (của AI và của bác sĩ), các chú thích có nhãn, ghi chú hoặc số đo, và kỹ thuật chụp của ca chụp.',
       submit: 'Tạo báo cáo',
       done: 'Đã tạo bản nháp báo cáo',
     },
-    draftTitle: 'Bản nháp, phiên bản {{version}}',
-    finalTitle: 'Báo cáo đã ký, phiên bản {{version}}',
+    draftTitle: 'Bản nháp, phiên bản\u00a0{{version}}',
+    finalTitle: 'Báo cáo đã ký, phiên bản\u00a0{{version}}',
     readOnlyDraft: 'Bản nháp: chưa ký, nội dung còn có thể thay đổi.',
     amendsNotice: 'Bản bổ sung cho báo cáo đã ký v{{version}}.',
     templateLine: 'Mẫu: {{template}} · {{language}} · lưu lần cuối {{time}}',
@@ -737,13 +816,15 @@ export const vi = {
       downloaded: 'Trình duyệt chặn mở thẻ mới nên bản xem trước đã được tải về.',
     },
     sign: {
+      conflict:
+        'Chữ ký của bạn chưa được ghi nhận. Báo cáo đang được tải lại; hãy kiểm tra trước khi tiếp tục.',
       button: 'Ký và chốt',
       hint: 'Sau khi ký, báo cáo không sửa được nữa; mọi điều chỉnh phải qua bản bổ sung.',
       needsImpression: 'Hãy viết phần kết luận trước',
       imagesMissing: 'Có ảnh khoá chưa tải lên xong: hãy bỏ ảnh đó trước',
       confirmTitle: 'Ký và chốt báo cáo này?',
       confirmBody:
-        'Phiên bản {{version}} sẽ được ký bằng tên bạn và thời điểm hiện tại, sinh tệp PDF, và không thể sửa được nữa.',
+        'Phiên bản\u00a0{{version}} sẽ được ký bằng tên bạn và thời điểm hiện tại, sinh tệp PDF, và không thể sửa được nữa.',
       confirm: 'Ký',
       done: 'Đã ký báo cáo',
       notSaved: 'Không lưu được bản nháp nên chưa ký.',
@@ -763,6 +844,7 @@ export const vi = {
         'Phần Mô tả có thể chưa có các phát hiện này. Dùng “Điền lại từ các phát hiện đã duyệt” để viết lại phần đó.',
     },
     discard: {
+      changed: 'Không huỷ được vì bản nháp vừa được ký hoặc thay đổi. Hãy tải lại trang để xem.',
       button: 'Huỷ bản nháp',
       confirm: 'Huỷ bản nháp này cùng các ảnh khoá?',
       done: 'Đã huỷ bản nháp',
@@ -772,6 +854,7 @@ export const vi = {
       open: 'Mở PDF',
     },
     amend: {
+      exists: 'Báo cáo này đã có bản nháp hoặc phiên bản mới hơn. Hãy tải lại trang để xem.',
       button: 'Tạo bản bổ sung',
       hint: 'Báo cáo đã ký là bản chốt. Để sửa hoặc bổ sung, hãy tạo bản bổ sung (phiên bản tiếp theo).',
       done: 'Đã tạo bản bổ sung v{{version}}',
@@ -785,6 +868,8 @@ export const vi = {
     signedLine: '{{name}} ký lúc {{time}}',
     updatedLine: 'Lưu lần cuối {{time}}',
     addImage: {
+      exists:
+        'Ca chụp này vừa có báo cáo do người khác tạo. Hãy bấm Thêm lần nữa để thêm ảnh vào báo cáo đó.',
       button: 'Thêm vào báo cáo',
       tooltip: 'Chụp khung đang xem (kèm chú thích đang hiện) làm ảnh khoá của báo cáo',
       title: 'Thêm ảnh khoá vào báo cáo',
@@ -1099,6 +1184,7 @@ export const vi = {
         selfReset: 'Hãy đổi mật khẩu của chính bạn từ menu tài khoản.',
       },
       form: {
+        notSaved: 'Chưa lưu được thay đổi',
         createTitle: 'Người dùng mới',
         editTitle: 'Sửa {{username}}',
         username: 'Tên đăng nhập',
@@ -1123,7 +1209,7 @@ export const vi = {
       confirm: {
         lockTitle: 'Khoá {{username}}?',
         lockBody:
-          'Người này không thể đăng nhập hay gia hạn phiên nữa. Phiên đang mở sẽ kết thúc trong vòng 15 phút, khi mã truy cập hết hạn.',
+          'Người này không thể đăng nhập nữa. Phiên đang mở của họ kết thúc ở yêu cầu tiếp theo mà trình duyệt gửi tới máy chủ; trước lúc đó, những gì đã hiện trên màn hình của họ vẫn còn.',
         unlockTitle: 'Mở khoá {{username}}?',
         unlockBody: 'Người này có thể đăng nhập lại bằng mật khẩu hiện tại.',
         resetTitle: 'Đặt lại mật khẩu của {{username}}?',
@@ -1266,6 +1352,30 @@ export const vi = {
     },
   },
   errors: {
+    detail: 'Chi tiết (tiếng Anh):',
+    field: 'Không được chấp nhận. Xem lý do ở phía trên.',
+    validation: 'Có giá trị chưa hợp lệ. Hãy kiểm tra lại các ô đã nhập.',
+    forbidden: 'Bạn không có quyền thực hiện thao tác này.',
+    notFound: 'Không tìm thấy dữ liệu này. Có thể dữ liệu đã bị xoá.',
+    conflict:
+      'Không thực hiện được vì dữ liệu vừa thay đổi hoặc không cho phép thao tác này. Hãy tải lại trang rồi thử lại.',
+    tooManyRequests: 'Quá nhiều yêu cầu. Vui lòng đợi vài phút rồi thử lại.',
+    rejected: 'Máy chủ không chấp nhận yêu cầu này (HTTP {{status}}).',
+    server: 'Máy chủ gặp lỗi (HTTP {{status}}). Vui lòng thử lại sau giây lát.',
+    network: 'Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.',
+    timeout:
+      'Máy chủ trả lời quá lâu. Nếu bạn vừa lưu hoặc gửi gì đó, hãy tải lại trang để kiểm tra trước khi làm lại.',
+    storage: 'Kho lưu trữ từ chối tệp (HTTP {{status}}). Hãy thử lại.',
+    storageNetwork: 'Không gửi được tệp tới kho lưu trữ. Hãy kiểm tra mạng rồi thử lại.',
+    lastAdmin:
+      'Đây là quản trị viên hoạt động cuối cùng. Trước tiên, hãy cấp vai trò Quản trị cho một tài khoản đang hoạt động khác.',
+    modelDisabled:
+      'Quản trị viên đã tắt mô hình này nên không chạy được. Hãy chọn mô hình khác hoặc liên hệ quản trị viên.',
+    modelStatus:
+      'Mô hình này đang thử nghiệm hoặc đã ngừng dùng nên không bật/tắt được. Danh sách đang được tải lại.',
+    exportTooLarge:
+      'Tệp xuất sẽ có {{rows}} dòng, nhiều hơn mức tối đa {{max}} dòng. Hãy chọn khoảng thời gian ngắn hơn hoặc thêm bộ lọc.',
+    dateRange: 'Khoảng thời gian không hợp lệ hoặc quá dài. Hãy chọn khoảng khác.',
     notFoundTitle: 'Không tìm thấy trang',
     notFoundBody: 'Đường dẫn bạn mở không tồn tại.',
     boundaryTitle: 'Giao diện gặp lỗi',

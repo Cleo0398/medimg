@@ -1,18 +1,19 @@
 import { toAppError } from '@/api/problem';
 
 /**
- * Server-side field errors of a ProblemDetail for the fields a form knows, grouped per field, in
- * the shape of Ant Design's `form.setFields`.
+ * The fields a form knows among the field errors of a ProblemDetail, in the shape of Ant Design's
+ * `form.setFields`. The server's sentences are English, so a field shows `message`, one line in
+ * the language of the page; the sentences go above the form (`ProblemAlert`).
  */
 export function serverFieldErrors<T extends string>(
   error: unknown,
   known: readonly T[],
+  message: string,
 ): Array<{ name: T; errors: string[] }> {
-  const byField = new Map<T, string[]>();
-  for (const { field, message } of toAppError(error).fieldErrors) {
+  const names = new Set<T>();
+  for (const { field } of toAppError(error).fieldErrors) {
     const name = known.find((k) => k === field);
-    if (!name) continue;
-    byField.set(name, [...(byField.get(name) ?? []), message]);
+    if (name) names.add(name);
   }
-  return [...byField].map(([name, errors]) => ({ name, errors }));
+  return [...names].map((name) => ({ name, errors: [message] }));
 }

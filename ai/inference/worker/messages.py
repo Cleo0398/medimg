@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -279,10 +280,18 @@ class ResultSchema:
         error: str,
         retryable: bool,
         pct: int = 0,
+        reason: str | None = None,
+        reason_numbers: Mapping[str, int] | None = None,
     ) -> dict[str, str]:
+        """`reason` (a code) and `reasonNumbers` (compact JSON, left out when empty) are sent
+        only with a refused upload; every other message is as it was."""
         msg = self._base(id_, attempt, worker_id, ResultType.FAILED, pct)
         msg["error"] = error[:2000]
         msg["retryable"] = "true" if retryable else "false"
+        if reason:
+            msg["reason"] = reason
+            if reason_numbers:
+                msg["reasonNumbers"] = dump_json(dict(reason_numbers))
         return msg
 
 

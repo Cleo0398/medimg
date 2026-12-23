@@ -3,7 +3,7 @@ import { App } from 'antd';
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { annotationsApi } from '@/api/endpoints';
-import { errorMessage, toAppError } from '@/api/problem';
+import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import type {
   AnnotationDto,
@@ -14,6 +14,7 @@ import type {
 } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import { newUuid } from '@/shared/lib/format';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 
 /** Ids of annotations still being created start with this prefix (optimistic entries). */
 export const PENDING_ID_PREFIX = 'pending-';
@@ -74,6 +75,7 @@ function current(queryClient: QueryClient, studyId: Uuid, id: Uuid): AnnotationD
 export function useAnnotationMutations(studyId: Uuid) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const queryClient = useQueryClient();
   const key = queryKeys.studies.annotations(studyId);
   const inFlight = useRef(new Map<string, number>());
@@ -84,7 +86,7 @@ export function useAnnotationMutations(studyId: Uuid) {
       void message.warning(t('annotations.conflict'));
       void queryClient.invalidateQueries({ queryKey: key });
     } else {
-      void message.error(errorMessage(error));
+      showProblem(error);
     }
   };
 

@@ -3,11 +3,21 @@ package com.medimg.it;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.BiFunction;
+import java.util.stream.Stream;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,6 +29,8 @@ class AccountSecurityIT extends IntegrationTest {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    private final ExecutorService readers = Executors.newVirtualThreadPerTaskExecutor();
 
     private static String type(Response r) {
         return r.body().get("type").asString();
@@ -156,6 +168,87 @@ class AccountSecurityIT extends IntegrationTest {
         assertThat(jdbc.queryForObject("select count(*) from audit_log where detail::text like ? or detail::text like ?"
                 + " or detail::text like ?", Long.class, "%" + temporary + "%", "%Fresh-password-77%", "%" + OWN_PASSWORD + "%"))
                 .isZero();
+    }
+
+    @Test
+    void aLockedUsersOpenJobStreamGetsNothingMoreAndAnotherWatcherGetsTheEnd() throws Exception {
+        assertAStreamOpenedBeforeEndsWithTheSessions(
+                (userId, admin) -> post("/admin/users/" + userId + "/lock", admin, null));
+    }
+
+    @Test
+    void aResetUsersOpenJobStreamGetsNothingMoreAndAnotherWatcherGetsTheEnd() throws Exception {
+        assertAStreamOpenedBeforeEndsWithTheSessions(
+                (userId, admin) -> post("/admin/users/" + userId + "/reset-password", admin, null));
+    }
+
+    /**
+     * Two doctors watch one queued job. After the admin action on the first, the job is cancelled: the first stream
+     * is closed without the final state, and the second one still gets it.
+     */
+    private void assertAStreamOpenedBeforeEndsWithTheSessions(BiFunction<String, String, Response> adminAction)
+            throws Exception {
+        String doctor = login("doctor");
+        String patientId = createCase(doctor);
+        String[] study = uploadStudy(doctor, patientId);
+        String jobId = post("/predictions", doctor, Map.of("studyId", study[0], "seriesId", study[1],
+                "modelCode", "cxr-multilabel")).body().get("jobId").asString();
+        Session watcher = createActiveUser(uniqueUsername("watcher"), "DOCTOR");
+        Watch revoked = watch(jobId, watcher.accessToken());
+        Watch other = watch(jobId, doctor);
+        try {
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                assertThat(revoked.lines).as("lines of the first stream").anyMatch(l -> l.contains("event:progress"));
+                assertThat(other.lines).as("lines of the second stream").anyMatch(l -> l.contains("event:progress"));
+            });
+
+            assertThat(adminAction.apply(watcher.user().get("id").asString(), login("admin")).status()).isEqualTo(200);
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                    assertThat(revoked.ended.isDone()).as("first stream ended; its lines: %s", revoked.lines).isTrue());
+            assertThat(post("/predictions/" + jobId + "/cancel", doctor, null).status()).isEqualTo(200);
+
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                    assertThat(other.ended.isDone()).as("second stream ended; its lines: %s", other.lines).isTrue());
+            assertThat(other.lines).as("lines of the second stream").anyMatch(l -> l.contains("event:failed"))
+                    .anyMatch(l -> l.contains("CANCELLED"));
+            assertThat(revoked.lines).as("lines of the first stream").noneMatch(l -> l.contains("event:failed")
+                    || l.contains("CANCELLED"));
+        } finally {
+            revoked.close();
+            other.close();
+        }
+    }
+
+    /** An open event stream of a job, read in the background. */
+    private final class Watch {
+        final List<String> lines = new CopyOnWriteArrayList<>();
+        final CompletableFuture<Void> ended;
+        volatile Stream<String> body;
+
+        Watch(String jobId, String token) {
+            HttpRequest request = HttpRequest.newBuilder(
+                            URI.create("http://localhost:" + port + "/api/v1/predictions/" + jobId + "/events"))
+                    .header("Authorization", "Bearer " + token).build();
+            ended = raw.sendAsync(request, HttpResponse.BodyHandlers.ofLines()).thenAcceptAsync(response -> {
+                body = response.body();
+                body.forEach(lines::add);
+            }, readers);
+        }
+
+        void close() {
+            if (body != null) {
+                body.close();
+            }
+        }
+    }
+
+    private Watch watch(String jobId, String token) {
+        return new Watch(jobId, token);
+    }
+
+    @AfterEach
+    void stopReaders() {
+        readers.shutdownNow();
     }
 
     @Test

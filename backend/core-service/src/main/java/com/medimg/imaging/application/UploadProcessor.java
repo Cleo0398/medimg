@@ -1,6 +1,7 @@
 package com.medimg.imaging.application;
 
 import java.time.Clock;
+import java.util.Map;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -16,6 +17,7 @@ import com.medimg.imaging.application.UploadService.UploadCompleted;
 import com.medimg.imaging.domain.ImageFile;
 import com.medimg.imaging.domain.Series;
 import com.medimg.imaging.domain.Study;
+import com.medimg.imaging.domain.UploadFailureReason;
 import com.medimg.imaging.domain.UploadFile;
 import com.medimg.imaging.domain.UploadSession;
 import com.medimg.imaging.infrastructure.ImageFileRepository;
@@ -94,11 +96,11 @@ class UploadProcessor {
             rawUploads.delete(file.getStorageKey());
             log.info("Upload {} processed into study {} ({}x{})", uploadId, study.getId(), img.width(), img.height());
         } catch (InvalidImageException e) {
-            fail(uploadId, e.getMessage());
+            fail(uploadId, e.getMessage(), e.reason(), e.numbers());
             rawUploads.delete(file.getStorageKey());
         } catch (Throwable t) {
             log.error("Processing upload {} failed", uploadId, t);
-            fail(uploadId, "Processing failed, please try again");
+            fail(uploadId, "Processing failed, please try again", null, Map.of());
             if (t instanceof Error error) {
                 throw error;
             }
@@ -106,9 +108,16 @@ class UploadProcessor {
     }
 
     /** Best effort; if even this fails, {@link StaleUploadSweeper} marks the upload FAILED later. */
-    private void fail(UUID uploadId, String message) {
+    private void fail(UUID uploadId, String message, UploadFailureReason reason, Map<String, Long> numbers) {
         try {
-            tx.executeWithoutResult(s -> uploads.findById(uploadId).orElseThrow().markFailed(message, clock.instant()));
+            tx.executeWithoutResult(s -> {
+                UploadSession upload = uploads.findById(uploadId).orElseThrow();
+                if (reason == null) {
+                    upload.markFailed(message, clock.instant());
+                } else {
+                    upload.markFailed(message, reason, numbers, clock.instant());
+                }
+            });
         } catch (RuntimeException e) {
             log.error("Could not mark upload {} as failed", uploadId, e);
         }

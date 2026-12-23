@@ -73,13 +73,22 @@ export function useCreateReport(studyId: Uuid) {
   });
 }
 
-/** Sign: the server renders the PDF and the report becomes FINAL (immutable). */
+/**
+ * Sign: the server renders the PDF and the report becomes FINAL (immutable). Nothing is sent, and
+ * no answer is stored, once `signal` aborts (the tab no longer holds the user who confirmed).
+ */
 export function useFinalizeReport() {
   const queryClient = useQueryClient();
   return useMutation({
     scope: REPORT_SCOPE,
-    mutationFn: (report: ReportDto) =>
-      reportsApi.finalize(report.id, { rowVersion: cachedRowVersion(queryClient, report) }),
+    mutationFn: async ({ report, signal }: { report: ReportDto; signal: AbortSignal }) => {
+      signal.throwIfAborted();
+      const signed = await reportsApi.finalize(report.id, {
+        rowVersion: cachedRowVersion(queryClient, report),
+      });
+      signal.throwIfAborted();
+      return signed;
+    },
     onSuccess: (report) => {
       storeReport(queryClient, report);
       void queryClient.invalidateQueries({ queryKey: queryKeys.studies.findings(report.studyId) });
@@ -87,13 +96,22 @@ export function useFinalizeReport() {
   });
 }
 
-/** Technique and Findings of the draft written again by the server from the reviewed findings. */
+/**
+ * Technique and Findings of the draft written again by the server from the reviewed findings.
+ * Like signing, it sends nothing and stores no answer once `signal` aborts.
+ */
 export function useRefillReport() {
   const queryClient = useQueryClient();
   return useMutation({
     scope: REPORT_SCOPE,
-    mutationFn: (report: ReportDto) =>
-      reportsApi.refill(report.id, { rowVersion: cachedRowVersion(queryClient, report) }),
+    mutationFn: async ({ report, signal }: { report: ReportDto; signal: AbortSignal }) => {
+      signal.throwIfAborted();
+      const fresh = await reportsApi.refill(report.id, {
+        rowVersion: cachedRowVersion(queryClient, report),
+      });
+      signal.throwIfAborted();
+      return fresh;
+    },
     onSuccess: (report) => storeReport(queryClient, report),
   });
 }
@@ -123,14 +141,36 @@ export function useDeleteReport() {
   });
 }
 
-/** Removes a key image, then reads the report again (new order, row version). */
+/**
+ * Removes a key image, then reads the report again (new order, row version). The read is not sent,
+ * and nothing is stored, once `signal` aborts (the tab no longer holds the user who removed it).
+ */
 export function useRemoveKeyImage() {
   const queryClient = useQueryClient();
   return useMutation({
     scope: REPORT_SCOPE,
-    mutationFn: async ({ report, imageId }: { report: ReportDto; imageId: Uuid }) => {
-      await reportsApi.removeKeyImage(report.id, imageId);
-      return reloadReport(queryClient, report.id);
+    mutationFn: async ({
+      report,
+      imageId,
+      signal,
+      release,
+    }: {
+      report: ReportDto;
+      imageId: Uuid;
+      signal: AbortSignal;
+      /** Stops watching the user once the removal is over. */
+      release: () => void;
+    }) => {
+      try {
+        signal.throwIfAborted();
+        await reportsApi.removeKeyImage(report.id, imageId);
+        signal.throwIfAborted();
+        const fresh = await reloadReport(queryClient, report.id);
+        signal.throwIfAborted();
+        return fresh;
+      } finally {
+        release();
+      }
     },
   });
 }
@@ -142,29 +182,49 @@ export class KeyImageTooLargeError extends Error {
   }
 }
 
-/** init → presigned PUT of the PNG (exactly the declared size) → complete → report read again. */
+/**
+ * init → presigned PUT of the PNG (exactly the declared size) → complete → report read again.
+ * Each step is a request of its own, so once `signal` aborts (the tab no longer holds the user
+ * that started this) the chain stops before the next one is sent.
+ */
 export async function uploadKeyImage(
   queryClient: QueryClient,
   reportId: Uuid,
   png: Blob,
   caption: string,
+  signal: AbortSignal,
 ): Promise<ReportDto> {
+  signal.throwIfAborted();
   if (png.size > KEY_IMAGE_MAX_BYTES) throw new KeyImageTooLargeError();
   const init = await reportsApi.initKeyImage(reportId, {
     contentType: 'image/png',
     size: png.size,
     ...(caption ? { caption } : {}),
   });
-  await putToPresignedUrl(init.putUrl, png, 'image/png');
+  signal.throwIfAborted();
+  await putToPresignedUrl(init.putUrl, png, 'image/png', undefined, signal);
+  signal.throwIfAborted();
   await reportsApi.completeKeyImage(reportId, init.imageId);
-  return reloadReport(queryClient, reportId);
+  signal.throwIfAborted();
+  const saved = await reloadReport(queryClient, reportId);
+  signal.throwIfAborted();
+  return saved;
 }
 
 export function useAddKeyImage() {
   const queryClient = useQueryClient();
   return useMutation({
     scope: REPORT_SCOPE,
-    mutationFn: ({ reportId, png, caption }: { reportId: Uuid; png: Blob; caption: string }) =>
-      uploadKeyImage(queryClient, reportId, png, caption),
+    mutationFn: ({
+      reportId,
+      png,
+      caption,
+      signal,
+    }: {
+      reportId: Uuid;
+      png: Blob;
+      caption: string;
+      signal: AbortSignal;
+    }) => uploadKeyImage(queryClient, reportId, png, caption, signal),
   });
 }

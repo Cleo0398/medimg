@@ -11,12 +11,14 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Iterator;
+import java.util.Map;
 
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 
 import com.medimg.imaging.application.FileTypeDetector.FileType;
+import com.medimg.imaging.domain.UploadFailureReason;
 
 /**
  * Validates and normalises a 2D image upload. Pure function (no I/O besides in-memory codecs) so it is unit-testable.
@@ -33,8 +35,22 @@ public final class ImageNormalizer {
     }
 
     public static class InvalidImageException extends RuntimeException {
-        public InvalidImageException(String message) {
+        private final UploadFailureReason reason;
+        private final Map<String, Long> numbers;
+
+        public InvalidImageException(String message, UploadFailureReason reason, Map<String, Long> numbers) {
             super(message);
+            this.reason = reason;
+            this.numbers = numbers;
+        }
+
+        /** Why the image was refused, and the numbers that reason names. */
+        public UploadFailureReason reason() {
+            return reason;
+        }
+
+        public Map<String, Long> numbers() {
+            return numbers;
         }
     }
 
@@ -52,7 +68,7 @@ public final class ImageNormalizer {
             throw new InvalidImageException(switch (type) {
                 case DICOM, NIFTI, ZIP -> type + " files are not supported as 2D images; upload a PNG or JPEG";
                 default -> "File is not a PNG or JPEG image";
-            });
+            }, UploadFailureReason.WRONG_CONTENT, Map.of());
         }
         BufferedImage src = decode(original, minDimension);
         BufferedImage gray = src.getType() == BufferedImage.TYPE_USHORT_GRAY || src.getType() == BufferedImage.TYPE_BYTE_GRAY
@@ -66,7 +82,7 @@ public final class ImageNormalizer {
         try (ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(original))) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
             if (!readers.hasNext()) {
-                throw new InvalidImageException("Image could not be decoded");
+                throw new InvalidImageException("Image could not be decoded", UploadFailureReason.UNREADABLE_FILE, Map.of());
             }
             ImageReader reader = readers.next();
             try {
@@ -79,18 +95,21 @@ public final class ImageNormalizer {
         } catch (InvalidImageException e) {
             throw e;
         } catch (IOException | RuntimeException e) {
-            throw new InvalidImageException("Image could not be decoded: " + e.getMessage());
+            throw new InvalidImageException("Image could not be decoded: " + e.getMessage(), UploadFailureReason.UNREADABLE_FILE,
+                    Map.of());
         }
     }
 
     private static void checkDimensions(int width, int height, int minDimension) {
         if ((long) width * height > MAX_PIXELS) {
             throw new InvalidImageException("Image is too large (" + width + "x" + height + "); the maximum is "
-                    + MAX_PIXELS / 1_000_000 + " megapixels");
+                    + MAX_PIXELS / 1_000_000 + " megapixels", UploadFailureReason.IMAGE_TOO_LARGE,
+                    Map.of("width", (long) width, "height", (long) height, "maxMegapixels", MAX_PIXELS / 1_000_000));
         }
         if (Math.min(width, height) < minDimension) {
             throw new InvalidImageException("Image is too small (" + width + "x" + height
-                    + "); the shorter side must be at least " + minDimension + " px");
+                    + "); the shorter side must be at least " + minDimension + " px", UploadFailureReason.IMAGE_TOO_SMALL,
+                    Map.of("width", (long) width, "height", (long) height, "minSide", (long) minDimension));
         }
     }
 

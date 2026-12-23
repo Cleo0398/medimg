@@ -28,11 +28,11 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
 import { patientsApi, studiesApi } from '@/api/endpoints';
-import { errorMessage, toAppError } from '@/api/problem';
+import { toAppError } from '@/api/problem';
 import { queryKeys } from '@/api/queryKeys';
 import {
   REPORT_SECTION_MAX,
@@ -43,9 +43,12 @@ import {
   type StudyDto,
 } from '@/api/types';
 import { useCan, useCurrentUserId } from '@/features/auth/permissions';
+import { sameUserSignal } from '@/features/auth/sameUser';
+import { useLeaveGuard } from '@/features/auth/leaveGuard';
 import { useStudyFindings } from '@/features/review/hooks';
 import { ProblemAlert } from '@/shared/components/ProblemAlert';
 import { formatDateTime } from '@/shared/lib/format';
+import { useProblemToast } from '@/shared/lib/useProblemToast';
 import {
   useAmendReport,
   useCreateReport,
@@ -56,7 +59,7 @@ import {
   useStudyReports,
 } from './hooks';
 import { KeyImagesEditor, KeyImagesView } from './KeyImages';
-import { downloadUrl, finalPdfUrl, openPreviewPdf, reportFileName } from './pdf';
+import { downloadUrl, finalPdfUrl, openInNewTab, openPreviewPdf, reportFileName } from './pdf';
 import {
   canAmend,
   canFinalize,
@@ -83,6 +86,7 @@ export default function ReportPage() {
   const { t } = useTranslation();
   const can = useCan();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const guard = useLeaveGuard();
 
   const study = useQuery({
     queryKey: queryKeys.studies.detail(studyId),
@@ -157,7 +161,7 @@ export default function ReportPage() {
                   />
                 </Card>
               )
-            ) : detail.isError ? (
+            ) : detail.isError && !detail.data ? (
               <ProblemAlert error={detail.error} onRetry={() => void detail.refetch()} />
             ) : !detail.data ? (
               <Skeleton active paragraph={{ rows: 8 }} />
@@ -179,7 +183,7 @@ export default function ReportPage() {
             <VersionHistory
               reports={visible}
               selectedId={selected?.id ?? null}
-              onSelect={setSelectedId}
+              onSelect={(id) => guard(() => setSelectedId(id))}
             />
           </aside>
         </div>
@@ -199,9 +203,11 @@ function CreateReportCard({
 }) {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const create = useCreateReport(study.id);
   const [template, setTemplate] = useState<ReportTemplate>(defaultTemplate(study.inputType));
   const [language, setLanguage] = useState<ReportLanguage>(defaultLanguage(i18n.language));
+  const languageNoteId = useId();
 
   return (
     <Card title={t('reports.create.title')}>
@@ -218,8 +224,12 @@ function CreateReportCard({
             }))}
           />
         </Form.Item>
-        <Form.Item label={t('reports.language')}>
+        <Form.Item
+          label={t('reports.language')}
+          extra={<span id={languageNoteId}>{t('reports.languageNote')}</span>}
+        >
           <Radio.Group
+            aria-describedby={languageNoteId}
             value={language}
             onChange={(e) => setLanguage(e.target.value as ReportLanguage)}
             optionType="button"
@@ -241,7 +251,7 @@ function CreateReportCard({
                   void message.success(t('reports.create.done'));
                   onCreated(report);
                 },
-                onError: (e) => void message.error(errorMessage(e)),
+                onError: (e) => showProblem(e, { byStatus: { 409: t('reports.create.exists') } }),
               },
             )
           }
@@ -275,6 +285,7 @@ function SaveIndicator({ state }: { state: SaveState }) {
 function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () => void }) {
   const { t, i18n } = useTranslation();
   const { message, modal } = App.useApp();
+  const showProblem = useProblemToast();
   const userId = useCurrentUserId();
   const draft = useDraftAutosave(report);
   const finalize = useFinalizeReport();
@@ -287,34 +298,67 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
   const reviewedLater = reviewedSince(findings.data ?? [], report.updatedAt) > 0;
 
   const preview = async () => {
+    const { signal, release } = sameUserSignal();
     setPreviewing(true);
     try {
-      if (!(await draft.flush())) return;
-      const shown = await openPreviewPdf(report);
+      if (!(await draft.flush()) || signal.aborted) return;
+      const shown = await openPreviewPdf(report, signal);
       if (shown === 'download') void message.info(t('reports.preview.downloaded'));
     } catch (e) {
-      void message.error(errorMessage(e));
+      if (!signal.aborted) showProblem(e);
     } finally {
+      release();
       setPreviewing(false);
     }
   };
 
-  const sign = async () => {
-    if (!(await draft.flush())) {
-      void message.error(t('reports.sign.notSaved'));
+  /**
+   * Opens a confirm dialog for the user who clicked, unless the tab already holds someone else.
+   * The dialog closes when the user of the tab changes, and its button then sends nothing because
+   * the mutations check the signal. `release` runs once the dialog is closed.
+   */
+  const confirmAsSameUser = (
+    signal: AbortSignal,
+    release: () => void,
+    options: { title: string; content: string; okText: string; onOk: () => Promise<void> },
+  ) => {
+    if (signal.aborted) {
+      release();
       return;
     }
-    modal.confirm({
+    const dialog = modal.confirm({
+      title: options.title,
+      content: options.content,
+      okText: options.okText,
+      cancelText: t('common.cancel'),
+      onOk: options.onOk,
+      afterClose: release,
+    });
+    signal.addEventListener('abort', () => dialog.destroy(), { once: true });
+  };
+
+  const sign = async () => {
+    const { signal, release } = sameUserSignal();
+    if (!(await draft.flush())) {
+      if (!signal.aborted) void message.error(t('reports.sign.notSaved'));
+      release();
+      return;
+    }
+    confirmAsSameUser(signal, release, {
       title: t('reports.sign.confirmTitle'),
       content: t('reports.sign.confirmBody', { version: report.version }),
       okText: t('reports.sign.confirm'),
-      cancelText: t('common.cancel'),
       onOk: () =>
-        finalize.mutateAsync(report).then(
-          () => void message.success(t('reports.sign.done')),
+        finalize.mutateAsync({ report, signal }).then(
+          () => {
+            if (!signal.aborted) void message.success(t('reports.sign.done'));
+          },
           (e: unknown) => {
+            if (signal.aborted) return;
             if (toAppError(e).status === 409) void draft.reload();
-            void message.error(errorMessage(e));
+            showProblem(e, {
+              byStatus: { 409: { text: t('reports.sign.conflict'), keepDetail: true } },
+            });
           },
         ),
     });
@@ -322,27 +366,30 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
 
   /** Saves what was typed, then asks before the server rewrites Technique and Findings. */
   const refillSections = async () => {
+    const { signal, release } = sameUserSignal();
     if (!(await draft.flush())) {
-      void message.error(t('reports.refill.notSaved'));
+      if (!signal.aborted) void message.error(t('reports.refill.notSaved'));
+      release();
       return;
     }
-    modal.confirm({
+    confirmAsSameUser(signal, release, {
       title: t('reports.refill.confirmTitle'),
       content: t('reports.refill.confirmBody'),
       okText: t('reports.refill.confirm'),
-      cancelText: t('common.cancel'),
       onOk: () =>
-        refill.mutateAsync(report).then(
+        refill.mutateAsync({ report, signal }).then(
           (fresh) => {
+            if (signal.aborted) return;
             draft.replace(fresh);
             void message.success(t('reports.refill.done'));
           },
           (e: unknown) => {
+            if (signal.aborted) return;
             if (toAppError(e).status === 409) {
               void draft.reload();
               void message.error(t('reports.refill.conflict'));
             } else {
-              void message.error(errorMessage(e));
+              showProblem(e);
             }
           },
         ),
@@ -422,7 +469,7 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
       </Card>
 
       <Card title={t('reports.keyImages.title')}>
-        <KeyImagesEditor report={report} onChange={(items) => void draft.saveKeyImages(items)} />
+        <KeyImagesEditor report={report} onChange={(items) => draft.saveKeyImages(items)} />
       </Card>
 
       <Card>
@@ -470,15 +517,23 @@ function DraftEditor({ report, onDeleted }: { report: ReportDto; onDeleted: () =
               okText={t('reports.discard.button')}
               cancelText={t('common.cancel')}
               okButtonProps={{ danger: true }}
-              onConfirm={() =>
+              onConfirm={() => {
+                // No autosave while the delete is answered: it would queue behind it.
+                draft.pause();
                 remove.mutate(report, {
                   onSuccess: () => {
                     void message.success(t('reports.discard.done'));
+                    // Nothing typed here is saved any more: the report is gone.
+                    draft.replace(report);
                     onDeleted();
                   },
-                  onError: (e) => void message.error(errorMessage(e)),
-                })
-              }
+                  onError: (e) => {
+                    showProblem(e, { byStatus: { 409: t('reports.discard.changed') } });
+                    // The draft stays: what was typed is saved as usual.
+                    void draft.flush();
+                  },
+                });
+              }}
             >
               <Button danger icon={<DeleteOutlined />} loading={remove.isPending}>
                 {t('reports.discard.button')}
@@ -507,32 +562,37 @@ function ReportReadView({
 }) {
   const { t, i18n } = useTranslation();
   const { message } = App.useApp();
+  const showProblem = useProblemToast();
   const amend = useAmendReport();
   const [busy, setBusy] = useState<'download' | 'open' | 'preview' | null>(null);
   const final = report.status === 'FINAL';
 
   const withPdf = async (action: 'download' | 'open') => {
+    const { signal, release } = sameUserSignal();
     setBusy(action);
     try {
       const url = await finalPdfUrl(report);
+      signal.throwIfAborted();
       if (action === 'download') downloadUrl(url, reportFileName(report, false));
-      else if (!window.open(url, '_blank', 'noopener'))
-        downloadUrl(url, reportFileName(report, false));
+      else if (!openInNewTab(url)) downloadUrl(url, reportFileName(report, false));
     } catch (e) {
-      void message.error(errorMessage(e));
+      if (!signal.aborted) showProblem(e);
     } finally {
+      release();
       setBusy(null);
     }
   };
 
   const preview = async () => {
+    const { signal, release } = sameUserSignal();
     setBusy('preview');
     try {
-      const shown = await openPreviewPdf(report);
+      const shown = await openPreviewPdf(report, signal);
       if (shown === 'download') void message.info(t('reports.preview.downloaded'));
     } catch (e) {
-      void message.error(errorMessage(e));
+      if (!signal.aborted) showProblem(e);
     } finally {
+      release();
       setBusy(null);
     }
   };
@@ -640,7 +700,7 @@ function ReportReadView({
                     void message.success(t('reports.amend.done', { version: draft.version }));
                     onAmended(draft);
                   },
-                  onError: (e) => void message.error(errorMessage(e)),
+                  onError: (e) => showProblem(e, { byStatus: { 409: t('reports.amend.exists') } }),
                 })
               }
             >

@@ -50,6 +50,7 @@ import {
   type MprAnnotationInput,
 } from './annotationConverters';
 import { attachCrosshairPointer, createCenterReporter, type WorldBounds } from './crosshairPointer';
+import { keepOneLabelmapLayer } from './labelmapLayers';
 import {
   MPR_ORIENTATIONS,
   type MprElements,
@@ -731,6 +732,20 @@ class CornerstoneMprEngine implements MprEngine {
     eventTarget.addEventListener(ToolEnums.Events.CROSSHAIR_TOOL_CENTER_CHANGED, onCenter);
     this.listeners.push(() =>
       eventTarget.removeEventListener(ToolEnums.Events.CROSSHAIR_TOOL_CENTER_CHANGED, onCenter),
+    );
+
+    // Cornerstone mounts each view's labelmap asynchronously, and a segmentation render that starts
+    // before an earlier mount of the same view has finished adds a second actor for the same layer,
+    // which draws the fill twice. Only the first actor of a layer is kept.
+    this.listeners.push(
+      keepOneLabelmapLayer({
+        target: eventTarget,
+        eventName: ToolEnums.Events.SEGMENTATION_RENDERED,
+        segmentationId: this.segmentationId,
+        prefix: `${this.segmentationId}-${ToolEnums.SegmentationRepresentations.Labelmap}`,
+        viewportIds: Object.values(this.viewportIds),
+        viewport: (id) => this.renderingEngine.getViewport(id),
+      }),
     );
 
     const onVoi = (evt: Event) => {

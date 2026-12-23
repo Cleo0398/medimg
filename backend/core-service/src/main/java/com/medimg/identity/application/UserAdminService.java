@@ -159,6 +159,7 @@ public class UserAdminService {
         user.lock(actor, now);
         users.saveAndFlush(user);
         int revoked = refreshTokens.revokeAllForUser(id, now, RevokedReason.LOCKED);
+        events.publishEvent(new SessionsRevoked(id));
         audit("USER_LOCKED", id, Outcome.SUCCESS, Map.of("username", user.getUsername(), "sessionsRevoked", revoked));
         return AdminUserDto.from(user);
     }
@@ -190,6 +191,7 @@ public class UserAdminService {
         user.resetPassword(passwordEncoder.encode(temporary), now);
         users.saveAndFlush(user);
         int revoked = refreshTokens.revokeAllForUser(id, now, RevokedReason.PASSWORD_RESET);
+        events.publishEvent(new SessionsRevoked(id));
         audit("USER_PASSWORD_RESET", id, Outcome.SUCCESS,
                 Map.of("username", user.getUsername(), "sessionsRevoked", revoked));
         return new TemporaryPassword(temporary);

@@ -14,7 +14,7 @@ import java.util.zip.GZIPInputStream;
  */
 public final class FileTypeDetector {
 
-    public enum FileType { PNG, JPEG, DICOM, ZIP, NIFTI, UNKNOWN }
+    public enum FileType { PNG, JPEG, DICOM, ZIP, EMPTY_ZIP, NIFTI, UNKNOWN }
 
     /** How much of a file {@link #detect(byte[])} needs. */
     public static final int HEAD_BYTES = 64 * 1024;
@@ -40,6 +40,9 @@ public final class FileTypeDetector {
         }
         if (head.length >= 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 3 && head[3] == 4) {
             return FileType.ZIP;
+        }
+        if (head.length >= 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 5 && head[3] == 6) {
+            return FileType.EMPTY_ZIP;
         }
         if (head.length >= 2 && (head[0] & 0xFF) == 0x1F && (head[1] & 0xFF) == 0x8B) {
             return isNiftiHeader(gunzipStart(head)) ? FileType.NIFTI : FileType.UNKNOWN;

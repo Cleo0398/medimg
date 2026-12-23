@@ -93,9 +93,25 @@ describe('language loading', () => {
     await setLanguage('ja');
     expect(dayjs.locale()).toBe('ja');
 
-    await setLanguage('vi');
+    await setLanguage('en');
     expect(dayjs.locale()).toBe('en');
-    expect(document.documentElement.lang).toBe('vi');
+    expect(document.documentElement.lang).toBe('en');
+  });
+
+  it('names months and weekdays in Vietnamese, which is part of the first page load', async () => {
+    const { ready, setLanguage } = handleWith({ ja: () => Promise.resolve(japanese) }, 'ja');
+    await ready;
+    expect(dayjs.locale()).toBe('ja');
+
+    await setLanguage('vi');
+
+    expect(dayjs.locale()).toBe('vi');
+    expect(dayjs('2026-12-11').format('dddd')).toBe('thứ sáu');
+  });
+
+  it('starts in Vietnamese with its own month names', async () => {
+    await handleWith({}, 'vi').ready;
+    expect(dayjs.locale()).toBe('vi');
   });
 
   it('keeps the current language when the bundle fails, and tries again next time', async () => {

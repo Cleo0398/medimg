@@ -29,17 +29,19 @@ import {
   Typography,
   type MenuProps,
 } from 'antd';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router';
 import { primaryRole, selectPasswordChangeRequired, useAuthStore } from '@/features/auth/authStore';
 import { useCan, type Permission } from '@/features/auth/permissions';
 import { CHANGE_PASSWORD_PATH, HOME_PATH } from '@/features/auth/redirects';
-import { useLogout } from '@/features/auth/session';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import type { Messages } from '@/i18n/locales/vi';
 import { NO_OVERRIDE, viewerTheme } from '@/app/viewerTheme';
 import { LanguageSwitch } from './LanguageSwitch';
+import { UnsavedDialog } from './UnsavedDialog';
+import { LeaveGuardContext } from '@/features/auth/leaveGuard';
+import { useLeaving } from './useLeaving';
 import { useWorkspaceStore } from './workspaceStore';
 
 interface NavItem {
@@ -81,7 +83,9 @@ export default function AppLayout() {
   const user = useAuthStore((s) => s.user);
   // While a temporary password must be replaced, nothing else is offered.
   const mustChangePassword = useAuthStore(selectPasswordChangeRequired);
-  const logout = useLogout();
+  const { signOut, confirmLeave, busy, spinning, asking, stay, leave } = useLeaving();
+  const logoutButton = useRef<HTMLButtonElement>(null);
+  const nameId = useId();
   const can = useCan();
   const role = primaryRole(user);
 
@@ -113,6 +117,12 @@ export default function AppLayout() {
   ];
 
   const accountItems: MenuProps['items'] = [
+    {
+      key: 'who',
+      label: user?.fullName ?? user?.username,
+      disabled: true,
+      className: 'app-header__who',
+    },
     { key: 'password', icon: <KeyOutlined />, label: t('header.changePassword') },
     { key: 'about', icon: <InfoCircleOutlined />, label: t('header.about') },
     { type: 'divider' },
@@ -121,7 +131,7 @@ export default function AppLayout() {
   const onAccountClick: MenuProps['onClick'] = ({ key }) => {
     if (key === 'password') void navigate(CHANGE_PASSWORD_PATH);
     if (key === 'about') void navigate('/about');
-    if (key === 'logout') void logout();
+    if (key === 'logout') void signOut();
   };
 
   return (
@@ -190,11 +200,14 @@ export default function AppLayout() {
                       type="text"
                       className="app-header__account"
                       aria-label={t('header.account')}
+                      aria-describedby={nameId}
                       title={t('header.account')}
                     >
                       <Space size={8}>
                         <Avatar size="small" icon={<UserOutlined />} />
-                        <span className="app-header__user">{user?.fullName ?? user?.username}</span>
+                        <span id={nameId} className="app-header__user">
+                          {user?.fullName ?? user?.username}
+                        </span>
                         {role && <Tag color="cyan">{t(`roles.${role}`)}</Tag>}
                         <DownOutlined />
                       </Space>
@@ -204,14 +217,27 @@ export default function AppLayout() {
                     <Button
                       icon={<LogoutOutlined />}
                       aria-label={t('header.logout')}
-                      onClick={() => void logout()}
+                      ref={logoutButton}
+                      aria-busy={busy}
+                      loading={spinning}
+                      onClick={() => void signOut()}
                     />
                   </Tooltip>
                 </Space>
               </Layout.Header>
+              {asking && (
+                <UnsavedDialog
+                  kind={asking}
+                  onStay={stay}
+                  onLeave={leave}
+                  returnFocusTo={logoutButton}
+                />
+              )}
               <Layout.Content className="app-content">
                 <ErrorBoundary resetKey={location.pathname}>
-                  <Outlet />
+                  <LeaveGuardContext.Provider value={confirmLeave}>
+                    <Outlet />
+                  </LeaveGuardContext.Provider>
                 </ErrorBoundary>
               </Layout.Content>
             </Layout>

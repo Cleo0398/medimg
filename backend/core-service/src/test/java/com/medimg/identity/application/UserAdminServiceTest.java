@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -173,6 +174,28 @@ class UserAdminServiceTest {
         verify(tokens).revokeAllForUser(other.getId(), NOW, RevokedReason.LOCKED);
         assertThat(lastAudit().action()).isEqualTo("USER_LOCKED");
         assertThat(lastAudit().detail()).containsEntry("sessionsRevoked", 2);
+        verify(events).publishEvent(new SessionsRevoked(other.getId()));
+    }
+
+    @Test
+    void refusedLocksPublishNoRevocation() {
+        AppUser lastAdmin = user("other-admin", Role.ADMIN);
+        when(users.lockActiveAdmins()).thenReturn(List.of(lastAdmin.getId()));
+
+        assertThatThrownBy(() -> service.lock(actor.getId())).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.lock(lastAdmin.getId())).isInstanceOf(ApiException.class);
+
+        verify(events, never()).publishEvent(any(SessionsRevoked.class));
+    }
+
+    @Test
+    void lockingALockedUserPublishesNoSecondRevocation() {
+        AppUser doctor = user("doc", Role.DOCTOR);
+
+        service.lock(doctor.getId());
+        service.lock(doctor.getId());
+
+        verify(events, times(1)).publishEvent(any(SessionsRevoked.class));
     }
 
     @Test
@@ -289,6 +312,7 @@ class UserAdminServiceTest {
         verify(tokens).revokeAllForUser(doctor.getId(), NOW, RevokedReason.PASSWORD_RESET);
         assertThat(lastAudit().action()).isEqualTo("USER_PASSWORD_RESET");
         assertThat(lastAudit().toString()).doesNotContain(result.temporaryPassword());
+        verify(events).publishEvent(new SessionsRevoked(doctor.getId()));
     }
 
     @Test
@@ -296,5 +320,6 @@ class UserAdminServiceTest {
         assertThatThrownBy(() -> service.resetPassword(actor.getId()))
                 .satisfies(e -> assertProblem(e, HttpStatus.UNPROCESSABLE_CONTENT, "self-reset"));
         verify(tokens, never()).revokeAllForUser(eq(actor.getId()), any(), any());
+        verify(events, never()).publishEvent(any(SessionsRevoked.class));
     }
 }

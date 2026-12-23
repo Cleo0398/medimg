@@ -1,5 +1,7 @@
 package com.medimg.identity.api;
 
+import java.util.List;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,8 +16,10 @@ import com.medimg.shared.security.CurrentUser;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.GroupSequence;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
@@ -33,18 +37,31 @@ class AuthController {
     }
 
     /**
-     * {@code recoveryHash} (SHA-256 in lower-case hex) is stored with the rotation it asks for; {@code recoverySecret}
-     * is the secret behind the hash sent with an earlier request, to recover a successor whose answer was lost: 32
-     * random bytes as unpadded base64url, which is 43 characters. Both are optional, and logout ignores them.
-     * The text of a request holds none of its values, so that a log line cannot leak them.
+     * {@code recoveryHash} (SHA-256 in lower-case hex) is stored with the rotation it asks for.
+     * {@code recoverySecrets} are the secrets behind the hashes of the client's earlier unanswered requests, oldest
+     * first, to recover a successor whose answer was lost: at most 16, each 32 random bytes as unpadded base64url
+     * (43 characters). Both are optional, and logout ignores them. The text of a request holds none of its
+     * values, so that a log line cannot leak them.
      */
+    @GroupSequence({RefreshRequest.class, RefreshRequest.Elements.class})
     record RefreshRequest(@NotBlank @Size(max = 200) String refreshToken,
                           @Pattern(regexp = "[0-9a-f]{64}") String recoveryHash,
-                          @Size(min = 43, max = 64) @Pattern(regexp = "[A-Za-z0-9_-]+") String recoverySecret) {
+                          @Size(max = 16) List<@NotNull(groups = Elements.class)
+                                  @Size(min = 43, max = 64, groups = Elements.class)
+                                  @Pattern(regexp = "[A-Za-z0-9_-]+", groups = Elements.class) String> recoverySecrets) {
+
+        /**
+         * The checks of the list's elements. They run only when everything else, the list's size included, is valid:
+         * a list over the limit is one violation, however long it is, so that an unauthenticated request cannot make
+         * the server build an error for every element.
+         */
+        interface Elements {
+        }
 
         @Override
         public String toString() {
-            return "RefreshRequest[refreshToken=<redacted>, recoveryHash=<redacted>, recoverySecret=<redacted>]";
+            return "RefreshRequest[refreshToken=<redacted>, recoveryHash=<redacted>, "
+                    + "recoverySecrets=<redacted>]";
         }
     }
 
@@ -66,7 +83,8 @@ class AuthController {
 
     @PostMapping("/auth/refresh")
     TokenResponse refresh(@Valid @RequestBody RefreshRequest req) {
-        return auth.refresh(req.refreshToken(), req.recoveryHash(), req.recoverySecret());
+        List<String> secrets = req.recoverySecrets() != null ? req.recoverySecrets() : List.of();
+        return auth.refresh(req.refreshToken(), req.recoveryHash(), secrets);
     }
 
     @PostMapping("/auth/logout")
