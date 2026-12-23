@@ -67,13 +67,22 @@ class OperationsMetricsIT extends IntegrationTest {
     void streamLengthAndBacklogFollowAddReadAndAcknowledge() {
         String stream = "imaging.jobs";
         String group = "ingest-workers";
+        // the group starts after an entry of its own, so entries deleted by other tests cannot leave its lag unknown
+        redis.opsForStream().add(stream, Map.of("primer", UUID.randomUUID().toString()));
         try {
-            redis.opsForStream().createGroup(stream, ReadOffset.latest(), group);
+            redis.opsForStream().destroyGroup(stream, group);
         } catch (RuntimeException e) {
-            // the group exists already (BUSYGROUP)
+            // there was no such group
         }
-        MetricsScrape before = awaitScrape(s -> s.value("medimg_stream_backlog", "stream", stream, "group", group,
-                "state", "pending").isPresent());
+        redis.opsForStream().createGroup(stream, ReadOffset.latest(), group);
+        // an earlier test may have changed the stream within the last refresh interval, and its readings stay cached
+        // for that long: the baseline is a reading that agrees with Redis and has a known backlog
+        MetricsScrape before = awaitScrape(s -> s.valueOrZero("medimg_stream_length", "stream", stream)
+                == redis.opsForStream().size(stream)
+                && s.value("medimg_stream_backlog", "stream", stream, "group", group, "state", "undelivered")
+                        .map(v -> !v.isNaN()).orElse(false)
+                && s.value("medimg_stream_backlog", "stream", stream, "group", group, "state", "pending")
+                        .isPresent());
         double length = before.valueOrZero("medimg_stream_length", "stream", stream);
         double undelivered = before.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state",
                 "undelivered");
@@ -81,32 +90,28 @@ class OperationsMetricsIT extends IntegrationTest {
                 "pending");
 
         RecordId id = redis.opsForStream().add(stream, Map.of("probe", UUID.randomUUID().toString()));
-        try {
-            // other tests may publish to the stream meanwhile; every new entry is undelivered, so the two move together
-            MetricsScrape added = awaitScrape(s -> s.valueOrZero("medimg_stream_length", "stream", stream) > length);
-            assertThat(added.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state",
-                    "undelivered") - undelivered)
-                    .isEqualTo(added.valueOrZero("medimg_stream_length", "stream", stream) - length);
+        // other tests may publish to the stream meanwhile; every new entry is undelivered, so the two move together
+        MetricsScrape added = awaitScrape(s -> s.valueOrZero("medimg_stream_length", "stream", stream) > length);
+        assertThat(added.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state",
+                "undelivered") - undelivered)
+                .isEqualTo(added.valueOrZero("medimg_stream_length", "stream", stream) - length);
 
-            redis.opsForStream().read(Consumer.from(group, "it-metrics-reader"), StreamReadOptions.empty().count(1000),
-                    StreamOffset.create(stream, ReadOffset.lastConsumed()));
-            MetricsScrape read = awaitScrape(s -> s.valueOrZero("medimg_stream_backlog", "stream", stream, "group",
-                    group, "state", "pending") > pending);
-            // the read took everything that was there, so only entries added since can still be undelivered
-            assertThat(read.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state",
-                    "undelivered")).isLessThanOrEqualTo(read.valueOrZero("medimg_stream_length", "stream", stream)
-                            - added.valueOrZero("medimg_stream_length", "stream", stream));
-            double pendingAfterRead = read.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group,
-                    "state", "pending");
+        redis.opsForStream().read(Consumer.from(group, "it-metrics-reader"), StreamReadOptions.empty().count(1000),
+                StreamOffset.create(stream, ReadOffset.lastConsumed()));
+        MetricsScrape read = awaitScrape(s -> s.valueOrZero("medimg_stream_backlog", "stream", stream, "group",
+                group, "state", "pending") > pending);
+        // the read took everything that was there, so only entries added since can still be undelivered
+        assertThat(read.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state",
+                "undelivered")).isLessThanOrEqualTo(read.valueOrZero("medimg_stream_length", "stream", stream)
+                        - added.valueOrZero("medimg_stream_length", "stream", stream));
+        double pendingAfterRead = read.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group,
+                "state", "pending");
 
-            redis.opsForStream().acknowledge(stream, group, id);
-            MetricsScrape acknowledged = awaitScrape(s -> s.valueOrZero("medimg_stream_backlog", "stream", stream,
-                    "group", group, "state", "pending") < pendingAfterRead);
-            assertThat(acknowledged.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state",
-                    "pending")).isEqualTo(pendingAfterRead - 1);
-        } finally {
-            redis.opsForStream().delete(stream, id);
-        }
+        redis.opsForStream().acknowledge(stream, group, id);
+        MetricsScrape acknowledged = awaitScrape(s -> s.valueOrZero("medimg_stream_backlog", "stream", stream,
+                "group", group, "state", "pending") < pendingAfterRead);
+        assertThat(acknowledged.valueOrZero("medimg_stream_backlog", "stream", stream, "group", group, "state",
+                "pending")).isEqualTo(pendingAfterRead - 1);
     }
 
     @Test
@@ -193,8 +198,7 @@ class OperationsMetricsIT extends IntegrationTest {
             StatementCounter.stop();
         }
 
-        long pausedReads = StatementCounter.statements().stream().filter(s -> s.contains("lower(queue)"))
-                .count();
+        long pausedReads = StatementCounter.executedSql().stream().filter(s -> s.contains("lower(queue)")).count();
         assertThat(pausedReads).isEqualTo(1);
     }
 
