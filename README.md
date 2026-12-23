@@ -281,6 +281,32 @@ Pushes to `dev` and `main` run every job, including the real-model tests. The en
 the stack and runs the end-to-end suite (about 7 minutes) whenever the backend, the frontend, the workers or `deploy/`
 change; on failure it keeps the Playwright traces and the logs of every service.
 
+## Images and platforms
+
+| Image | Dockerfile | Platforms built in CI |
+| --- | --- | --- |
+| `core-service` | `backend/core-service/Dockerfile` | `linux/amd64`, `linux/arm64` |
+| `web` (Nginx and the static app) | `frontend/Dockerfile` | `linux/amd64`, `linux/arm64` |
+
+The `ai-worker` image is still built for `linux/amd64` only.
+
+CI builds `core-service` and `web` for both platforms whenever `backend/core-service`, `frontend`, `deploy` or the workflow file change, and on every push to `dev` and `main`. The `linux/arm64` build runs on a native arm64 runner, so nothing is emulated. It uses a plain `docker build` with no cache, so its layers cannot push the `linux/amd64` layers out of the Actions cache.
+
+On the arm64 runner CI then starts the stack from `deploy/docker-compose.yml` with those images and checks that:
+
+- every container runs an arm64 image;
+- core-service reports `UP` on `/actuator/health/readiness`;
+- the applied Flyway versions equal the `V*__*.sql` files;
+- `nginx -t` passes, `/healthz` answers 200 and the index page is served.
+
+Each build also records the content of its image: the jars of `core-service` and the files of `web`, each with its SHA-256. The `image-report` job fails unless both platforms hold the same jars and the same files, and unless every image job passed. On pushes to `dev` and `main` and on a manual run it also fails when an image job was skipped, so the arm64 proof cannot disappear unnoticed. Its table lists build time, size and `uname -m` per image and platform.
+
+The `repo-config` job checks that every base and compose image (`postgres`, `redis`, `seaweedfs`, `eclipse-temurin`, `node`, `nginx-unprivileged`, `python` and the Dockerfile syntax image) is published for both platforms at the tag in use.
+
+To run the image builds without a code change, open Actions, choose CI, select Run workflow and set `run` to `arm64-images`. The default, `input-check-refit`, runs the input-check refit as before.
+
+To build an image for arm64 by hand: `docker buildx build --platform linux/arm64 --load -t medimg-core-service:arm64 backend/core-service`. On an amd64 machine this runs under emulation and is slow. Local `docker compose` is unchanged and builds for your own platform.
+
 ## Performance
 
 Measured on PostgreSQL 17 (Docker, 768 MB, warm cache) seeded with a busy year: 200 000 cases, 250 000 AI jobs,
