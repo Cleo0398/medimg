@@ -25,6 +25,7 @@ import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.stream.MapRecord;
@@ -99,10 +100,16 @@ public abstract class IntegrationTest {
         r.add("app.outbox.poll-interval", () -> "200ms");
         r.add("app.outbox.publish-backoff", () -> "200ms");
         r.add("app.outbox.max-publish-backoff", () -> "1s");
+        // a free management port, so that several test JVMs on one machine do not clash on 8081
+        r.add("management.server.port", () -> "0");
+        r.add("app.metrics.gauge-refresh", () -> "1s");
     }
 
     @LocalServerPort
     protected int port;
+
+    @LocalManagementPort
+    protected int managementPort;
 
     @Autowired
     protected ObjectMapper json;
@@ -150,6 +157,23 @@ public abstract class IntegrationTest {
     }
 
     protected record Response(int status, JsonNode body) {
+    }
+
+    /** The Prometheus text of the management port (the address is loopback; `localhost` may resolve to IPv6). */
+    protected MetricsScrape scrape() {
+        return MetricsScrape.parse(managementGet("/actuator/prometheus").body());
+    }
+
+    protected HttpResponse<String> managementGet(String path) {
+        try {
+            return raw.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + managementPort + path)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw new IllegalStateException("management request failed: " + path, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted", e);
+        }
     }
 
     protected Response call(String method, String path, String token, Object body, Map<String, String> headers) {

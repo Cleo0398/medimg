@@ -52,14 +52,29 @@ server:
     include-message: never
 
 management:
+  # Health, info and the Prometheus metrics are served on their own port. It is not published by compose: only the
+  # container itself reaches it, so keep the address on loopback. The readiness and liveness probes are also served
+  # on the application port, which is where the container health check and the web proxy look.
+  server:
+    port: ${MANAGEMENT_PORT:8081}
+    address: ${MANAGEMENT_ADDRESS:127.0.0.1}
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
+      discovery:
+        enabled: false
   endpoint:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          include: readinessState
+          additional-path: "server:/actuator/health/readiness"
+        liveness:
+          include: livenessState
+          additional-path: "server:/actuator/health/liveness"
 
 springdoc:
   swagger-ui:
@@ -71,6 +86,9 @@ app:
   # Days (of the dashboard, of date-only bounds of audit queries, and "today" in the browser through GET /settings)
   # begin and end at midnight in this time zone.
   zone: ${APP_ZONE:Asia/Ho_Chi_Minh}
+  metrics:
+    # How long the queue, stream and worker gauges reuse one reading before they read again.
+    gauge-refresh: ${METRICS_GAUGE_REFRESH:10s}
   security:
     jwt:
       issuer: medimg-core
