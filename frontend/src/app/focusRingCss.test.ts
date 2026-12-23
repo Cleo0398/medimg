@@ -121,6 +121,57 @@ describe('focus rings on light surfaces', () => {
   });
 });
 
+describe('slider handles on the viewer', () => {
+  const SELECTOR = ":root[data-input='keyboard'] .ant-slider-handle:focus-visible" + VIEWER_ONLY;
+  const HANDLE_PROPERTY = '--ant-slider-handle-active';
+
+  it('recolours the ring and halo of a handle the keyboard focuses, by antd properties only', () => {
+    const found = rules.filter((r) => r.selector === SELECTOR);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.declarations).toEqual([
+      '--ant-slider-handle-active-color: var(--teal-300)',
+      '--ant-slider-handle-active-outline-color: rgba(92, 200, 207, 0.2)',
+    ]);
+    // Nothing else sets them, so hover, press and drag keep antd's colour.
+    const setting = rules.filter((r) => r.declarations.some((d) => d.startsWith(HANDLE_PROPERTY)));
+    expect(setting.map((r) => r.selector)).toEqual([SELECTOR]);
+  });
+
+  it('asks for keyboard focus only: no bare focus, hover or press, and nothing important', () => {
+    const selector = rules.find((r) => r.selector === SELECTOR)?.selector ?? '';
+    expect(selector).toContain(':focus-visible');
+    expect(selector).not.toMatch(/:focus(?!-visible)/);
+    expect(selector).not.toContain(':hover');
+    expect(selector).not.toContain(':active');
+    expect(rules.find((r) => r.selector === SELECTOR)?.declarations.join(';')).not.toContain(
+      '!important',
+    );
+  });
+
+  it('reads the input attribute in no other rule', () => {
+    expect(rules.filter((r) => r.selector.includes('data-input')).map((r) => r.selector)).toEqual([
+      SELECTOR,
+    ]);
+  });
+
+  it('keeps at least 5.5:1 (5.54 at the lowest) on every surface a handle ring meets', () => {
+    const teal = /--teal-300:\s*(#[0-9a-f]{6})/i.exec(css)?.[1];
+    const surfaces = [
+      '#0d1620', // toolbar, panels, header
+      '#142231', // dialogs, popups, the handle's own fill
+      '#171f29', // table header tint
+      '#05080b', // viewer page
+      '#123336', // track
+      '#114347', // track under the pointer
+      '#202932', // rail
+      '#2a3a48', // field border at rest
+    ];
+    for (const surface of surfaces) {
+      expect(contrastRatio(teal ?? '', surface), surface).toBeGreaterThanOrEqual(5.5);
+    }
+  });
+});
+
 describe('focus rings on the viewer', () => {
   it.each([
     ['the focused control and what is inside it', EVERYTHING],

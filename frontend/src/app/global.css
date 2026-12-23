@@ -329,6 +329,15 @@ body {
   outline-offset: -2px;
 }
 
+/* A slider handle the keyboard focuses shows its ring and halo in the viewer's ring colour. antd
+   draws both, at its own sizes, from these two properties. The slider also focuses a handle from
+   script after a tap or a press on its rail, which the browser can count as keyboard focus, so the
+   rule also asks that the last input was a key. Hover, press and drag keep antd's colour. */
+:root[data-input='keyboard'] .ant-slider-handle:focus-visible:is(.viewer-theme, .viewer-theme *) {
+  --ant-slider-handle-active-color: var(--teal-300);
+  --ant-slider-handle-active-outline-color: rgba(92, 200, 207, 0.2);
+}
+
 /* The root loses its open class as soon as the menu closes, so a mask that is still fading out
    never takes a tap meant for the page or covers the question that may open next. */
 .app-nav-drawer:not(.ant-drawer-open) .ant-drawer-mask {
