@@ -22,7 +22,7 @@ import {
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { Dayjs } from 'dayjs';
-import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { dashboardApi } from '@/api/endpoints';
@@ -133,6 +133,12 @@ export default function DashboardPage() {
   const { today: appToday, ready } = useAppToday();
   const period = periodFromParams(params, appToday);
   const { range } = period;
+  // The picker puts an open calendar back on its value's months whenever the value is a new
+  // object, so the value stays the same object until the range's dates change.
+  const pickerValue = useMemo<[Dayjs | null, Dayjs | null]>(
+    () => [parseDay(range.from), parseDay(range.to)],
+    [range.from, range.to],
+  );
   // "Custom" stays selected while the user picks the dates, before the address changes.
   const [customOpen, setCustomOpen] = useState(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
@@ -213,7 +219,7 @@ export default function DashboardPage() {
             <DatePicker.RangePicker
               aria-label={t('dashboard.range.picker')}
               allowClear={false}
-              value={[parseDay(range.from), parseDay(range.to)]}
+              value={pickerValue}
               format="DD/MM/YYYY"
               disabledDate={(current, info) => {
                 if (current.isAfter(today)) return true;
