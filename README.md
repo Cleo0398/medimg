@@ -288,7 +288,7 @@ change; on failure it keeps the Playwright traces and the logs of every service.
 | `core-service` | `backend/core-service/Dockerfile` | `linux/amd64`, `linux/arm64` |
 | `web` (Nginx and the static app) | `frontend/Dockerfile` | `linux/amd64`, `linux/arm64` |
 
-The `ai-worker` image is still built for `linux/amd64` only.
+The `ai-worker` image is built for `linux/amd64` only.
 
 CI builds `core-service` and `web` for both platforms whenever `backend/core-service`, `frontend`, `deploy` or the workflow file change, and on every push to `dev` and `main`. The `linux/arm64` build runs on a native arm64 runner, so nothing is emulated. It uses a plain `docker build` with no cache, so its layers cannot push the `linux/amd64` layers out of the Actions cache.
 
