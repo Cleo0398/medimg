@@ -231,8 +231,8 @@ body {
 /* Keyboard focus rings on light surfaces: the app's teal at 2 px, which keeps 3:1 on every light
    surface and next to the filled buttons. Only the colour and width of a ring that is drawn
    change; nothing gains an outline it did not have. antd's focus selectors are as specific as
-   five classes, so these two declarations carry `!important`. The dark side menu, the phone menu
-   and the viewer keep their own rings. */
+   five classes, so these two declarations carry `!important`. The dark side menu and the phone
+   menu keep their own rings, and the viewer's are set below. */
 :is(:focus-visible, :focus-visible *):not(
   .viewer-theme,
   .viewer-theme *,
@@ -277,6 +277,39 @@ body {
     .app-nav-drawer *
   ) {
   outline-offset: 2px;
+}
+
+/* Keyboard focus rings on the viewer: the light teal at 2 px, the viewer's own ring colour, which
+   keeps 3:1 on its panels, page, dialogs and tags. As on light surfaces, only the colour and
+   width of a ring that is drawn change, and they carry `!important` for the same reason. */
+:is(:focus-visible, :focus-visible *):is(.viewer-theme, .viewer-theme *) {
+  outline-color: var(--teal-300) !important;
+  outline-width: 2px !important;
+}
+
+:is(
+    .ant-checkbox,
+    .ant-radio,
+    .ant-radio-button-wrapper,
+    .ant-tabs-tab,
+    .ant-segmented-item,
+    .ant-pagination-jump-prev,
+    .ant-pagination-jump-next
+  ):has(:focus-visible):is(.viewer-theme, .viewer-theme *) {
+  outline-color: var(--teal-300) !important;
+  outline-width: 2px !important;
+}
+
+/* On a filled button the ring stands 2 px off, so the panel shows between the fill and the
+   ring. */
+.ant-btn.ant-btn-variant-solid:not(:disabled):focus-visible:is(.viewer-theme, .viewer-theme *) {
+  outline-offset: 2px;
+}
+
+/* The AI panel scrolls and would cut a ring drawn outside its tab panel, so that ring is drawn
+   just inside the panel. */
+.viewer-page__ai .ant-tabs .ant-tabs-content:focus-visible {
+  outline-offset: -2px;
 }
 
 /* The root loses its open class as soon as the menu closes, so a mask that is still fading out
