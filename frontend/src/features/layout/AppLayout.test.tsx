@@ -153,6 +153,17 @@ describe('AppLayout', () => {
     expect(account.closest('.app-header__actions')).toBeInTheDocument();
   });
 
+  it('publishes the header height on the document while the layout is shown', () => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    const root = document.documentElement;
+    const { unmount } = renderWithProviders(<AppLayout />, { route: '/cases' });
+    // jsdom has no layout, so the measured height is 0.
+    expect(root.style.getPropertyValue('--header-h')).toBe('0px');
+
+    unmount();
+    expect(root.style.getPropertyValue('--header-h')).toBe('');
+  });
+
   it('shows every section to a doctor, with the dashboard first', () => {
     useAuthStore.getState().setSession(tokens('acc', 'ref'));
     renderWithProviders(<AppLayout />, { route: '/cases' });

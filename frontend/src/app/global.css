@@ -1,5 +1,6 @@
 :root {
   --banner-h: 30px;
+  --header-h: 0px;
   --navy-900: #071a26;
   --navy-800: #0b2333;
   --teal-500: #0e7c86;
@@ -21,6 +22,12 @@ body,
 #root {
   height: 100%;
   margin: 0;
+}
+
+/* A control focused by keyboard scrolls into view below the fixed banner and the sticky header.
+   The header's height is measured (it wraps on a phone); the 8 px keep its focus ring clear. */
+html {
+  scroll-padding-top: calc(var(--banner-h) + var(--header-h) + 8px);
 }
 
 body {
@@ -662,12 +669,12 @@ body {
 
 .about-page__body h2 {
   margin: 32px 0 12px;
-  scroll-margin-top: calc(var(--banner-h) + 16px);
+  scroll-margin-top: 8px;
 }
 
 .about-page__body h3 {
   margin: 0 0 8px;
-  scroll-margin-top: calc(var(--banner-h) + 16px);
+  scroll-margin-top: 8px;
 }
 
 .about-page__body :is(h2, h3):focus {

@@ -34,6 +34,7 @@ import { NavDrawer } from './NavDrawer';
 import { Brand, NavMenu } from './NavMenu';
 import { UnsavedDialog } from './UnsavedDialog';
 import { LeaveGuardContext } from '@/features/auth/leaveGuard';
+import { useHeaderHeight } from './useHeaderHeight';
 import { useLeaving } from './useLeaving';
 import { NARROW_SCREEN, useNavEntries } from './useNavEntries';
 import { useWorkspaceStore } from './workspaceStore';
@@ -69,6 +70,7 @@ export default function AppLayout() {
   }
   const menuOpen = narrow && menuOpenAt === location.key;
   const menuButton = useRef<HTMLButtonElement>(null);
+  const headerRef = useHeaderHeight();
   const wasOpen = useRef(false);
   // Whatever closes the menu, focus goes back to its button; it is gone when the window widened.
   useEffect(() => {
@@ -152,7 +154,7 @@ export default function AppLayout() {
         <ConfigProvider theme={isViewer ? viewerTheme : NO_OVERRIDE}>
           <AntApp component={false}>
             <Layout className={isViewer ? 'app-main app-main--viewer' : 'app-main'}>
-              <Layout.Header className="app-header">
+              <Layout.Header ref={headerRef} className="app-header">
                 {narrow && hasEntries && (
                   <Button
                     ref={menuButton}
