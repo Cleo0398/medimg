@@ -2,6 +2,7 @@ package com.medimg.imaging.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,11 +30,12 @@ class StaleUploadSweeperTest {
 
     private final UploadSessionRepository uploads = mock(UploadSessionRepository.class);
     private final IngestDispatcher dispatcher = mock(IngestDispatcher.class);
+    private final IngestMeters meters = mock(IngestMeters.class);
     private final WorkerControl control = mock(WorkerControl.class);
     private final ImagingProperties props = new ImagingProperties(50_000_000, 256, Duration.ofMinutes(10),
             new ImagingProperties.Volume(500_000_000, Duration.ofMinutes(30), 3, List.of(Duration.ofSeconds(30))),
             null);
-    private final StaleUploadSweeper sweeper = new StaleUploadSweeper(uploads, dispatcher, mock(RawUploads.class),
+    private final StaleUploadSweeper sweeper = new StaleUploadSweeper(uploads, dispatcher, meters, mock(RawUploads.class),
             props, Clock.fixed(NOW, ZoneOffset.UTC), control);
 
     @Test
@@ -60,6 +62,28 @@ class StaleUploadSweeperTest {
         assertThat(sweeper.failStaleUploads()).isEqualTo(1);
         verify(upload).markFailed(any(), any());
         verify(dispatcher).discardPending(upload.getId());
+    }
+
+    @Test
+    void theEndIsCountedBeforeTheDispatchMessageIsDiscarded() {
+        UploadSession upload = upload(true, UploadSession.Status.PROCESSING, Duration.ofMinutes(40));
+        pauseState(false, null);
+
+        sweeper.failStaleUploads();
+
+        var order = inOrder(meters, dispatcher);
+        order.verify(meters).ended(upload);
+        order.verify(dispatcher).discardPending(upload.getId());
+    }
+
+    @Test
+    void anImageProcessedInMemoryIsNotCounted() {
+        upload(false, UploadSession.Status.UPLOADED, Duration.ofMinutes(15));
+        pauseState(true, null);
+
+        sweeper.failStaleUploads();
+
+        verify(meters, never()).ended(any());
     }
 
     @Test

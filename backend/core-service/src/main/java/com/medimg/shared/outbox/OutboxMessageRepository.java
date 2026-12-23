@@ -27,6 +27,9 @@ interface OutboxMessageRepository extends JpaRepository<OutboxMessage, Long> {
     @Query("delete from OutboxMessage m where m.type = :type and m.aggregateId = :aggregateId and m.publishedAt is null")
     int deletePending(String type, UUID aggregateId);
 
+    @Query("select min(m.createdAt) from OutboxMessage m where m.type = :type and m.aggregateId = :aggregateId")
+    Instant firstCreatedAt(String type, UUID aggregateId);
+
     @Modifying
     @Query("delete from OutboxMessage m where m.publishedAt < :before")
     int deletePublishedBefore(Instant before);

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -58,13 +59,14 @@ class IngestResultHandlerTest {
     private final StudyRepository studies = mock(StudyRepository.class);
     private final SeriesRepository series = mock(SeriesRepository.class);
     private final IngestDispatcher dispatcher = mock(IngestDispatcher.class);
+    private final IngestMeters meters = mock(IngestMeters.class);
     private final PatientService patients = mock(PatientService.class);
     private final RawUploads rawUploads = mock(RawUploads.class);
     private final ObjectStoragePort storage = mock(ObjectStoragePort.class);
     private final ImagingProperties props = new ImagingProperties(50_000_000, 256, Duration.ofMinutes(10),
             new ImagingProperties.Volume(500_000_000, Duration.ofMinutes(30), 3,
                     List.of(Duration.ofSeconds(30), Duration.ofMinutes(2))), null);
-    private final IngestResultHandler handler = new IngestResultHandler(uploads, studies, series, dispatcher, patients,
+    private final IngestResultHandler handler = new IngestResultHandler(uploads, studies, series, dispatcher, meters, patients,
             rawUploads, storage, props, JsonMapper.builder().build(), Clock.fixed(NOW, ZoneOffset.UTC));
 
     private final UploadSession upload = new UploadSession(UUID.randomUUID(), "CT", "ABDOMEN", UUID.randomUUID(),
@@ -285,6 +287,43 @@ class IngestResultHandlerTest {
         assertThat(upload.getStatus()).isEqualTo(Status.FAILED);
         assertThat(upload.getError()).isEqualTo("attempt is not an integer");
         verify(dispatcher).discardPending(upload.getId());
+    }
+
+    @Test
+    void theEndIsCountedBeforeTheDispatchMessageOfARejectedJobIsDropped() {
+        handler.handle(result(0, Type.FAILED, null, "attempt is not an integer", false));
+
+        var order = inOrder(meters, dispatcher);
+        order.verify(meters).ended(upload);
+        order.verify(dispatcher).discardPending(upload.getId());
+    }
+
+    @Test
+    void anUploadThatIsDoneIsCountedOnceEvenWhenDoneArrivesTwice() {
+        handler.handle(result(1, Type.STARTED, null, null, false));
+        verify(meters, never()).ended(any());
+
+        handler.handle(result(1, Type.DONE, payload(upload.outputPrefix(), "\"ct\""), null, false));
+        handler.handle(result(1, Type.DONE, payload(upload.outputPrefix(), "\"ct\""), null, false));
+
+        verify(meters, times(1)).ended(upload);
+    }
+
+    @Test
+    void aFailureThatIsRetriedIsNotCountedButTheFinalOneIs() {
+        handler.handle(result(1, Type.FAILED, null, "S3 timeout", true));
+        verify(meters, never()).ended(any());
+
+        handler.handle(result(2, Type.FAILED, null, "bad data", false));
+
+        verify(meters, times(1)).ended(upload);
+    }
+
+    @Test
+    void aStaleMessageIsNotCounted() {
+        handler.handle(result(2, Type.FAILED, null, "late", false));
+
+        verify(meters, never()).ended(any());
     }
 
     @Test

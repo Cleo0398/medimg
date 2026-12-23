@@ -36,6 +36,7 @@ class JobWatchdog {
     private final AiModelRepository models;
     private final JobOutbox outbox;
     private final ResultHandler results;
+    private final AiJobMeters meters;
     private final PredictionProperties props;
     private final TransactionTemplate tx;
     private final ApplicationEventPublisher events;
@@ -44,12 +45,13 @@ class JobWatchdog {
     private final JobQueuePort queue;
 
     JobWatchdog(PredictionJobRepository jobs, AiModelRepository models, JobOutbox outbox, ResultHandler results,
-                PredictionProperties props, TransactionTemplate tx, ApplicationEventPublisher events, Clock clock, WorkerControl control,
+                AiJobMeters meters, PredictionProperties props, TransactionTemplate tx, ApplicationEventPublisher events, Clock clock, WorkerControl control,
                 JobQueuePort queue) {
         this.jobs = jobs;
         this.models = models;
         this.outbox = outbox;
         this.results = results;
+        this.meters = meters;
         this.props = props;
         this.tx = tx;
         this.events = events;
@@ -94,9 +96,11 @@ class JobWatchdog {
                 .filter(j -> j.getStatus() == JobStatus.QUEUED && j.getAttempt() == attempt)
                 .ifPresent(j -> {
                     int minutes = (int) props.queuedTimeout().toMinutes();
+                    AiJobMeters.Snapshot before = meters.snapshot(j);
                     j.fail(held ? JobFailureReason.notEnoughMemory(minutes)
                             : "No AI worker picked up the job within " + minutes + " min", false, props.maxAttempts(), now);
                     outbox.discardPending(j.getId());
+                    meters.changed(j, before);
                     events.publishEvent(new PredictionChanged(j.getId(), j.getStatus().name(), j.getProgress()));
                     failed[0] = true;
                 }));

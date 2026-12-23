@@ -47,6 +47,7 @@ public class IngestResultHandler {
     private final StudyRepository studies;
     private final SeriesRepository series;
     private final IngestDispatcher dispatcher;
+    private final IngestMeters meters;
     private final PatientService patients;
     private final RawUploads rawUploads;
     private final ObjectStoragePort storage;
@@ -55,12 +56,13 @@ public class IngestResultHandler {
     private final Clock clock;
 
     IngestResultHandler(UploadSessionRepository uploads, StudyRepository studies, SeriesRepository series,
-                        IngestDispatcher dispatcher, PatientService patients, RawUploads rawUploads,
+                        IngestDispatcher dispatcher, IngestMeters meters, PatientService patients, RawUploads rawUploads,
                         ObjectStoragePort storage, ImagingProperties props, ObjectMapper json, Clock clock) {
         this.uploads = uploads;
         this.studies = studies;
         this.series = series;
         this.dispatcher = dispatcher;
+        this.meters = meters;
         this.patients = patients;
         this.rawUploads = rawUploads;
         this.storage = storage;
@@ -76,11 +78,21 @@ public class IngestResultHandler {
             log.warn("Ingest result for unknown upload {} ignored", r.uploadId());
             return;
         }
+        boolean wasOpen = !upload.isTerminal();
+        apply(upload, r);
+        if (wasOpen && upload.isTerminal()) {
+            meters.ended(upload); // reads the dispatch message, so before it is dropped
+        }
+        if (wasOpen && isRejectedJobMessage(r)) {
+            dispatcher.discardPending(upload.getId());
+        }
+    }
+
+    private void apply(UploadSession upload, IngestResult r) {
         Instant now = clock.instant();
         if (isRejectedJobMessage(r)) {
             if (!upload.isTerminal()) {
                 fail(upload, r.error(), acceptedReason(r), sentReason(r), false, now);
-                dispatcher.discardPending(upload.getId());
             }
             return;
         }

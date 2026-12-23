@@ -40,15 +40,17 @@ public class StaleUploadSweeper {
 
     private final UploadSessionRepository uploads;
     private final IngestDispatcher dispatcher;
+    private final IngestMeters meters;
     private final RawUploads rawUploads;
     private final ImagingProperties props;
     private final Clock clock;
     private final WorkerControl control;
 
-    StaleUploadSweeper(UploadSessionRepository uploads, IngestDispatcher dispatcher, RawUploads rawUploads,
-                       ImagingProperties props, Clock clock, WorkerControl control) {
+    StaleUploadSweeper(UploadSessionRepository uploads, IngestDispatcher dispatcher, IngestMeters meters,
+                       RawUploads rawUploads, ImagingProperties props, Clock clock, WorkerControl control) {
         this.uploads = uploads;
         this.dispatcher = dispatcher;
+        this.meters = meters;
         this.rawUploads = rawUploads;
         this.props = props;
         this.clock = clock;
@@ -78,6 +80,7 @@ public class StaleUploadSweeper {
             log.warn("Upload {} was {} for more than {}; marking it FAILED", upload.getId(), upload.getStatus(), timeout);
             if (upload.isIngested()) {
                 upload.markFailed("Processing did not finish, please upload the file again", now);
+                meters.ended(upload); // reads the dispatch message, so before it is dropped
                 dispatcher.discardPending(upload.getId());
             } else {
                 upload.markFailed("Processing did not finish, please upload the image again", now);

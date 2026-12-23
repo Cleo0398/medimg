@@ -75,6 +75,7 @@ public class PredictionService {
     private final AiModelRepository models;
     private final StudyService studies;
     private final JobOutbox outbox;
+    private final AiJobMeters meters;
     private final JobQueuePort queue;
     private final ObjectStoragePort storage;
     private final ObjectMapper json;
@@ -86,8 +87,8 @@ public class PredictionService {
 
     PredictionService(PredictionJobRepository jobs, PredictionResultRepository results, FindingRepository findings,
                       FindingMapper findingMapper, AiModelRepository models, StudyService studies, JobOutbox outbox,
-                      JobQueuePort queue, ObjectStoragePort storage, ObjectMapper json, ApplicationEventPublisher events,
-                      TransactionTemplate tx, Clock clock, PredictionProperties props,
+                      AiJobMeters meters, JobQueuePort queue, ObjectStoragePort storage, ObjectMapper json,
+                      ApplicationEventPublisher events, TransactionTemplate tx, Clock clock, PredictionProperties props,
                       InputCheckReader inputChecks) {
         this.jobs = jobs;
         this.results = results;
@@ -96,6 +97,7 @@ public class PredictionService {
         this.models = models;
         this.studies = studies;
         this.outbox = outbox;
+        this.meters = meters;
         this.queue = queue;
         this.storage = storage;
         this.json = json;
@@ -260,11 +262,13 @@ public class PredictionService {
     @Audited(action = "PREDICTION_CANCEL", resource = "PREDICTION")
     public PredictionDto cancel(UUID jobId) {
         PredictionJob job = require(jobId);
+        AiJobMeters.Snapshot before = meters.snapshot(job);
         try {
             job.cancel(clock.instant());
         } catch (IllegalStateException e) {
             throw ApiException.conflict(e.getMessage());
         }
+        meters.changed(job, before);
         outbox.discardPending(jobId);
         markCancelledAfterCommit(jobId, job.getAttempt());
         events.publishEvent(new PredictionChanged(job.getId(), job.getStatus().name(), job.getProgress()));

@@ -6,11 +6,15 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
 import java.util.List;
 
 import com.medimg.shared.messaging.StreamPublisher;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.CompositeArchRule;
+
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Metrics;
 
 /**
  * Modular-monolith rules: modules use each other only through their application layer, the shared kernel depends
@@ -79,6 +83,13 @@ class ModuleBoundariesTest {
                     .should().dependOnClassesThat().resideInAPackage("com.medimg." + r + "..")
                     .as("no module depends on read model '" + r + "'"))
             .map(ArchRule.class::cast).toList());
+
+    /** Meters are defined in one place, so their names and label keys stay within what is documented and checked. */
+    @ArchTest
+    static final ArchRule onlySharedMetricsRegistersMeters = noClasses()
+            .that().resideOutsideOfPackage("com.medimg.shared.metrics..")
+            .should().dependOnClassesThat(JavaClass.Predicates.assignableTo(MeterRegistry.class)
+                    .or(JavaClass.Predicates.equivalentTo(Metrics.class)));
 
     @ArchTest
     static final ArchRule noCyclesBetweenModules = slices().matching("com.medimg.(*)..").should().beFreeOfCycles();

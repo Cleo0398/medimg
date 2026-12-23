@@ -71,7 +71,7 @@ class PredictionServiceTest {
     private final JobQueuePort queue = mock(JobQueuePort.class);
     private final PredictionResultRepository results = mock(PredictionResultRepository.class);
     private final PredictionService service = new PredictionService(jobs, results,
-            mock(FindingRepository.class), mock(FindingMapper.class), models, studies, outbox, queue,
+            mock(FindingRepository.class), mock(FindingMapper.class), models, studies, outbox, mock(AiJobMeters.class), queue,
             mock(ObjectStoragePort.class), JsonMapper.builder().build(), mock(ApplicationEventPublisher.class),
             new TransactionTemplate(mock(PlatformTransactionManager.class)), Clock.fixed(NOW, ZoneOffset.UTC),
             new PredictionProperties(3, List.of(Duration.ofSeconds(30)), Duration.ofMinutes(2), Duration.ofMinutes(20),

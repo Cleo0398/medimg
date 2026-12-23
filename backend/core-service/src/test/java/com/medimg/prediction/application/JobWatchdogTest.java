@@ -45,7 +45,7 @@ class JobWatchdogTest {
             Duration.ofMinutes(30));
     private final WorkerControl control = mock(WorkerControl.class);
     private final JobQueuePort queue = mock(JobQueuePort.class);
-    private final JobWatchdog watchdog = new JobWatchdog(jobs, models, outbox, results, props,
+    private final JobWatchdog watchdog = new JobWatchdog(jobs, models, outbox, results, mock(AiJobMeters.class), props,
             new TransactionTemplate(mock(PlatformTransactionManager.class)), mock(ApplicationEventPublisher.class),
             Clock.fixed(NOW, ZoneOffset.UTC), control, queue);
 
