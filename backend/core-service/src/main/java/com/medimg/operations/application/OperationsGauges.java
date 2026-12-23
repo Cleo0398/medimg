@@ -35,8 +35,7 @@ public class OperationsGauges {
 
     private static final Logger log = LoggerFactory.getLogger(OperationsGauges.class);
 
-    static final List<String> STREAMS = List.of("ai.jobs.cpu", "ai.jobs.gpu", "imaging.jobs", "ai.results",
-            "imaging.results", "ai.results.dlq", "imaging.results.dlq");
+    static final List<String> STREAMS = MedimgMeters.STREAMS;
 
     /** The consumer group of each stream that has one; only these appear as backlog series. */
     static final Map<String, String> GROUPS = Map.of("ai.jobs.cpu", "ai-workers", "ai.jobs.gpu", "ai-workers",

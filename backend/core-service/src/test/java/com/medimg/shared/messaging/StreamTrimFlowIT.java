@@ -16,6 +16,7 @@ import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
 
+import com.medimg.shared.metrics.MedimgMeters;
 import com.medimg.support.IntegrationTest;
 import com.medimg.support.MetricsScrape;
 
@@ -39,6 +40,9 @@ class StreamTrimFlowIT extends IntegrationTest {
     @Autowired
     Clock clock;
 
+    @Autowired
+    MedimgMeters meters;
+
     private StreamTrimmer trimmer(StreamAccess streams, RetainedStream.Kind kind, String onlyStream) {
         StreamRetentionProperties small = new StreamRetentionProperties(
                 new StreamRetentionProperties.Trim(true, Duration.ofSeconds(60), props.trim().orphanAfter()),
@@ -46,7 +50,7 @@ class StreamTrimFlowIT extends IntegrationTest {
                 props.deadLetter());
         RetainedStreams selected = () -> declared.stream().flatMap(d -> d.streams().stream())
                 .filter(s -> s.kind() == kind && (onlyStream == null || s.name().equals(onlyStream))).toList();
-        return new StreamTrimmer(streams, List.of(selected), small, clock);
+        return new StreamTrimmer(streams, List.of(selected), small, clock, meters);
     }
 
     private long length(String stream) {

@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import com.medimg.shared.messaging.StreamAccess.Consumer;
 import com.medimg.shared.messaging.StreamAccess.Group;
 import com.medimg.shared.messaging.TrimFloor.GroupState;
+import com.medimg.shared.metrics.MedimgMeters;
 
 /**
  * Removes entries nobody needs from the Redis streams, so that they stop growing without end. The rules:
@@ -42,14 +43,17 @@ public class StreamTrimmer {
     private final List<RetainedStream> streams;
     private final StreamRetentionProperties props;
     private final Clock clock;
+    private final MedimgMeters meters;
     /** Per stream, group and consumer: the first pass at which the heartbeat key was missing. */
     private final Map<List<String>, Instant> heartbeatMissingSince = new HashMap<>();
 
-    StreamTrimmer(StreamAccess redis, List<RetainedStreams> declared, StreamRetentionProperties props, Clock clock) {
+    StreamTrimmer(StreamAccess redis, List<RetainedStreams> declared, StreamRetentionProperties props, Clock clock,
+                  MedimgMeters meters) {
         this.redis = redis;
         this.streams = declared.stream().flatMap(d -> d.streams().stream()).toList();
         this.props = props;
         this.clock = clock;
+        this.meters = meters;
         props.requireOrphanAfterAbove(streams);
         log.info("Redis streams are trimmed every {}: job streams above {} entries, result streams above {}, dead "
                 + "letters kept {} or {} entries; entries left by a stopped worker are released after {}",
@@ -113,7 +117,8 @@ public class StreamTrimmer {
         for (Group group : groups) {
             states.add(new GroupState(group.lastDelivered(), redis.oldestPending(stream.name(), group.name())));
         }
-        TrimFloor.of(states).ifPresent(floor -> redis.trimBelow(stream.name(), floor));
+        TrimFloor.of(states).ifPresent(floor -> meters.streamTrimmed(stream.name(),
+                redis.trimBelow(stream.name(), floor)));
     }
 
     private void releaseStoppedWorkers(RetainedStream stream) {
@@ -185,7 +190,9 @@ public class StreamTrimmer {
         if (old > 0) {
             log.info("Removed {} entries older than {} from {}", old, bounds.maxAge(), stream.name());
         }
+        meters.streamTrimmed(stream.name(), old);
         long overCap = redis.trimToLength(stream.name(), bounds.maxLength());
+        meters.streamTrimmed(stream.name(), overCap);
         if (overCap > 0) {
             log.warn("Dead-letter stream {} over its cap of {}: {} oldest entries removed", stream.name(),
                     bounds.maxLength(), overCap);

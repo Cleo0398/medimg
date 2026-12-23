@@ -1,6 +1,7 @@
 package com.medimg.shared.metrics;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.DoubleSupplier;
@@ -32,9 +33,14 @@ public class MedimgMeters {
     public static final String INGEST_DURATION = "medimg.ingest.duration";
     public static final String STREAM_LENGTH = "medimg.stream.length";
     public static final String STREAM_BACKLOG = "medimg.stream.backlog";
+    public static final String STREAM_TRIMMED = "medimg.stream.trimmed";
     public static final String WORKERS_ALIVE = "medimg.workers.alive";
     public static final String OUTBOX_PENDING = "medimg.outbox.pending";
     public static final String WORKERS_PAUSED = "medimg.workers.paused";
+
+    /** The Redis streams of the application; the {@code stream} label of a meter is one of them. */
+    public static final List<String> STREAMS = List.of("ai.jobs.cpu", "ai.jobs.gpu", "imaging.jobs", "ai.results",
+            "imaging.results", "ai.results.dlq", "imaging.results.dlq");
 
     /** The label keys a {@code medimg_*} meter may carry; {@code le} is the bucket bound of a histogram. */
     public static final Set<String> LABEL_KEYS =
@@ -69,6 +75,19 @@ public class MedimgMeters {
 
     public MedimgMeters(MeterRegistry registry) {
         this.registry = registry;
+        STREAMS.forEach(stream -> trimmedCounter(stream));
+    }
+
+    /** Counts entries removed from a stream by the trim; a stream the application does not know counts as other. */
+    public void streamTrimmed(String stream, long entries) {
+        Counter counter = trimmedCounter(STREAMS.contains(stream) ? stream : OTHER);
+        if (entries > 0) {
+            counter.increment(entries);
+        }
+    }
+
+    private Counter trimmedCounter(String stream) {
+        return Counter.builder(STREAM_TRIMMED).tag("stream", stream).register(registry);
     }
 
     /** Registers the finished-jobs counters of a model at 0, so they exist before the first job ends. */

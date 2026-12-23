@@ -14,6 +14,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
+import com.medimg.shared.metrics.MedimgMeters;
+
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -30,6 +34,8 @@ class StreamTrimmerTest {
     private static final long HOUR = Duration.ofHours(1).toMillis();
 
     private final FakeStreams redis = new FakeStreams();
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    private final MedimgMeters meters = new MedimgMeters(registry);
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-23T10:00:00Z"));
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     private final Logger logger = (Logger) LoggerFactory.getLogger(StreamTrimmer.class);
@@ -58,7 +64,7 @@ class StreamTrimmerTest {
                 RetainedStream.jobs(JOBS, PREFIX, Duration.ofMinutes(30)),
                 RetainedStream.results(RESULTS, "core-1"),
                 RetainedStream.deadLetter(DLQ));
-        return new StreamTrimmer(redis, List.of(declared), props, clock);
+        return new StreamTrimmer(redis, List.of(declared), props, clock, meters);
     }
 
     private List<ILoggingEvent> warnings() {
@@ -83,6 +89,44 @@ class StreamTrimmerTest {
         trimmer().trimAll();
 
         assertThat(redis.writes).containsExactly("trim " + JOBS + " minid 100-6");
+    }
+
+    @Test
+    void theEntriesRemovedAreCountedForTheirStream() {
+        redis.stream(RESULTS, 30);
+        redis.group(RESULTS, "core", "500-0", null);
+        redis.trimmed = 7;
+
+        trimmer().trimAll();
+
+        assertThat(trimmedCount(RESULTS)).isEqualTo(7);
+        assertThat(trimmedCount(JOBS)).isZero();
+    }
+
+    @Test
+    void bothTheAgeAndTheCapOfADeadLetterStreamAreCounted() {
+        redis.stream(DLQ, 10);
+        redis.trimmed = 4;
+        redis.capped = 2;
+
+        trimmer().trimAll();
+
+        assertThat(trimmedCount(DLQ)).isEqualTo(6);
+    }
+
+    @Test
+    void nothingIsCountedWhenTheTrimFails() {
+        redis.stream(JOBS, 6);
+        redis.group(JOBS, GROUP, "100-5", null);
+        redis.failOn = JOBS;
+
+        trimmer().trimAll();
+
+        assertThat(trimmedCount(JOBS)).isZero();
+    }
+
+    private double trimmedCount(String stream) {
+        return registry.get("medimg.stream.trimmed").tag("stream", stream).counter().count();
     }
 
     @Test
@@ -326,7 +370,7 @@ class StreamTrimmerTest {
         redis.group(JOBS, GROUP, "100-5", null);
 
         new StreamTrimmer(redis, List.of(() -> List.of(RetainedStream.jobs(JOBS, PREFIX, Duration.ofMinutes(30)))),
-                props, clock).scheduled();
+                props, clock, meters).scheduled();
 
         assertThat(redis.writes).isEmpty();
     }

@@ -38,6 +38,10 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.medimg.shared.metrics.MedimgMeters;
+
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -55,6 +59,7 @@ class StreamTrimmerIT {
 
     private LettuceConnectionFactory factory;
     private StringRedisTemplate redis;
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-23T10:00:00Z"));
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     private final Logger logger = (Logger) LoggerFactory.getLogger(StreamTrimmer.class);
@@ -92,7 +97,8 @@ class StreamTrimmerIT {
         RetainedStreams declared = () -> List.of(
                 new RetainedStream(jobs, RetainedStream.Kind.JOBS, HEARTBEATS, null, null),
                 RetainedStream.results(results, "core-it"), RetainedStream.deadLetter(deadLetters));
-        return new StreamTrimmer(access, List.of(declared), props, clock);
+        return new StreamTrimmer(access, List.of(declared), props, clock,
+                new MedimgMeters(registry));
     }
 
     private StreamTrimmer trimmer() {
@@ -137,6 +143,8 @@ class StreamTrimmerIT {
                 assertThat(length(jobs)).isLessThanOrEqualTo(50);
             }
         }
+        assertThat(registry.get("medimg.stream.trimmed").tag("stream", "other").counter().count())
+                .isGreaterThanOrEqualTo(200);
     }
 
     @Test
