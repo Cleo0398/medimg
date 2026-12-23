@@ -9,6 +9,7 @@ import io
 import json
 import tempfile
 import unittest
+import uuid
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -232,10 +233,62 @@ def waiter(timeout: float = 100) -> ss.Waiter:
     return ss.Waiter(timeout, interval=5, sleep=clock.sleep, clock=clock)
 
 
+class KeyedPredictions(FakeApi):
+    """A FakeApi that keeps the server's key rule for `POST /predictions`: a key it has seen
+    returns the job created with it, whatever that job's status; a new key creates the next job
+    of `new_ids`. With `replay`, every key returns that one job."""
+
+    def __init__(
+        self,
+        routes: dict[tuple[str, str], Any],
+        keys: dict[str, str] | None = None,
+        new_ids: tuple[str, ...] = (),
+        replay: str | None = None,
+    ) -> None:
+        super().__init__(routes)
+        self.keys = dict(keys or {})
+        self.new_ids = list(new_ids)
+        self.replay = replay
+
+    def call(self, method, path, body=None, query=None, headers=None):
+        if (method, path) != ("POST", "/predictions"):
+            return super().call(method, path, body, query, headers)
+        self.calls.append((method, path, body, headers))
+        key = (headers or {})["Idempotency-Key"]
+        if self.replay:
+            return {"jobId": self.replay}
+        if key not in self.keys:
+            self.keys[key] = self.new_ids.pop(0)
+        return {"jobId": self.keys[key]}
+
+    def posted_keys(self) -> list[str]:
+        return [
+            h["Idempotency-Key"] for m, p, _, h in self.calls if (m, p) == ("POST", "/predictions")
+        ]
+
+
+BASE_KEY = "seed-ct-totalseg-se1"
+
+
+def ended_job(job_id: str, status: str = "FAILED") -> dict[str, Any]:
+    return job(status, jobId=job_id, error="worker stopped")
+
+
+def new_job_route(job_id: str = "j2") -> Seq:
+    return Seq(
+        job("QUEUED", jobId=job_id),
+        job("RUNNING", 50, jobId=job_id),
+        job("DONE", 100, jobId=job_id, findings=[{}, {}]),
+    )
+
+
 class AnalyseCtTest(unittest.TestCase):
     def run_analyse(self, api: FakeApi, timeout: float = 100):
-        with redirect_stdout(io.StringIO()):
-            return ss.analyse(api, STUDY, ss.CT_KIND, waiter(timeout))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            result = ss.analyse(api, STUDY, ss.CT_KIND, waiter(timeout))
+        self.output = out.getvalue()
+        return result
 
     def test_creates_a_job_and_waits_for_done(self):
         api = FakeApi(
@@ -291,6 +344,110 @@ class AnalyseCtTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ss.ApiError, "still RUNNING after 30 s"):
             self.run_analyse(api, timeout=30)
+
+    def test_a_failed_job_is_followed_by_a_new_job(self):
+        api = KeyedPredictions(
+            {
+                ("GET", "/studies/st1/predictions"): [ended_job("j0")],
+                ("GET", "/predictions/j0"): ended_job("j0"),
+                ("GET", "/predictions/j2"): new_job_route(),
+            },
+            keys={BASE_KEY: "j0"},
+            new_ids=("j2",),
+        )
+        result = self.run_analyse(api)
+        self.assertEqual((result["jobId"], result["status"]), ("j2", "DONE"))
+        self.assertEqual(api.posted_keys(), [f"{BASE_KEY}-1"])
+        self.assertNotIn("/predictions/j0", api.paths("GET"))
+        self.assertIn("the last ct-totalseg job j0 FAILED: starting a new one", self.output)
+
+    def test_a_cancelled_job_is_followed_by_a_new_job(self):
+        api = KeyedPredictions(
+            {
+                ("GET", "/studies/st1/predictions"): [ended_job("j0", "CANCELLED")],
+                ("GET", "/predictions/j0"): ended_job("j0", "CANCELLED"),
+                ("GET", "/predictions/j2"): new_job_route(),
+            },
+            keys={BASE_KEY: "j0"},
+            new_ids=("j2",),
+        )
+        result = self.run_analyse(api)
+        self.assertEqual((result["jobId"], result["status"]), ("j2", "DONE"))
+        self.assertEqual(api.posted_keys(), [f"{BASE_KEY}-1"])
+        self.assertNotIn("/predictions/j0", api.paths("GET"))
+
+    def test_each_ended_job_moves_the_key_on(self):
+        api = KeyedPredictions(
+            {
+                ("GET", "/studies/st1/predictions"): [ended_job("j1"), ended_job("j0")],
+                ("GET", "/predictions/j0"): ended_job("j0"),
+                ("GET", "/predictions/j1"): ended_job("j1"),
+                ("GET", "/predictions/j2"): new_job_route(),
+            },
+            keys={BASE_KEY: "j0", f"{BASE_KEY}-1": "j1"},
+            new_ids=("j2",),
+        )
+        result = self.run_analyse(api)
+        self.assertEqual((result["jobId"], result["status"]), ("j2", "DONE"))
+        self.assertEqual(api.posted_keys(), [f"{BASE_KEY}-2"])
+
+    def test_a_done_job_is_not_repeated_after_a_failure(self):
+        api = KeyedPredictions(
+            {("GET", "/studies/st1/predictions"): [job("DONE", jobId="j1"), ended_job("j0")]}
+        )
+        self.assertIsNone(self.run_analyse(api))
+        self.assertEqual(api.paths("POST"), [])
+
+    def test_a_running_job_is_waited_for_after_a_failure(self):
+        api = KeyedPredictions(
+            {
+                ("GET", "/studies/st1/predictions"): [job("RUNNING", jobId="j1"), ended_job("j0")],
+                ("GET", "/predictions/j1"): Seq(
+                    job("RUNNING", 60, jobId="j1"), job("DONE", 100, jobId="j1")
+                ),
+            }
+        )
+        result = self.run_analyse(api)
+        self.assertEqual((result["jobId"], result["status"]), ("j1", "DONE"))
+        self.assertEqual(api.paths("POST"), [])
+
+    def test_an_earlier_job_answered_again_is_an_error(self):
+        api = KeyedPredictions(
+            {
+                ("GET", "/studies/st1/predictions"): [ended_job("j0")],
+                ("GET", "/predictions/j0"): ended_job("j0"),
+            },
+            replay="j0",
+        )
+        with self.assertRaisesRegex(ss.ApiError, "earlier ct-totalseg job j0"):
+            self.run_analyse(api)
+        self.assertNotIn("/predictions/j0", api.paths("GET"))
+
+    def test_two_runs_at_once_start_one_job(self):
+        api = KeyedPredictions(
+            {
+                ("GET", "/studies/st1/predictions"): [ended_job("j0")],
+                ("GET", "/predictions/j0"): ended_job("j0"),
+                ("GET", "/predictions/j2"): job("DONE", 100, jobId="j2"),
+            },
+            keys={BASE_KEY: "j0"},
+            new_ids=("j2", "j3"),
+        )
+        first = self.run_analyse(api)
+        second = self.run_analyse(api)  # still reads [j0 FAILED]: the first job is not listed yet
+        self.assertEqual(api.posted_keys(), [f"{BASE_KEY}-1", f"{BASE_KEY}-1"])
+        self.assertEqual((first["jobId"], second["jobId"]), ("j2", "j2"))
+        self.assertEqual(api.new_ids, ["j3"])  # one job was created
+
+
+class JobKeyTest(unittest.TestCase):
+    def test_the_first_job_keeps_the_original_key(self):
+        self.assertEqual(ss.job_key("ct-totalseg", "se1", 0), BASE_KEY)
+
+    def test_every_key_fits_the_server_limit(self):
+        series_id = str(uuid.UUID(int=0))
+        for kind in ss.KINDS:
+            self.assertLessEqual(len(ss.job_key(kind.model_code, series_id, 99)), 64, kind.name)
 
 
 class SeedOneTest(unittest.TestCase):
@@ -453,6 +610,30 @@ class XraySeedTest(unittest.TestCase):
         self.seed(api)
         self.assertEqual(api.paths("POST"), [])
         self.assertEqual(api.paths("PUT-FILE"), [])
+
+    def test_second_run_after_a_failed_job_analyses_again(self):
+        base = "seed-cxr-multilabel-se1"
+        api = KeyedPredictions(
+            {
+                ("GET", "/patients"): {
+                    "content": [{"id": "p1", "code": XRAY_CASE, "studyCount": 1}]
+                },
+                ("GET", "/patients/p1/studies"): [XRAY_STUDY],
+                ("PUT", "/patients/p1/sample"): None,
+                ("GET", "/studies/st1/predictions"): [xray_job("FAILED", jobId="j0")],
+                ("GET", "/predictions/j0"): xray_job("FAILED", jobId="j0"),
+                ("GET", "/predictions/j2"): xray_job("DONE", jobId="j2", findings=[{}, {}]),
+            },
+            keys={base: "j0"},
+            new_ids=("j2",),
+        )
+        opts = ss.Options(analyse=True, upload_wait=waiter(), analyse_wait=waiter())
+        out = io.StringIO()
+        with redirect_stdout(out):
+            ss.seed_one(api, self.png, ss.XRAY_KIND, opts)
+        self.assertEqual(api.paths("PUT-FILE"), [])
+        self.assertEqual(api.posted_keys(), [f"{base}-1"])
+        self.assertIn("done, 2 findings", out.getvalue())
 
     def test_disabled_model_fails_after_marking(self):
         routes = self.new_case_routes()

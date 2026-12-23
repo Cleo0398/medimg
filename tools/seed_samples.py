@@ -16,10 +16,11 @@ for it to finish.
     python tools/seed_samples.py --base-url http://localhost:8080 --username doctor
 
 Cases that already have a study are not uploaded again unless --force is given (they are still
-marked, and analysed with --analyse); a sample whose study already has a finished job of its model
-is not analysed again. `--segment` still works as another name for `--analyse`. A sample is
-marked before its model runs, so a disabled model (HTTP 422) leaves it marked, names it and exits
-1. Marking needs an ADMIN account. Standard library only.
+marked, and analysed with --analyse); a sample whose study already has a DONE job of its model is
+not analysed again, and one whose jobs of its model all failed or were cancelled gets a new job
+(--force is not needed for that). `--segment` still works as another name for `--analyse`. A
+sample is marked before its model runs, so a disabled model (HTTP 422) leaves it marked, names it
+and exits 1. Marking needs an ADMIN account. Standard library only.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ DEFAULT_BASE = "http://localhost:8088"
 DEFAULT_SAMPLES = Path(__file__).resolve().parents[1] / "data" / "samples"
 UPLOAD_TERMINAL = {"DONE", "FAILED"}
 JOB_ACTIVE = {"QUEUED", "RUNNING"}
+JOB_ENDED = {"FAILED", "CANCELLED"}
 SEGMENT_MODEL = "ct-totalseg"
 XRAY_MODEL = "cxr-multilabel"
 SOURCE = "TotalSegmentator dataset (Zenodo 10047263), CC BY 4.0, Wasserthal et al. 2023"
@@ -377,12 +379,21 @@ def mark_sample(api: Api, patient_id: str, info: dict[str, str]) -> None:
     api.call("PUT", f"/patients/{patient_id}/sample", info)
 
 
+def job_key(model: str, series_id: str, ended: int) -> str:
+    """Idempotency key of a sample's job. The server answers a key it has seen with that key's
+    job, also once the job has failed, so each job after an ended one gets its own key: the
+    number of the model's ended jobs on the study is added from the second job on."""
+    base = f"seed-{model}-{series_id}"
+    return base if ended == 0 else f"{base}-{ended}"
+
+
 def analyse(
     api: Api, study: dict[str, Any], kind: SampleKind, waiter: Waiter
 ) -> dict[str, Any] | None:
     """Run the kind's model on the study's volume or image and wait for it. Returns the finished
-    job, or None when the study already had one. Raises ApiError when the job fails or times
-    out (or the server refuses it, for example because the model is disabled)."""
+    job, or None when the study already had one. A failed or cancelled job is followed by a new
+    one. Raises ApiError when the job fails or times out (or the server refuses it, for example
+    because the model is disabled)."""
     study_id, model = study["id"], kind.model_code
     jobs = [
         job
@@ -401,13 +412,24 @@ def analyse(
         )
         if series is None:
             raise ApiError(f"study {study_id} has no volume or image to analyse")
+        ended = [job for job in jobs if job["status"] in JOB_ENDED]
+        if ended:
+            print(
+                f"    the last {model} job {ended[0]['jobId']} {ended[0]['status']}: "
+                "starting a new one",
+                flush=True,
+            )
         created = api.call(
             "POST",
             "/predictions",
             {"studyId": study_id, "seriesId": series["id"], "modelCode": model},
-            headers={"Idempotency-Key": f"seed-{model}-{series['id']}"},
+            headers={"Idempotency-Key": job_key(model, series["id"], len(ended))},
         )
         job_id = created["jobId"]
+        if job_id in {job["jobId"] for job in ended}:
+            raise ApiError(
+                f"the server answered with the earlier {model} job {job_id}; nothing was started"
+            )
     job = waiter.until(
         lambda: api.call("GET", f"/predictions/{job_id}"),
         lambda j: j["status"] not in JOB_ACTIVE,

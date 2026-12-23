@@ -285,8 +285,9 @@ jobs:
   # The chest X-ray input check against real images, with the statistics committed in the worker
   # (nothing is fitted here). It enforces: it fails when a result differs from the recorded one
   # (scripts/input_check_expected.json) or when a floor is not met. It fetches only what the
-  # check needs: the 3 samples, 12 NIH calibration images, the 600 NIH test-split images, 5 CT
-  # slices, and the Wikimedia Commons originals (27 files, pinned by SHA-256, cached between
+  # check needs: the 4 X-ray samples, 12 NIH calibration X-rays, the 600 NIH test-split X-rays,
+  # the 2 sample CTs and the 3 extra CTs (the check reads one middle slice of each, 5 in all),
+  # and the Wikimedia Commons originals (27 files, pinned by SHA-256, cached between
   # runs). A Commons file that is missing or whose checksum changed shows as a "skipped" line in
   # the summary and the job judges with the rest, above a floor per group (see the docstring of
   # scripts/calibrate_input_check.py); below a floor the job fails and names the files, which is a
