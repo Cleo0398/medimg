@@ -10,9 +10,10 @@ distribution, sorted by canonical name:
     <name> <version> <kind>
 
 The kind comes from the Tag lines of the installed WHEEL file:
-  binary   a manylinux or musllinux tag: a compiled wheel from the index
+  binary   a manylinux or musllinux tag, or a bare linux tag with the none ABI: a prebuilt wheel
   pure     a none-any tag: pure Python
-  local    a bare linux_* tag: built from source in this image
+  local    a bare linux_* tag with an interpreter ABI (cp312-cp312, cp312-abi3): built from
+           source in this image
   unknown  no WHEEL file, or a tag of none of the kinds above
 A local version label such as +cpu is cut from the version and reported on stderr, so it shows in
 the log and never counts as a difference between two images. The script exits 1, naming each
@@ -37,14 +38,20 @@ def split_local(version):
 
 
 def tag_kind(tag):
-    """The kind of one 'python-abi-platform' tag; the platform may hold several dotted names."""
-    platforms = tag.strip().split("-")[-1].split(".")
+    """The kind of one 'python-abi-platform' tag; the platform may hold several dotted names.
+
+    A bare linux platform is a build from source, except with the none ABI: such a wheel holds
+    prebuilt libraries that no interpreter ABI ties it to, and an image without a compiler cannot
+    have built it. The PyTorch CPU index ships torchvision this way: a manylinux file name,
+    py3-none-linux_<arch> inside."""
+    parts = tag.strip().split("-")
+    platforms = parts[-1].split(".")
     if any(p.startswith(("manylinux", "musllinux")) for p in platforms):
         return "binary"
     if all(p == "any" for p in platforms):
         return "pure"
     if any(p.startswith("linux_") for p in platforms):
-        return "local"
+        return "binary" if len(parts) >= 3 and parts[-2] == "none" else "local"
     return "unknown"
 
 
@@ -112,6 +119,42 @@ def self_test():
         ("a musllinux tag is binary", wheel_kind(wheel_musl), "binary"),
         ("a dotted platform tag with manylinux is binary", wheel_kind(wheel_dotted), "binary"),
         ("py3-none-any is pure", wheel_kind(wheel_pure), "pure"),
+        (
+            "tag py3-none-manylinux_2_28_x86_64 is binary",
+            wheel_kind("Tag: py3-none-manylinux_2_28_x86_64\n"),
+            "binary",
+        ),
+        (
+            "tag py3-none-manylinux_2_28_aarch64 is binary",
+            wheel_kind("Tag: py3-none-manylinux_2_28_aarch64\n"),
+            "binary",
+        ),
+        (
+            "tag cp311-abi3-manylinux_2_28_x86_64 is binary",
+            wheel_kind("Tag: cp311-abi3-manylinux_2_28_x86_64\n"),
+            "binary",
+        ),
+        (
+            "tag cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64 is binary",
+            wheel_kind("Tag: cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64\n"),
+            "binary",
+        ),
+        ("tag py3-none-any is pure", wheel_kind("Tag: py3-none-any\n"), "pure"),
+        (
+            "tag py3-none-linux_x86_64 is binary",
+            wheel_kind("Tag: py3-none-linux_x86_64\n"),
+            "binary",
+        ),
+        (
+            "tag py3-none-linux_aarch64 is binary",
+            wheel_kind("Tag: py3-none-linux_aarch64\n"),
+            "binary",
+        ),
+        (
+            "tag cp312-abi3-linux_aarch64 is local",
+            wheel_kind("Tag: cp312-abi3-linux_aarch64\n"),
+            "local",
+        ),
         ("a bare linux_aarch64 tag is local", wheel_kind(wheel_bare), "local"),
         ("a bare linux_x86_64 tag is local", wheel_kind(wheel_bare_x86), "local"),
         ("a tag of another platform is unknown", wheel_kind(wheel_mac), "unknown"),
