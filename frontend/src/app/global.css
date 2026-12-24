@@ -2919,7 +2919,9 @@ body {
    image area the window less the banner and the header (whose height is measured), so the image and
    its toolbar are whole on the first view. From 314 px high that is at least the stacked layout's
    70 %. The AI panel follows below. The thumbnails keep 8 px of scroll margin, so a thumbnail that
-   keyboard focus scrolls into the column is not flush with its edge and keeps its focus ring. */
+   keyboard focus scrolls into the column is not flush with its edge and keeps its focus ring. On
+   the 3D tab the clipping panel is a 240 px column beside the scene, so the scene keeps the whole
+   height of its area. */
 @media (min-width: 576px) and (max-width: 1100px) and (min-height: 314px) and (max-height: 500px) {
   .viewer-page:not(.viewer-page--loading) {
     grid-template-columns: 96px minmax(0, 1fr);
@@ -2940,6 +2942,14 @@ body {
   .panel-handle,
   .viewer-page__ai {
     grid-column: 1 / -1;
+  }
+  .mesh-view__body {
+    grid-template-columns: minmax(0, 1fr) 240px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .mesh-view__clip {
+    border-top: 0;
+    border-left: 1px solid var(--viewer-border);
   }
 }
 

@@ -65,7 +65,7 @@ describe('the viewer on a short landscape window', () => {
     expect(others.filter((p) => /min-height|max-height|orientation/.test(p))).toEqual([]);
   });
 
-  it('puts the series beside the image and sizes the first row from the banner and the measured header height', () => {
+  it('puts the series beside the image, the clipping panel beside the 3D scene, and sizes the first row from the banner and the measured header height', () => {
     const block = blockOf(LANDSCAPE);
     expect(block).not.toBeNull();
     expect(rulesIn(block?.inner ?? '')).toEqual([
@@ -86,6 +86,17 @@ describe('the viewer on a short landscape window', () => {
       {
         selector: '.panel-handle, .viewer-page__ai',
         declarations: ['grid-column: 1 / -1'],
+      },
+      {
+        selector: '.mesh-view__body',
+        declarations: [
+          'grid-template-columns: minmax(0, 1fr) 240px',
+          'grid-template-rows: minmax(0, 1fr)',
+        ],
+      },
+      {
+        selector: '.mesh-view__clip',
+        declarations: ['border-top: 0', 'border-left: 1px solid var(--viewer-border)'],
       },
     ]);
   });
