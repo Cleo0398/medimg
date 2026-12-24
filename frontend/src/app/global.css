@@ -3012,6 +3012,17 @@ body {
   }
 }
 
+/* The 3D tab on a stacked window from 576 to 1100 px wide: the clipping panel's row under the scene
+   is the panel's own height up to half of the 3D area, and the panel scrolls inside it beyond that,
+   so the scene keeps at least half. Where the panel needs less than half, as on a tall or portrait
+   window, nothing changes. The short-window block below gives the panel a column beside the scene
+   instead, and under 576 px the panel folds into a bar. */
+@media (min-width: 576px) and (max-width: 1100px) {
+  .mesh-view__body {
+    grid-template-rows: minmax(0, 1fr) fit-content(50%);
+  }
+}
+
 /* A phone on its side, a small tablet held sideways, or a short window: the series beside the
    image, as on a desktop, and the image area the window less the banner and the header (whose
    height is measured), so the image and its toolbar are whole on the first view. From 314 px high

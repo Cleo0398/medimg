@@ -3,9 +3,10 @@
  * storage). In a short window, 576 to 1100 px wide and 314 to 706 px high, the clipping
  * panel is the 240 px column beside the scene and the scene is as tall as the 3D area. On a phone,
  * at most 575 px wide, the panel is folded behind a 40 px bar under the scene and opens as a sheet
- * over its lower half, so the scene's box never changes. Everywhere else the layout is the one the
- * stacked and the desktop viewer always had. Everything is read from boxes and from the drawing
- * buffer, because the image of a WebGL canvas is what the scene shows.
+ * over its lower half, so the scene's box never changes. On a stacked window from 576 to 1100 px
+ * wide the panel lies under the scene and takes at most half of the 3D area, scrolling inside its
+ * row beyond that; from 1101 px the layout is the desktop one. Everything is read from boxes and
+ * from the drawing buffer, because the image of a WebGL canvas is what the scene shows.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { expectCanvasDrawn } from './fixtures/canvasDrawn';
@@ -163,17 +164,15 @@ const FOLDED: Size[] = [
   { width: 320, height: 800 },
 ];
 
-/** Windows that keep the layout they had: from 1101 px, tablets, and just outside each bound. */
+/** Windows where the panel sits beside the scene, from 1101 px wide, or under it on a stacked window. */
 const KEPT: Size[] = [
   { width: 1101, height: 400 },
   { width: 1101, height: 600 },
+  { width: 1101, height: 768 },
   { width: 1280, height: 720 },
   { width: 1440, height: 900 },
   { width: 768, height: 1024 },
-  { width: 1024, height: 768 },
-  { width: 1024, height: 707 },
   { width: 800, height: 313 },
-  { width: 576, height: 707 },
 ];
 
 /** The heights of the 3D area and of the image area that the stacked layout gives, by window. */
