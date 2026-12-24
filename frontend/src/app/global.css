@@ -1637,6 +1637,14 @@ body {
   outline-offset: 2px;
 }
 
+/* In the desktop column, a thumbnail that the keyboard scrolls into view keeps room for its whole
+   focus ring inside the column's edge. */
+@media (min-width: 1101px) {
+  .series-thumb {
+    scroll-margin-block: 8px;
+  }
+}
+
 .series-thumb__img {
   display: block;
   width: 100%;
