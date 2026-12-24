@@ -1,8 +1,25 @@
-import { CompressOutlined, ScissorOutlined, WarningOutlined } from '@ant-design/icons';
+import {
+  CompressOutlined,
+  DownOutlined,
+  ScissorOutlined,
+  UpOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
 import { Button, Slider, Spin, Tooltip, Typography } from 'antd';
-import { Suspense, useCallback, useMemo, useState } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
+import { useMediaQuery } from '@/shared/lib/useMediaQuery';
 import {
   AXES,
   clipPlanes,
@@ -42,6 +59,17 @@ export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewPr
   const { MeshScene } = useVolumeBackends();
   const [clip, setClip] = useState<ClipState>({ bounds: null, box: null });
   const [fitSignal, setFitSignal] = useState(0);
+  const fold = useMediaQuery('(max-width: 575px)');
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const labelId = useId();
+  const tagId = useId();
+  const legendTagId = useId();
+  const barRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLFieldSetElement>(null);
+  const sceneRef = useRef<HTMLDivElement>(null);
+  const focusAt = useRef<'bar' | 'panel' | null>(null);
+  const wasFolded = useRef(fold);
 
   const sceneStructures = useMemo<SceneStructure[]>(
     () =>
@@ -72,6 +100,8 @@ export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewPr
     [],
   );
 
+  const showLegendTag = !fold && planes.length > 0;
+
   const setAxis = (axis: Axis, range: [number, number]) =>
     setClip((prev) => {
       if (!prev.box) return prev;
@@ -79,6 +109,33 @@ export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewPr
       box[axis] = range;
       return { ...prev, box };
     });
+
+  // When the window turns, the control that held focus is hidden or gone: focus follows to its
+  // counterpart, the bar for the panel and the first slider for the bar.
+  useEffect(() => {
+    if (wasFolded.current === fold) return;
+    wasFolded.current = fold;
+    setOpen(false);
+    const active = document.activeElement;
+    const lost = !active || active === document.body;
+    if (fold && (focusAt.current === 'panel' || panelRef.current?.contains(active))) {
+      barRef.current?.focus();
+    } else if (!fold && focusAt.current === 'bar' && lost) {
+      const slider = panelRef.current?.querySelector<HTMLElement>('[role="slider"]');
+      (slider ?? sceneRef.current)?.focus();
+    }
+  }, [fold]);
+
+  const onPanelKeyDown = (event: KeyboardEvent<HTMLFieldSetElement>) => {
+    if (event.key !== 'Escape' || !fold || !open) return;
+    event.stopPropagation();
+    setOpen(false);
+    barRef.current?.focus();
+  };
+
+  const forget = (event: FocusEvent) => {
+    if (event.relatedTarget) focusAt.current = null;
+  };
 
   const resetClip = () =>
     setClip((prev) => (prev.bounds ? { ...prev, box: fullClipBox(prev.bounds) } : prev));
@@ -99,8 +156,13 @@ export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewPr
         </span>
       </div>
 
-      <div className="mesh-view__body">
-        <div className="mesh-view__canvas" data-testid="mesh-canvas">
+      <div className={fold ? 'mesh-view__body mesh-view__body--fold' : 'mesh-view__body'}>
+        <div
+          ref={sceneRef}
+          className="mesh-view__canvas"
+          data-testid="mesh-canvas"
+          tabIndex={clip.bounds ? undefined : -1}
+        >
           <ErrorBoundary
             fallback={
               <div className="mpr-view__status mpr-view__status--error" role="alert">
@@ -130,8 +192,56 @@ export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewPr
           </ErrorBoundary>
         </div>
 
-        <fieldset className="mesh-view__clip" aria-describedby="clip-hint">
-          <legend>{t('viewer.mesh.clipping')}</legend>
+        {fold && (
+          <button
+            ref={barRef}
+            type="button"
+            className="mesh-view__fold"
+            aria-expanded={open}
+            aria-controls={panelId}
+            aria-labelledby={labelId}
+            aria-describedby={planes.length > 0 ? tagId : undefined}
+            onClick={() => setOpen((v) => !v)}
+            onFocus={() => {
+              focusAt.current = 'bar';
+            }}
+            onBlur={forget}
+          >
+            <ScissorOutlined aria-hidden="true" />
+            <span id={labelId} className="mesh-view__fold-label">
+              {t('viewer.mesh.clipping')}
+            </span>
+            {planes.length > 0 && (
+              <span id={tagId} className="mesh-view__clip-tag">
+                <ScissorOutlined aria-hidden="true" />
+                {t('viewer.mesh.clipActive')}
+              </span>
+            )}
+            {open ? <DownOutlined aria-hidden="true" /> : <UpOutlined aria-hidden="true" />}
+          </button>
+        )}
+
+        <fieldset
+          ref={panelRef}
+          id={panelId}
+          className="mesh-view__clip"
+          aria-describedby={showLegendTag ? `${legendTagId} clip-hint` : 'clip-hint'}
+          hidden={fold && !open}
+          onKeyDown={onPanelKeyDown}
+          onFocus={() => {
+            focusAt.current = 'panel';
+          }}
+          onBlur={forget}
+        >
+          <legend>
+            {t('viewer.mesh.clipping')}
+            {showLegendTag && (
+              <span className="mesh-view__clip-tag" aria-hidden="true">
+                <ScissorOutlined />
+                <span id={legendTagId}>{t('viewer.mesh.clipActive')}</span>
+              </span>
+            )}
+          </legend>
           {clip.bounds && clip.box ? (
             AXES.map((axis) => {
               const bounds = clip.bounds;

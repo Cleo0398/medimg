@@ -562,6 +562,7 @@ export const en: Messages = {
       },
       clipFrom: '{{axis}}: from',
       clipTo: '{{axis}}: to',
+      clipActive: 'Clipped',
       clipWaiting: 'Waiting for the meshes to load…',
       hint: 'Left-drag: rotate · Right-drag: pan · Wheel: zoom · Click a structure: show it on MPR',
       noMeshes: 'This run has no 3D meshes',
