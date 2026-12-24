@@ -2213,6 +2213,62 @@ body {
   inset: 0;
 }
 
+/*
+ * The notice for meshes that did not load lies over the top edge of the scene, so no box moves. It
+ * is at most a third of the scene (or 72 px on a scene shorter than 216 px) and scrolls inside;
+ * Retry sits outside the scroller, so it stays in view.
+ */
+.mesh-view__notice {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  display: flex;
+  max-height: max(33.333%, min(72px, 100%));
+}
+
+.mesh-view__notice .ant-alert {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border-radius: 0;
+  border-width: 0 0 1px;
+  padding: 6px 112px 6px 12px;
+  font-size: 13px;
+}
+
+.mesh-view__notice .ant-alert .ant-alert-title {
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.mesh-view__notice-retry {
+  position: absolute;
+  top: 6px;
+  right: 12px;
+}
+
+/* The scene's error status when no mesh loaded: the icon, the message and Retry in one wrapping row. */
+.mesh-view__status {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: safe center;
+  align-content: safe center;
+  text-align: center;
+  padding: 8px;
+  gap: 4px 8px;
+  overflow-y: auto;
+}
+
+.mesh-view__status-message {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
 .mesh-view__clip {
   margin: 0;
   padding: 12px;
@@ -2334,6 +2390,13 @@ body {
   .mesh-view__fold {
     border-top: 1px solid CanvasText;
     border-bottom: 1px solid CanvasText;
+  }
+}
+
+/* So does the edge of the notice for meshes that did not load. */
+@media (forced-colors: active) {
+  .mesh-view__notice .ant-alert {
+    border: 1px solid CanvasText;
   }
 }
 

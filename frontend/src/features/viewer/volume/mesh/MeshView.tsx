@@ -18,6 +18,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useStructureName } from '@/features/ai/structureNames';
 import { ErrorBoundary } from '@/shared/components/ErrorBoundary';
 import { useMediaQuery } from '@/shared/lib/useMediaQuery';
 import {
@@ -32,6 +33,8 @@ import {
 } from '../../lib/clipping';
 import { useVolumeBackends } from '../backends';
 import type { Structure, StructureStyle } from '../structures';
+import { MeshLoadNotice } from './MeshLoadNotice';
+import { useMeshLoads, type MeshLinks } from './meshLoads';
 import type { SceneStructure } from './MeshScene.types';
 
 export interface MeshViewProps {
@@ -39,8 +42,13 @@ export interface MeshViewProps {
   styles: Readonly<Record<string, StructureStyle>>;
   /** A structure was clicked in the scene. */
   onPick: (label: string) => void;
-  /** A mesh failed to load (its presigned URL may have expired). */
-  onLoadError: (label: string) => void;
+  /**
+   * A mesh failed to load (its presigned URL may have expired). Returns the refresh of the links
+   * when one was started, and `undefined` when none was.
+   */
+  onLoadError: (label: string) => Promise<MeshLinks | null> | undefined;
+  /** The user's Retry: fetches fresh links, whatever the budget for automatic refreshes says. */
+  onRetry?: () => Promise<MeshLinks | null>;
 }
 
 interface ClipState {
@@ -54,8 +62,9 @@ const AXIS_KEY: Record<Axis, 'x' | 'y' | 'z'> = { 0: 'x', 1: 'y', 2: 'z' };
  * 3D tab: the segmented structures as meshes (lazy react-three-fiber scene) with a clipping box.
  * Everything here is in LPS millimetres, the world space of the MPR viewer and of the GLB files.
  */
-export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewProps) {
+export function MeshView({ structures, styles, onPick, onLoadError, onRetry }: MeshViewProps) {
   const { t } = useTranslation();
+  const structureName = useStructureName();
   const { MeshScene } = useVolumeBackends();
   const [clip, setClip] = useState<ClipState>({ bounds: null, box: null });
   const [fitSignal, setFitSignal] = useState(0);
@@ -70,6 +79,12 @@ export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewPr
   const sceneRef = useRef<HTMLDivElement>(null);
   const focusAt = useRef<'bar' | 'panel' | null>(null);
   const wasFolded = useRef(fold);
+  const fitRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const retryHadFocus = useRef(false);
+  const loads = useMeshLoads(structures, onLoadError, onRetry);
+  const hasNotice = loads.shown.length > 0;
+  const allFailed = hasNotice && loads.shown.length === structures.length && clip.bounds === null;
 
   const sceneStructures = useMemo<SceneStructure[]>(
     () =>
@@ -101,6 +116,16 @@ export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewPr
   );
 
   const showLegendTag = !fold && planes.length > 0;
+
+  // The notice or its button can go away under the focus: the overlay gives way to the strip (its
+  // Retry follows), or the notice goes (Fit takes the focus), and never the page's body.
+  useEffect(() => {
+    if (!retryHadFocus.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    retryHadFocus.current = false;
+    (retryRef.current ?? fitRef.current)?.focus();
+  }, [hasNotice, allFailed]);
 
   const setAxis = (axis: Axis, range: [number, number]) =>
     setClip((prev) => {
@@ -144,7 +169,11 @@ export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewPr
     <div className="mesh-view">
       <div className="viewer-toolbar" role="toolbar" aria-label={t('viewer.mesh.toolbar')}>
         <Tooltip title={t('viewer.mesh.fitHint')}>
-          <Button icon={<CompressOutlined />} onClick={() => setFitSignal((n) => n + 1)}>
+          <Button
+            ref={fitRef}
+            icon={<CompressOutlined />}
+            onClick={() => setFitSignal((n) => n + 1)}
+          >
             {t('viewer.mesh.fit')}
           </Button>
         </Tooltip>
@@ -184,12 +213,32 @@ export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewPr
                 clipPlanes={planes}
                 onBoundsChange={onBoundsChange}
                 onPick={onPick}
-                onLoadError={onLoadError}
+                onLoad={loads.onLoad}
+                onLoadError={loads.onLoadError}
+                retrySignal={loads.retrySignal}
                 fitSignal={fitSignal}
                 ariaLabel={t('viewer.mesh.sceneLabel')}
               />
             </Suspense>
           </ErrorBoundary>
+          {hasNotice && (
+            <MeshLoadNotice
+              names={loads.shown.map(structureName)}
+              othersShown={clip.bounds !== null && loads.shown.length < structures.length}
+              all={allFailed}
+              retrying={loads.retrying}
+              announceKey={loads.announceKey}
+              onRetry={loads.retry}
+              retryRef={retryRef}
+              onRetryFocus={() => {
+                retryHadFocus.current = true;
+              }}
+              onRetryBlur={(event) => {
+                if (event.relatedTarget || event.currentTarget.isConnected)
+                  retryHadFocus.current = false;
+              }}
+            />
+          )}
         </div>
 
         {fold && (
@@ -274,7 +323,13 @@ export function MeshView({ structures, styles, onPick, onLoadError }: MeshViewPr
               );
             })
           ) : (
-            <Typography.Text type="secondary">{t('viewer.mesh.clipWaiting')}</Typography.Text>
+            <Typography.Text type="secondary">
+              {t(
+                allFailed && !loads.retrying
+                  ? 'viewer.mesh.clipUnavailable'
+                  : 'viewer.mesh.clipWaiting',
+              )}
+            </Typography.Text>
           )}
           <Typography.Paragraph id="clip-hint" type="secondary" className="mesh-view__hint">
             {t('viewer.mesh.hint')}
