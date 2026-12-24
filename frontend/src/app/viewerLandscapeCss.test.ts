@@ -110,3 +110,22 @@ describe('the viewer on a short landscape window', () => {
     expect(depthAt(landscape?.start ?? 0)).toBe(0);
   });
 });
+
+const DESKTOP = '@media (min-width: 1101px)';
+
+describe('the series column on a desktop', () => {
+  it('gives a thumbnail the keyboard scrolls to room for its whole ring, from 1101 px only', () => {
+    const preludes = Array.from(css.matchAll(/@media[^{]*/g), (m) => m[0].trim());
+    expect(preludes.filter((p) => p === DESKTOP)).toHaveLength(1);
+    const block = blockOf(DESKTOP);
+    expect(depthAt(block?.start ?? 0)).toBe(0);
+    expect(rulesIn(block?.inner ?? '')).toEqual([
+      { selector: '.series-thumb', declarations: ['scroll-margin-block: 8px'] },
+    ]);
+    const margins = css.match(/\.series-thumb \{[^{}]*scroll-margin[^{}]*\}/g) ?? [];
+    expect(
+      margins,
+      'the desktop rule and the short-landscape rule, nothing in the base',
+    ).toHaveLength(2);
+  });
+});
