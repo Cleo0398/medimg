@@ -287,10 +287,9 @@ change; on failure it keeps the Playwright traces and the logs of every service.
 | --- | --- | --- |
 | `core-service` | `backend/core-service/Dockerfile` | `linux/amd64`, `linux/arm64` |
 | `web` (Nginx and the static app) | `frontend/Dockerfile` | `linux/amd64`, `linux/arm64` |
+| `ai-worker` (the AI and ingest workers) | `ai/inference/Dockerfile` | `linux/amd64`, `linux/arm64` |
 
-The `ai-worker` image is built for `linux/amd64` only.
-
-CI builds `core-service` and `web` for both platforms whenever `backend/core-service`, `frontend`, `deploy` or the workflow file change, and on every push to `dev` and `main`. The `linux/arm64` build runs on a native arm64 runner, so nothing is emulated. It uses a plain `docker build` with no cache, so its layers cannot push the `linux/amd64` layers out of the Actions cache.
+CI builds `core-service` and `web` for both platforms whenever `backend/core-service`, `frontend`, `deploy` or the workflow file change, and on every push to `dev` and `main`. It builds `ai-worker` for both platforms whenever `ai/inference/Dockerfile`, `ai/inference/pyproject.toml`, `ai/inference/.dockerignore`, the image, worker and compare scripts in `deploy/ci` or the workflow file change, and on every push to `dev` and `main`. The `linux/arm64` builds run on a native arm64 runner, so nothing is emulated. They use a plain `docker build` with no cache, so their layers cannot push the `linux/amd64` layers out of the Actions cache.
 
 On the arm64 runner CI then starts the stack from `deploy/docker-compose.yml` with those images and checks that:
 
@@ -299,7 +298,16 @@ On the arm64 runner CI then starts the stack from `deploy/docker-compose.yml` wi
 - the applied Flyway versions equal the `V*__*.sql` files;
 - `nginx -t` passes, `/healthz` answers 200 and the index page is served.
 
-Each build also records the content of its image: the jars of `core-service` and the files of `web`, each with its SHA-256. The `image-report` job fails unless both platforms hold the same jars and the same files, and unless every image job passed. On pushes to `dev` and `main` and on a manual run it also fails when an image job was skipped, so the arm64 proof cannot disappear unnoticed. Its table lists build time, size and `uname -m` per image and platform.
+The `ai-worker` job on the arm64 runner starts both worker roles (AI and ingest) from the same compose file and checks that:
+
+- every container runs an arm64 image;
+- both roles answer `/health`;
+- both roles write their heartbeat key to Redis within 120 seconds;
+- the AI worker's log has no `model warmup failed` line.
+
+Both `ai-worker` jobs also import every library the worker needs and load the models with the network off, which shows that the weights are in the image.
+
+Each build also records the content of its image: the jars of `core-service`, the files of `web`, and the name, version and wheel kind (compiled or pure Python) of every Python package of `ai-worker`. Jars and files come with their SHA-256. The `image-report` job fails unless both platforms hold the same jars, files and packages, with the same wheel kind for each package, and unless every image job passed. On pushes to `dev` and `main` and on a manual run with `run` set to `arm64-images` it also fails when an image job was skipped, so the arm64 proof cannot disappear unnoticed. Its table lists build time, size and `uname -m` per image and platform. The size is the content of the image, measured with `du` inside it, so both platforms count the same files; the size from `docker image inspect` is shown beside it and is marked as not comparable when the two runners use different storage drivers. For `ai-worker`, a content size that differs by more than 15 % between the platforms is reported as a warning.
 
 The `repo-config` job checks that every base and compose image (`postgres`, `redis`, `seaweedfs`, `eclipse-temurin`, `node`, `nginx-unprivileged`, `python` and the Dockerfile syntax image) is published for both platforms at the tag in use.
 
