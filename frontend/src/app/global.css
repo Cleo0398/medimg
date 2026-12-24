@@ -81,18 +81,23 @@ body {
 
 /* ---------- Shell ---------- */
 .app-shell {
+  /* The second line reads the visible area where the browser has it, so a tablet's toolbar does
+     not add page scroll; on a desktop both lines give the same height. */
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .app-shell__main {
   padding-top: var(--banner-h);
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .app-sider {
   position: sticky !important;
   top: var(--banner-h);
   height: calc(100vh - var(--banner-h));
+  height: calc(100dvh - var(--banner-h));
 }
 
 .app-sider__brand {
@@ -671,6 +676,7 @@ body {
 /* ---------- About ---------- */
 .about-page {
   min-height: 100vh;
+  min-height: 100dvh;
   padding-top: var(--banner-h);
   background: var(--ant-color-bg-layout);
 }
@@ -932,12 +938,14 @@ body {
 /* ---------- Login ---------- */
 .login-page {
   min-height: 100vh;
+  min-height: 100dvh;
   padding-top: var(--banner-h);
   background: var(--ant-color-bg-layout);
 }
 
 .login-page__body {
   min-height: calc(100vh - var(--banner-h));
+  min-height: calc(100dvh - var(--banner-h));
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
 }
