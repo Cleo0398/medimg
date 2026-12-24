@@ -402,6 +402,17 @@ class XrayFetchTest(unittest.TestCase):
         self.assertTrue(self.fetch())
         self.assertEqual(self.target.read_bytes(), self.data["00000001_000"])
 
+    def test_a_wrong_file_on_disk_is_named_in_the_log(self):
+        self.target.parent.mkdir(parents=True)
+        self.target.write_bytes(bytes(len(self.data["00000001_000"])))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            fs.fetch_xray(self.source, self.members(), self.sample, self.dest)
+        self.assertIn(
+            "00000001_000: SHA-256 differs from the pin; downloaded again", out.getvalue()
+        )
+        self.assertEqual(self.target.read_bytes(), self.data["00000001_000"])
+
     def test_checksum_mismatch_deletes_file_and_names_sample(self):
         wrong = fs.XraySample(**{**self.sample.__dict__, "sha256": "0" * 64})
         with self.assertRaisesRegex(fs.ChecksumError, "00000001_000"):
@@ -546,6 +557,91 @@ class FetchMainTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("00000011_000", err)
         self.assertFalse((self.dest / "calibration" / "nih-00000011_000.png").exists())
+
+    def test_a_ct_with_the_right_size_and_wrong_bytes_is_downloaded_again(self):
+        target = self.dest / "s0001" / "ct.nii.gz"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(bytes(len(CT)))
+        code, out, _ = self.run_main("--only", "ct")
+        self.assertEqual(code, 0)
+        self.assertNotIn("already present", out)
+        self.assertIn("s0001: size or CRC-32 differs from the archive; downloaded again", out)
+        self.assertEqual(target.read_bytes(), CT)
+
+    def test_a_correct_ct_is_accepted_without_reading_the_member(self):
+        self.run_main("--only", "ct")
+        source = self.sources[fs.ARCHIVE_URL]
+        streamed: list[int] = []
+        original = source.stream
+
+        def counting(offset, length):
+            streamed.append(length)
+            return original(offset, length)
+
+        source.stream = counting  # type: ignore[method-assign]
+        code, out, _ = self.run_main("--only", "ct")
+        self.assertEqual(code, 0)
+        self.assertIn("s0001: already present", out)
+        self.assertNotIn("differs", out)
+        member = fs.index_subjects(source, fs.read_entries(source))["s0001"].ct
+        self.assertNotIn(member.compressed_size, streamed)
+
+    def test_a_calibration_file_with_the_wrong_bytes_is_downloaded_again(self):
+        data = b"PNG cal" * 30
+        zipped = make_xray_zip({"00000011_000": data})
+        self.sources[fs.XRAY_ARCHIVE_URL] = fs.BytesSource(zipped)
+        cal = (make_sample("00000011_000", data),)
+        target = self.dest / "calibration" / "nih-00000011_000.png"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(bytes(len(data)))
+        with mock.patch.object(fs, "XRAY_CALIBRATION", cal):
+            code, out, _ = self.run_main("--only", "xray-calibration", xray_bytes=len(zipped))
+        self.assertEqual(code, 0)
+        self.assertIn("00000011_000: SHA-256 differs from the pin; downloaded again", out)
+        self.assertEqual(target.read_bytes(), data)
+
+    def read_report(self, path: Path) -> list[dict]:
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_the_report_has_a_start_and_an_end_line_with_the_counts(self):
+        report = self.dest / "report" / "fetch-report.jsonl"
+        self.assertEqual(self.run_main("--only", "ct", "--report", str(report))[0], 0)
+        self.assertEqual(self.run_main("--only", "ct", "--report", str(report))[0], 0)
+        first_start, first_end, second_start, second_end = self.read_report(report)
+        self.assertEqual(first_start, {"event": "start", "set": "ct"})
+        self.assertEqual(second_start, first_start)
+        self.assertEqual(
+            {k: first_end[k] for k in ("event", "set", "downloaded", "present", "retries")},
+            {"event": "end", "set": "ct", "downloaded": 1, "present": 0, "retries": 0},
+        )
+        self.assertEqual(
+            {k: second_end[k] for k in ("downloaded", "present", "retries", "result")},
+            {"downloaded": 0, "present": 1, "retries": 0, "result": "ok"},
+        )
+        self.assertIsInstance(first_end["seconds"], float)
+
+    def test_the_report_counts_files_of_the_xray_sets(self):
+        report = self.dest / "xray-report.jsonl"
+        self.run_main("--only", "xray", "--report", str(report))
+        self.run_main("--only", "xray", "--report", str(report))
+        ends = [r for r in self.read_report(report) if r["event"] == "end"]
+        self.assertEqual([(r["downloaded"], r["present"]) for r in ends], [(2, 0), (0, 2)])
+
+    def test_a_set_that_raises_still_gets_an_end_line(self):
+        report = self.dest / "failed-report.jsonl"
+        self.sources[fs.ARCHIVE_URL] = urllib.error.URLError("zenodo is down")
+        with self.assertRaises(urllib.error.URLError):
+            self.run_main("--only", "ct", "--report", str(report))
+        start, end = self.read_report(report)
+        self.assertEqual(start["event"], "start")
+        self.assertEqual((end["event"], end["result"]), ("end", "failed (URLError)"))
+
+    def test_a_set_that_exits_1_is_reported_as_failed(self):
+        report = self.dest / "exit-report.jsonl"
+        self.sources[fs.XRAY_ARCHIVE_URL] = urllib.error.URLError("mirror is down")
+        code, _, _ = self.run_main("--only", "xray", "--report", str(report))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.read_report(report)[-1]["result"], "failed")
 
     def test_calibration_second_run_reads_nothing(self):
         data = b"PNG cal" * 30
@@ -805,11 +901,13 @@ class FetchBytesTest(unittest.TestCase):
         slept: list[float] = []
         url = self.serve([429])
         self.handler.payload = make_zip()
+        retries_before = fs._COUNTS["retries"]
         with mock.patch.object(fs.time, "sleep", slept.append):
             source = fs.HttpRangeSource(url, retries=3)
             with self.assertRaises(fs.ZipFormatError):  # the flaky server ignores Range: HTTP 200
                 _ = source.size
         self.assertEqual(slept, [2])  # the 429 was retried once, the 200 is a format error
+        self.assertEqual(fs._COUNTS["retries"], retries_before + 1)
         url = self.serve([404])
         with (
             mock.patch.object(fs.time, "sleep", slept.append),
@@ -982,7 +1080,7 @@ class FetchReferenceTest(unittest.TestCase):
         self.assertEqual(url, fs.REFERENCE_CSV_URL)
         return self.csv
 
-    def run_main(self, fetch=None):
+    def run_main(self, fetch=None, extra=()):
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch.object(fs, "XRAY_ARCHIVE_BYTES", self.sizes[fs.XRAY_ARCHIVE_URL]),
@@ -991,7 +1089,7 @@ class FetchReferenceTest(unittest.TestCase):
             contextlib.redirect_stderr(err),
         ):
             code = fs.main(
-                ["--dest", str(self.dest), "--only", "xray-reference"],
+                ["--dest", str(self.dest), "--only", "xray-reference", *extra],
                 open_source=self.open_source,
                 xray_bytes=self.sizes[fs.XRAY_ARCHIVE_URL],
                 fetch_bytes_fn=fetch or self.fetch_csv,
@@ -1086,6 +1184,55 @@ class FetchReferenceTest(unittest.TestCase):
         code, _, _ = self.run_main()
         self.assertEqual(code, 0)
         self.assertEqual(reads, [])
+
+    def test_a_test_image_with_the_wrong_bytes_is_downloaded_again(self):
+        self.run_main()
+        victim = self.dest / "reference" / "test" / f"nih-{self.ids('test')[0]}.png"
+        good = victim.read_bytes()
+        victim.write_bytes(bytes(len(good)))
+        code, out, err = self.run_main()
+        self.assertEqual(code, 0, err)
+        self.assertIn(
+            f"{victim.name}: size or CRC-32 differs from the archive; downloaded again", out
+        )
+        self.assertIn("test: 8 images (1 downloaded)", out)
+        self.assertEqual(victim.read_bytes(), good)
+
+    def test_the_report_counts_a_retry_and_the_files_of_the_split(self):
+        handler = type("F", (_FlakyHandler,), {"script": [503], "seen": [], "payload": self.csv})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}/labels.csv"
+
+        def flaky(_url, **kwargs):
+            return fs.fetch_bytes(url, sleep=lambda _delay: None, **kwargs)
+
+        report = self.dest / "reference-report.jsonl"
+        code, _, err = self.run_main(
+            fetch=flaky, extra=("--reference-splits", "test", "--report", str(report))
+        )
+        self.assertEqual(code, 0, err)
+        start, end = [json.loads(line) for line in report.read_text().splitlines()]
+        self.assertEqual(start, {"event": "start", "set": "xray-reference test"})
+        self.assertEqual(
+            {k: end[k] for k in ("downloaded", "present", "retries", "result")},
+            {"downloaded": 8, "present": 0, "retries": 1, "result": "ok"},
+        )
+        self.assertIn("HTTP 503", err)
+
+    def test_the_report_of_a_failed_reference_run_says_failed(self):
+        def failing(url, **kw):
+            raise fs.DownloadError(f"{url}: HTTP 503")
+
+        report = self.dest / "reference-failed.jsonl"
+        code, _, _ = self.run_main(fetch=failing, extra=("--report", str(report)))
+        self.assertEqual(code, 1)
+        end = json.loads(report.read_text().splitlines()[-1])
+        self.assertEqual(
+            (end["set"], end["result"]), ("xray-reference fit threshold test", "failed")
+        )
 
     def test_a_csv_with_the_wrong_checksum_is_refused(self):
         code, _, err = self.run_main(fetch=lambda url, **kw: self.csv + b"x")
@@ -1545,6 +1692,96 @@ class FetchWebTest(unittest.TestCase):
         with mock.patch.object(fs, "fetch_web", lambda dest, fetch, **kw: seen.append(dest) or 0):
             code = fs.main(["--dest", str(self.dest), "--only", "web-calibration"])
         self.assertEqual((code, seen), (0, [self.dest]))
+
+
+class SummaryTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.report = self.folder / "fetch-report.jsonl"
+
+    def write(self, *records: dict) -> None:
+        self.report.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+    def end(self, name: str, seconds: float, downloaded=0, present=0, retries=0, result="ok"):
+        return {
+            "event": "end",
+            "set": name,
+            "seconds": seconds,
+            "downloaded": downloaded,
+            "present": present,
+            "retries": retries,
+            "result": result,
+        }
+
+    def summary(self, *args: str) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = fs.main(["--summary", str(self.report), *args])
+        self.assertEqual(code, 0)
+        return out.getvalue()
+
+    def rows(self, text: str) -> list[list[str]]:
+        table = [line for line in text.splitlines() if line.startswith("| ")][2:]
+        return [[cell.strip() for cell in line.strip("|").split("|")] for line in table]
+
+    def test_one_row_per_set_in_run_order(self):
+        self.write(
+            {"event": "start", "set": "xray"},
+            self.end("xray", 4.2, present=4),
+            {"event": "start", "set": "xray-reference test"},
+            self.end("xray-reference test", 125.0, downloaded=598, present=2, retries=3),
+            {"event": "start", "set": "ct"},
+            self.end("ct", 61.0, result="failed (DownloadError)"),
+        )
+        rows = self.rows(self.summary())
+        self.assertEqual(
+            rows,
+            [
+                ["xray", "0:04", "0", "4", "0", "ok"],
+                ["xray-reference test", "2:05", "598", "2", "3", "ok"],
+                ["ct", "1:01", "0", "0", "0", "failed (DownloadError)"],
+            ],
+        )
+
+    def test_a_set_with_a_start_and_no_end_did_not_finish(self):
+        self.write(
+            {"event": "start", "set": "xray"},
+            self.end("xray", 3.0, present=4),
+            {"event": "start", "set": "xray-reference test"},
+        )
+        rows = self.rows(self.summary())
+        self.assertEqual(rows[1][0], "xray-reference test")
+        self.assertEqual(rows[1][-1], "did not finish")
+        self.assertIn("Total fetch time: 0:03", self.summary())
+
+    def test_the_cache_line_names_the_key_or_a_cold_run(self):
+        self.write({"event": "start", "set": "xray"}, self.end("xray", 1.0))
+        self.assertIn("Cache: none (cold run)", self.summary())
+        text = self.summary("--cache-key", "input-samples-abc-1-1")
+        self.assertIn("Cache: input-samples-abc-1-1", text)
+
+    def test_the_manifest_hashes_are_printed_when_the_manifest_is_there(self):
+        self.write({"event": "start", "set": "xray"}, self.end("xray", 1.0))
+        manifest = self.folder / "manifest.json"
+        self.assertIn("Manifest: not written", self.summary("--manifest", str(manifest)))
+        manifest.write_text(json.dumps({"ids_sha256": "a" * 64, "csv_sha256": "b" * 64}))
+        text = self.summary("--manifest", str(manifest))
+        self.assertIn(f"Manifest ids_sha256: `{'a' * 64}`", text)
+        self.assertIn(f"Manifest csv_sha256: `{'b' * 64}`", text)
+
+    def test_a_line_cut_short_by_a_kill_is_skipped(self):
+        self.write({"event": "start", "set": "xray"}, self.end("xray", 1.0, present=4))
+        with self.report.open("a", encoding="utf-8") as handle:
+            handle.write('{"event": "start", "set": "xray-ref')
+        rows = self.rows(self.summary())
+        self.assertEqual(rows, [["xray", "0:01", "0", "4", "0", "ok"]])
+
+    def test_a_missing_report_still_prints_a_table(self):
+        text = self.summary()
+        self.assertIn("no report was written", text)
+        self.assertIn("Cache: none (cold run)", text)
 
 
 if __name__ == "__main__":

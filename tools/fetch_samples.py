@@ -27,6 +27,10 @@ files are read (under 10 MB in all), and each one is checked against a SHA-256 p
     python tools/fetch_samples.py --only ct        # just the CTs: data/samples/<id>/ct.nii.gz
     python tools/fetch_samples.py --list           # every CT subject with its study type and size
     python tools/fetch_samples.py --subjects s0058 s0513 --dest /tmp/samples
+    python tools/fetch_samples.py --only ct --report fetch-report.jsonl
+                                                   # add a start and an end line for the run
+    python tools/fetch_samples.py --summary fetch-report.jsonl
+                                                   # print a Markdown table of a report
 
 Standard library only (Python 3.12+).
 """
@@ -132,6 +136,14 @@ class ZipFormatError(Exception):
     """The archive does not look like what the ZIP specification says it should."""
 
 
+# What a run did, for the report: files fetched or found, and requests retried.
+_COUNTS = {"downloaded": 0, "present": 0, "retries": 0}
+
+
+def _count(name: str) -> None:
+    _COUNTS[name] += 1
+
+
 class DownloadError(Exception):
     """A download failed for good (not retryable, or out of retries). The message names the URL."""
 
@@ -193,6 +205,7 @@ def fetch_bytes(
             if not is_retryable(exc) or failures > retries:
                 raise DownloadError(f"{url}: {_describe(exc)}") from exc
             delay = retry_delay(exc, failures, delays)
+            _count("retries")
             print(f"  {_describe(exc)} for {url}, retrying in {delay:g} s", file=sys.stderr)
             sleep(delay)
 
@@ -273,6 +286,7 @@ class HttpRangeSource:
                 if not is_retryable(exc):
                     raise
                 delay = retry_delay(exc, failures)
+                _count("retries")
                 print(f"  network error ({exc}), retrying in {delay:g} s", file=sys.stderr)
                 time.sleep(delay)
 
@@ -291,6 +305,7 @@ class HttpRangeSource:
                 if failures > self.retries or not is_retryable(exc):
                     raise
                 delay = retry_delay(exc, failures)
+                _count("retries")
                 print(
                     f"  {_describe(exc)} for {self.url}, retrying in {delay:g} s", file=sys.stderr
                 )
@@ -801,7 +816,11 @@ def fetch_xray(
         )
     if xray_present(dest, sample, calibration):
         print(f"{sample.image_id}: already present ({path})")
+        _count("present")
         return False
+    if path.exists():
+        path.unlink()
+        print(f"{sample.image_id}: SHA-256 differs from the pin; downloaded again")
     entry = members.get(sample.image_id)
     if entry is None or source is None:
         raise XrayFetchError(f"{sample.image_id}.png is not in the archive")
@@ -813,6 +832,7 @@ def fetch_xray(
         raise ChecksumError(
             f"{sample.image_id}: SHA-256 is {actual}, pinned {sample.sha256}; file deleted"
         )
+    _count("downloaded")
     return True
 
 
@@ -893,11 +913,16 @@ def fetch_cts(
     for s in chosen:
         dest = args.dest / s.subject_id / "ct.nii.gz"
         write_meta(s, args.dest)
-        if dest.exists() and dest.stat().st_size == s.ct.uncompressed_size:
+        if _member_present(dest, s.ct):
             print(f"{s.subject_id}: already present ({dest})")
+            _count("present")
             continue
+        if dest.exists():
+            dest.unlink()
+            print(f"{s.subject_id}: size or CRC-32 differs from the archive; downloaded again")
         print(f"{s.subject_id}: downloading {s.ct.compressed_size / 1e6:.1f} MB -> {dest}")
         extract_member(source, s.ct, dest)
+        _count("downloaded")
     name = "ATTRIBUTION-ct-extra.md" if extra else "ATTRIBUTION.md"
     (args.dest / name).write_text(attribution(chosen), encoding="utf-8")
     print(f"wrote {args.dest / name}")
@@ -1130,8 +1155,17 @@ def fetch_reference(
             for image_id in ids:
                 source, entry = members[f"{image_id}.png"]
                 target = folder / split / f"nih-{image_id}.png"
-                if not _member_present(target, entry):
+                if _member_present(target, entry):
+                    _count("present")
+                else:
+                    if target.exists():
+                        target.unlink()
+                        print(
+                            f"{target.name}: size or CRC-32 differs from the archive; "
+                            "downloaded again"
+                        )
                     extract_member(source, entry, target)  # checks size and CRC-32
+                    _count("downloaded")
                     fetched += 1
             print(f"{split}: {len(ids)} images ({fetched} downloaded)")
         ids_json = json.dumps(splits, sort_keys=True, separators=(",", ":"))
@@ -1572,6 +1606,7 @@ def _fetch_commons(
     def fetch_one(image: WikiImage) -> None:
         path = folder / image.kind / image.file if by_kind else folder / image.file
         if path.is_file() and sha256_file(path) == image.sha256:
+            _count("present")
             return
         if not state["first"]:
             sleep(pause)
@@ -1587,6 +1622,7 @@ def _fetch_commons(
             partial.replace(path)
         finally:
             partial.unlink(missing_ok=True)
+        _count("downloaded")
 
     def attempt(image: WikiImage, again: bool) -> bool:
         try:
@@ -1670,6 +1706,70 @@ def fetch_web(
     return 0
 
 
+# ---------------------------------------------------------------------- run report
+def _set_name(args: argparse.Namespace) -> str:
+    """The name a run goes by in the report: `--only`, with the splits for the reference images."""
+    if args.only == "xray-reference":
+        return f"xray-reference {' '.join(args.reference_splits)}"
+    return args.only or "all"
+
+
+def _write_report(path: Path, record: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, sort_keys=True) + "\n")
+
+
+def _minutes(seconds: float) -> str:
+    whole = round(seconds)
+    return f"{whole // 60}:{whole % 60:02d}"
+
+
+def render_summary(report: Path, cache_key: str, manifest: Path | None) -> str:
+    """A Markdown table with one row per set of the report, in run order. A set with a start line
+    and no end line (the run was killed) reads `did not finish`. Under it: the cache key that was
+    restored, the total fetch time and the manifest's hashes."""
+    rows: list[dict] = []
+    lines = report.read_text(encoding="utf-8").splitlines() if report.is_file() else []
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:  # a line cut short when the run was killed
+            continue
+        if record["event"] == "start":
+            rows.append({"set": record["set"], "end": None})
+            continue
+        row = next(r for r in reversed(rows) if r["set"] == record["set"] and r["end"] is None)
+        row["end"] = record
+    out = [
+        "### Sample fetch",
+        "",
+        "| Set | Time | Downloaded | Already present | Retries | Result |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    total = 0.0
+    for row in rows:
+        end = row["end"]
+        if end is None:
+            out.append(f"| {row['set']} | - | - | - | - | did not finish |")
+            continue
+        total += end["seconds"]
+        out.append(
+            f"| {row['set']} | {_minutes(end['seconds'])} | {end['downloaded']} | "
+            f"{end['present']} | {end['retries']} | {end['result']} |"
+        )
+    if not rows:
+        out.append("| (no report was written) | - | - | - | - | - |")
+    out += ["", f"Cache: {cache_key or 'none (cold run)'}", f"Total fetch time: {_minutes(total)}"]
+    if manifest is not None and manifest.is_file():
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        out.append(f"Manifest ids_sha256: `{data['ids_sha256']}`")
+        out.append(f"Manifest csv_sha256: `{data['csv_sha256']}`")
+    else:
+        out.append("Manifest: not written")
+    return "\n".join(out) + "\n"
+
+
 def main(
     argv: list[str] | None = None,
     open_source: OpenSource = HttpRangeSource,
@@ -1706,8 +1806,63 @@ def main(
         + "); the manifest always lists every split",
     )
     parser.add_argument("--list", action="store_true", help="list CT subjects and exit")
+    parser.add_argument(
+        "--report",
+        type=Path,
+        metavar="PATH",
+        help="append a JSON line when the run starts and one when it ends (seconds, files "
+        "downloaded and already present, retries, result)",
+    )
+    parser.add_argument(
+        "--summary",
+        type=Path,
+        metavar="PATH",
+        help="print a Markdown table of the report at PATH and exit",
+    )
+    parser.add_argument("--cache-key", default="", help="with --summary: the restored cache key")
+    parser.add_argument(
+        "--manifest", type=Path, help="with --summary: the reference manifest to quote"
+    )
     args = parser.parse_args(argv)
 
+    if args.summary:
+        print(render_summary(args.summary, args.cache_key, args.manifest), end="")
+        return 0
+    if not args.report:
+        return _fetch(args, parser, open_source, xray_bytes, fetch_bytes_fn)
+
+    name = _set_name(args)
+    _write_report(args.report, {"event": "start", "set": name})
+    _COUNTS.update(downloaded=0, present=0, retries=0)
+    started = time.monotonic()
+    result = "failed"
+    try:
+        code = _fetch(args, parser, open_source, xray_bytes, fetch_bytes_fn)
+        result = "ok" if code == 0 else "failed"
+        return code
+    except BaseException as exc:
+        result = f"failed ({type(exc).__name__})"
+        raise
+    finally:
+        _write_report(
+            args.report,
+            {
+                "event": "end",
+                "set": name,
+                "seconds": round(time.monotonic() - started, 1),
+                **_COUNTS,
+                "result": result,
+            },
+        )
+
+
+def _fetch(
+    args: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+    open_source: OpenSource,
+    xray_bytes: int,
+    fetch_bytes_fn: Callable[..., bytes],
+) -> int:
     if args.only in (None, "ct") or args.list:
         fetch_cts(args, open_source, parser)
         if args.list:
