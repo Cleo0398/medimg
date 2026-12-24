@@ -47,6 +47,7 @@ jobs:
       samples: ${{ steps.filter.outputs.samples == 'true' }}
       input-check: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.input-check == 'true' }}
       light-images: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.light-images == 'true' }}
+      ai-image: ${{ steps.scope.outputs.full == 'true' || steps.filter.outputs.ai-image == 'true' }}
     steps:
       - id: scope
         run: echo "full=${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}" >> "$GITHUB_OUTPUT"
@@ -114,6 +115,14 @@ jobs:
               - backend/core-service/**
               - frontend/**
               - deploy/**
+              - .github/workflows/ci.yml
+            ai-image:
+              - ai/inference/Dockerfile
+              - ai/inference/pyproject.toml
+              - ai/inference/.dockerignore
+              - deploy/ci/image-*.py
+              - deploy/ci/worker-*.py
+              - deploy/ci/compare-image-facts.py
               - .github/workflows/ci.yml
             stack:
               - backend/core-service/**
@@ -703,12 +712,182 @@ jobs:
         if: always()
         run: docker compose -f deploy/docker-compose.yml --profile full down -v
 
+  # The ai-worker image (both roles) built for both platforms with plain `docker build`, no cache
+  # on either: the cache's 10 GB limit is full of amd64 layers. The packages are listed with the
+  # kind of wheel each came from and the imports run with the network off, which also shows that
+  # the weights are in the image. The arm64 job then starts both roles from the compose file as
+  # it is.
+  ai-image-amd64:
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (needs.changes.outputs.ai-image == 'true'
+      || (github.event_name == 'workflow_dispatch' && inputs.run == 'arm64-images')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      worker-facts: ${{ steps.worker-facts.outputs.worker-facts }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v7
+      - name: Script self-tests
+        run: |
+          python3 deploy/ci/image-facts.py --self-test
+          python3 deploy/ci/worker-packages.py --self-test
+          python3 deploy/ci/worker-imports.py --self-test
+      - name: Build ai-worker image (linux/amd64)
+        run: |
+          start=$(date +%s)
+          docker build --target runtime -t medimg-ai-worker:dev ai/inference
+          echo "WORKER_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+      - name: Facts of ai-worker (linux/amd64)
+        id: worker-facts
+        run: |
+          python3 deploy/ci/image-facts.py --image medimg-ai-worker:dev --kind worker \
+            --build-seconds "$WORKER_SECONDS" --output-name worker-facts \
+            --packages-script "$GITHUB_WORKSPACE/deploy/ci/worker-packages.py"
+      - name: ai-worker linux/amd64, imports with the network off
+        run: |
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE/deploy/ci/worker-imports.py:/check/imports.py:ro" \
+            --entrypoint python medimg-ai-worker:dev /check/imports.py \
+            || { echo "::error::ai-worker linux/amd64: the import check failed"; exit 1; }
+
+  ai-image-arm64:
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (needs.changes.outputs.ai-image == 'true'
+      || (github.event_name == 'workflow_dispatch' && inputs.run == 'arm64-images')) }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      COMPOSE_FILE: deploy/docker-compose.yml
+    outputs:
+      worker-facts: ${{ steps.worker-facts.outputs.worker-facts }}
+    steps:
+      # The runner must really be arm64 and carry the tools the job uses; the disk and Docker
+      # figures stay in the log and the summary. The runner has room for one copy of the image,
+      # so there is no disk clean-up step.
+      - name: Runner check (linux/arm64)
+        run: |
+          fail() { echo "::error::linux/arm64 runner: $*"; exit 1; }
+          for tool in docker python3; do
+            command -v "$tool" > /dev/null || fail "$tool is missing"
+          done
+          uname -m; nproc; free -g; df -h /
+          docker version; docker buildx version; docker compose version
+          echo "storage driver: $(docker info -f '{{.Driver}}')"
+          [ "$(uname -m)" = aarch64 ] || fail "uname -m is $(uname -m), expected aarch64"
+          {
+            echo "### arm64 runner (ai-worker)"
+            echo '```'
+            df -h /
+            docker --version
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v7
+      - name: Script self-tests
+        run: |
+          python3 deploy/ci/image-facts.py --self-test
+          python3 deploy/ci/worker-packages.py --self-test
+          python3 deploy/ci/worker-imports.py --self-test
+      - name: Build ai-worker image (linux/arm64)
+        run: |
+          start=$(date +%s)
+          docker build --target runtime -t medimg-ai-worker:dev ai/inference
+          echo "WORKER_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+      - name: Facts of ai-worker (linux/arm64)
+        id: worker-facts
+        run: |
+          python3 deploy/ci/image-facts.py --image medimg-ai-worker:dev --kind worker \
+            --build-seconds "$WORKER_SECONDS" --output-name worker-facts \
+            --packages-script "$GITHUB_WORKSPACE/deploy/ci/worker-packages.py"
+      - name: ai-worker linux/arm64, imports with the network off
+        run: |
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE/deploy/ci/worker-imports.py:/check/imports.py:ro" \
+            --entrypoint python medimg-ai-worker:dev /check/imports.py \
+            || { echo "::error::ai-worker linux/arm64: the import check failed"; exit 1; }
+      # The compose file is used as it is, with the image built above; Docker pulls the arm64
+      # variants of Redis and SeaweedFS by itself. This starts both roles of the worker.
+      - name: Start both worker roles (linux/arm64)
+        run: docker compose up -d --no-build --wait --wait-timeout 300 ai-worker ingest-worker
+      - name: Every container runs an arm64 image
+        run: |
+          fail=0
+          for service in redis seaweedfs ai-worker ingest-worker; do
+            id=$(docker compose ps -q "$service" || true)
+            if [ -z "$id" ]; then
+              echo "::error::workers linux/arm64: no running container for $service"
+              fail=1
+              continue
+            fi
+            image=$(docker inspect -f '{{.Image}}' "$id")
+            arch=$(docker image inspect -f '{{.Architecture}}' "$image")
+            echo "$service $arch"
+            if [ "$arch" != arm64 ]; then
+              echo "::error::workers linux/arm64: $service does not run an arm64 image"
+              fail=1
+            fi
+          done
+          [ "$fail" = 0 ] || exit 1
+      - name: Both roles answer /health
+        run: |
+          url=http://127.0.0.1:8090/health
+          probe="import urllib.request; urllib.request.urlopen('$url', timeout=3)"
+          for service in ai-worker ingest-worker; do
+            docker compose exec -T "$service" python -c "$probe" \
+              || { echo "::error::$service linux/arm64: /health did not answer"; exit 1; }
+          done
+      # Each role writes a heartbeat key to Redis once it is consuming.
+      - name: Both roles write a heartbeat
+        run: |
+          for pattern in 'ai:worker:cpu:*' 'imaging:worker:*'; do
+            found=
+            for _ in $(seq 24); do
+              found=$(docker compose exec -T redis redis-cli --scan --pattern "$pattern" || true)
+              [ -n "$found" ] && break
+              sleep 5
+            done
+            if [ -z "$found" ]; then
+              echo "::error::workers linux/arm64: no Redis key $pattern within 120 s"
+              exit 1
+            fi
+            echo "$pattern: $found"
+          done
+      # The worker logs this line and keeps running, so the health check alone would not show it.
+      - name: The model warm-up did not fail
+        run: |
+          logs=$(docker compose logs --no-color ai-worker)
+          if echo "$logs" | grep -q 'model warmup failed'; then
+            echo "::error::ai-worker linux/arm64: the log has a 'model warmup failed' line"
+            exit 1
+          fi
+      - name: Service logs
+        if: failure()
+        run: |
+          for s in ai-worker ingest-worker redis seaweedfs; do
+            echo "::group::$s"
+            docker compose logs --no-color --tail 200 "$s" || true
+            echo "::endgroup::"
+          done
+      - name: Stop the workers
+        if: always()
+        run: docker compose down -v
+
   # Fails unless every image job passed. On pushes to dev and main and on the manual image run the
   # report always runs and a skipped image job fails it, so a later filter edit cannot switch the
   # arm64 proof off unnoticed.
   image-report:
-    needs: [light-images-amd64, light-images-arm64]
-    if: ${{ !cancelled() && (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' && inputs.run == 'arm64-images' || needs.light-images-arm64.result != 'skipped') }}
+    needs: [light-images-amd64, light-images-arm64, ai-image-amd64, ai-image-arm64]
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'push'
+      && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+      || github.event_name == 'workflow_dispatch' && inputs.run == 'arm64-images'
+      || needs.light-images-arm64.result != 'skipped'
+      || needs.ai-image-arm64.result != 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:

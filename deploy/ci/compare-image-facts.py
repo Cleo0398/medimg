@@ -16,7 +16,8 @@ also reads IMAGES_REQUIRED.
 --compare: reads the facts of every job output named `*facts` (written by image-facts.py) and
   checks, per image, that both linux/amd64 and linux/arm64 are present, that `uname -m` matches
   the platform, that each list meets its floor and that the two lists are equal (a unified diff is
-  printed otherwise). The size is the content size, the output of `du -skx /` run inside the
+  printed otherwise, and a worker package that is compiled on one platform and pure Python on
+  the other is named). The size is the content size, the output of `du -skx /` run inside the
   image, which counts the same files the same way whatever the storage driver; a facts object
   without it is an error. For the ai-worker a gap above 15 % between the platforms warns. The
   size from `docker image inspect` stays in the table and reads "not comparable" when the two
@@ -37,7 +38,7 @@ SIZE_WARN_RATIO = 0.15
 MAX_DIFF_LINES = 80
 # The images each kind of job must report once it has succeeded, by job name prefix. A succeeded
 # job whose facts are missing would otherwise leave its image out of the comparison unnoticed.
-EXPECTED_IMAGES = {"light-images-": ("core-service", "web")}
+EXPECTED_IMAGES = {"light-images-": ("core-service", "web"), "ai-image-": ("ai-worker",)}
 
 
 def load_image_facts():
@@ -99,6 +100,17 @@ def missing_facts(needs):
     return errors
 
 
+def kind_clashes(amd_items, arm_items):
+    """One line for each package whose name and version are on both platforms with a different
+    wheel kind (compiled on one, pure Python on the other)."""
+    def kinds(items):
+        return dict(item.rsplit(" ", 1) for item in items)
+
+    amd, arm = kinds(amd_items), kinds(arm_items)
+    return [f"{package} is {amd[package]} on {PLATFORMS[0]} and {arm[package]} on {PLATFORMS[1]}"
+            for package in sorted(amd.keys() & arm.keys()) if amd[package] != arm[package]]
+
+
 def compare(facts, image_facts):
     """(table and messages, error count)."""
     by_image = {}
@@ -140,6 +152,9 @@ def compare(facts, image_facts):
             if a != b:
                 diff = list(difflib.unified_diff(a, b, "linux/amd64", "linux/arm64", lineterm="", n=0))
                 error(f"{image}: the lists differ between linux/amd64 and linux/arm64")
+                if got[PLATFORMS[0]]["kind"] == "worker":
+                    for clash in kind_clashes(a, b):
+                        error(f"{image}: {clash}")
                 messages.extend(diff[:MAX_DIFF_LINES])
                 if len(diff) > MAX_DIFF_LINES:
                     messages.append(f"... {len(diff) - MAX_DIFF_LINES} more diff lines")
@@ -259,6 +274,32 @@ def self_test():
 
     only_core = {job: {"result": "success", "outputs": {"core-facts": v["outputs"]["core-facts"]}}
                  for job, v in light_needs().items()}
+
+    def ai_needs(arm_outputs=None, arm_result="success", amd_items=workers, arm_items=workers):
+        def out(platform, items):
+            return {"worker-facts": json.dumps(fact("ai-worker", "worker", platform, items))}
+
+        return {"ai-image-amd64": {"result": "success", "outputs": out("linux/amd64", amd_items)},
+                "ai-image-arm64": {"result": arm_result,
+                                   "outputs": out("linux/arm64", arm_items)
+                                   if arm_outputs is None else arm_outputs}}
+
+    light_arm_core = light_needs()
+    light_arm_core["light-images-arm64"]["outputs"] = {
+        "core-facts": light_arm_core["light-images-arm64"]["outputs"]["core-facts"]}
+    light_one_platform = compare_needs(light_arm_core, imf)
+    ai_no_facts = compare_needs(ai_needs(arm_outputs={}), imf)
+    ai_only = {"light-images-amd64": {"result": "skipped"},
+               "light-images-arm64": {"result": "skipped"}, **ai_needs()}
+    ai_only_report = compare_needs(ai_only, imf)
+    both = {**light_needs(), **ai_needs()}
+    both_report = compare_needs(both, imf)
+    kind_clash = compare_needs(
+        ai_needs(arm_items=workers[:3] + ["nnunetv2==2.6.0 binary"]), imf)
+    web_changed = run(fact("web", "web", "linux/amd64", web),
+                      fact("web", "web", "linux/arm64", [web[0], f"assets/a.js {'1' * 64}"]))
+    version_clash = compare_needs(
+        ai_needs(arm_items=workers[:3] + ["nnunetv2==2.7.0 pure"]), imf)
     web_missing = compare_needs(only_core, imf)
     floors = run(fact("core-service", "core", "linux/amd64", jars), fact("core-service", "core", "linux/arm64", jars, min_jars=1))
     three = needs(fact("web", "web", "linux/arm64", web), fact("web", "web", "linux/amd64", web))
@@ -334,6 +375,47 @@ def self_test():
          missing_facts(light_needs(arm_result="failure", arm_outputs={})), []),
         ("a job outside the map adds nothing",
          missing_facts({"other-job": {"result": "success", "outputs": {}}}), []),
+        ("the worker jobs are expected to report the worker",
+         EXPECTED_IMAGES.get("ai-image-"), ("ai-worker",)),
+        ("a complete pair of worker jobs passes", compare_needs(ai_needs(), imf)[1], 0),
+        ("a worker job with no worker facts fails", ai_no_facts[1], 2),
+        ("the missing worker facts are named with their job",
+         "::error::ai-image-arm64 succeeded but reported no facts for ai-worker" in ai_no_facts[0]
+         and "::error::ai-worker: no linux/arm64 facts" in ai_no_facts[0], True),
+        ("the other worker job is not blamed", "ai-image-amd64 succeeded but" in ai_no_facts[0],
+         False),
+        ("a light job with only core facts fails on that platform", light_one_platform[1], 2),
+        ("only the light job that lacks the web facts is named",
+         "::error::light-images-arm64 succeeded but reported no facts for web"
+         in light_one_platform[0]
+         and "light-images-amd64 succeeded but" not in light_one_platform[0], True),
+        ("a web row for the missing platform is not made up",
+         "| web | linux/arm64 |" in light_one_platform[0], False),
+        ("a pull request with only the worker jobs passes the result check",
+         results_problems(ai_only, False), []),
+        ("a pull request with only the worker jobs compares one pair", ai_only_report[1], 0),
+        ("that pair is the worker on both platforms",
+         ("| ai-worker | linux/amd64 |" in ai_only_report[0]
+          and "| ai-worker | linux/arm64 |" in ai_only_report[0]
+          and "| web |" not in ai_only_report[0]), True),
+        ("a required event fails the two skipped light jobs",
+         results_problems(ai_only, True),
+         ["light-images-amd64: skipped (a skipped job is a failure here)",
+          "light-images-arm64: skipped (a skipped job is a failure here)"]),
+        ("a skipped worker job fails a required event",
+         results_problems(ai_needs(arm_result="skipped"), True),
+         ["ai-image-arm64: skipped (a skipped job is a failure here)"]),
+        ("light and worker jobs compare three images", both_report[1], 0),
+        ("the table has six rows", both_report[0].count("| yes |"), 6),
+        ("a package that is binary on one platform and pure on the other fails", kind_clash[1], 2),
+        ("that package is named with both kinds",
+         "::error::ai-worker: nnunetv2==2.6.0 is pure on linux/amd64 and binary on linux/arm64"
+         in kind_clash[0], True),
+        ("a package whose version differs is only a diff", version_clash[1], 1),
+        ("a changed file of a light image is a diff and not a kind difference",
+         (web_changed[1], "is " in web_changed[0].split("::error::")[-1]), (1, False)),
+        ("a version difference is not called a kind difference",
+         " is pure on " in version_clash[0], False),
         ("different floors on the two platforms fail", floors[1], 1),
         ("the failure names both floors", "min_jars is 50 on linux/amd64 and 1 on linux/arm64" in floors[0], True),
     ]
