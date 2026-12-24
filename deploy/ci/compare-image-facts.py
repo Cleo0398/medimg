@@ -16,7 +16,11 @@ also reads IMAGES_REQUIRED.
 --compare: reads the facts of every job output named `*facts` (written by image-facts.py) and
   checks, per image, that both linux/amd64 and linux/arm64 are present, that `uname -m` matches
   the platform, that each list meets its floor and that the two lists are equal (a unified diff is
-  printed otherwise). Size and build time only warn. The table goes to stdout and to
+  printed otherwise). The size is the content size, the output of `du -skx /` run inside the
+  image, which counts the same files the same way whatever the storage driver; a facts object
+  without it is an error. For the ai-worker a gap above 15 % between the platforms warns. The
+  size from `docker image inspect` stays in the table and reads "not comparable" when the two
+  runners use different storage drivers. Build time only warns. The table goes to stdout and to
   GITHUB_STEP_SUMMARY. Exits 1 on any error. Standard library only.
 """
 import difflib
@@ -100,8 +104,9 @@ def compare(facts, image_facts):
     by_image = {}
     for f in facts:
         by_image.setdefault(f["image"], {})[f["platform"]] = f
-    rows = ["| Image | Platform | Build (s) | Budget (s) | Size (MiB) | uname -m | Lists equal | Driver |",
-            "|---|---|---|---|---|---|---|---|"]
+    rows = ["| Image | Platform | Build (s) | Budget (s) | Size (MiB) | Inspect (MiB) | uname -m "
+            "| Lists equal | Driver |",
+            "|---|---|---|---|---|---|---|---|---|"]
     messages, errors = [], 0
 
     def error(text):
@@ -140,12 +145,26 @@ def compare(facts, image_facts):
                     messages.append(f"... {len(diff) - MAX_DIFF_LINES} more diff lines")
         arm, amd = got["linux/arm64"], got["linux/amd64"]
         same_driver = arm["driver"] == amd["driver"]
-        gap = abs(arm["size"] - amd["size"]) / max(arm["size"], amd["size"], 1)
+        sized = True
+        for p in PLATFORMS:
+            content = got[p].get("content_kib")
+            if not isinstance(content, int) or content <= 0:
+                sized = False
+                error(f"{image} {p}: no content size in the facts")
+        if sized and arm["kind"] == "worker":
+            gap = abs(arm["content_kib"] - amd["content_kib"]) / max(arm["content_kib"],
+                                                                     amd["content_kib"])
+            if gap > SIZE_WARN_RATIO:
+                messages.append(f"::warning::{image}: the sizes differ by {gap:.0%}, "
+                                f"above {SIZE_WARN_RATIO:.0%}")
         if not same_driver:
             messages.append(f"::notice::{image}: the runners use different storage drivers "
-                            f"({amd['driver']}, {arm['driver']}), so the sizes are not comparable")
-        elif arm["kind"] == "worker" and gap > SIZE_WARN_RATIO:
-            messages.append(f"::warning::{image}: the sizes differ by {gap:.0%}, above {SIZE_WARN_RATIO:.0%}")
+                            f"({amd['driver']}, {arm['driver']}), so the inspect sizes are not "
+                            "comparable")
+        if amd.get("data_fs") != arm.get("data_fs"):
+            messages.append(f"::notice::{image}: the Docker data is on {amd.get('data_fs')} "
+                            f"({PLATFORMS[0]}) and {arm.get('data_fs')} ({PLATFORMS[1]}), so the "
+                            "block counts may differ")
         budget = BUDGET_SECONDS[arm["kind"]]
         over = arm["build_seconds"] > budget
         if over:
@@ -155,8 +174,13 @@ def compare(facts, image_facts):
             f = got[p]
             budget_cell = f"{budget}" if p == "linux/arm64" else "-"
             time_cell = f"{f['build_seconds']}" + (" (over budget)" if over and p == "linux/arm64" else "")
-            size_cell = f"{f['size'] / 1048576:.0f}" + ("" if same_driver else " (not comparable)")
-            rows.append(f"| {image} | {p} | {time_cell} | {budget_cell} | {size_cell} | {f['uname']} | {equal} | {f['driver']} |")
+            content = f.get("content_kib")
+            size_cell = f"{content / 1024:.0f}" if isinstance(content, int) and content > 0 else "-"
+            inspect_cell = f"{f['size'] / 1048576:.0f}"
+            if not same_driver:
+                inspect_cell += " (not comparable)"
+            rows.append(f"| {image} | {p} | {time_cell} | {budget_cell} | {size_cell} | "
+                        f"{inspect_cell} | {f['uname']} | {equal} | {f['driver']} |")
     if not by_image:
         error("no image facts to compare")
     return "\n".join(rows + messages), errors
@@ -176,7 +200,8 @@ def self_test():
     def fact(image, kind, platform, items, **kw):
         base = {"image": image, "kind": kind, "platform": platform, "variant": "",
                 "uname": "x86_64" if platform == "linux/amd64" else "aarch64", "size": 100_000_000,
-                "driver": "overlayfs", "build_seconds": 100, "min_jars": 50, "items": items}
+                "driver": "overlayfs", "build_seconds": 100, "min_jars": 50, "items": items,
+                "content_kib": 100_000, "data_fs": "ext2/ext3 4096"}
         base.update(kw)
         return base
 
@@ -204,11 +229,25 @@ def self_test():
     no_arm = run(fact("web", "web", "linux/amd64", web))
     bad_uname = run(fact("web", "web", "linux/amd64", web), fact("web", "web", "linux/arm64", web, uname="x86_64"))
     big = run(fact("ai-worker", "worker", "linux/amd64", workers),
-              fact("ai-worker", "worker", "linux/arm64", workers, size=120_000_000))
+              fact("ai-worker", "worker", "linux/arm64", workers, content_kib=120_000))
     same_big = run(fact("ai-worker", "worker", "linux/amd64", workers),
-                   fact("ai-worker", "worker", "linux/arm64", workers, size=110_000_000))
+                   fact("ai-worker", "worker", "linux/arm64", workers, content_kib=110_000))
     other_driver = run(fact("ai-worker", "worker", "linux/amd64", workers, driver="overlayfs"),
                        fact("ai-worker", "worker", "linux/arm64", workers, size=300_000_000, driver="overlayfs-snapshotter"))
+    big_other_driver = run(fact("ai-worker", "worker", "linux/amd64", workers, driver="overlayfs"),
+                           fact("ai-worker", "worker", "linux/arm64", workers, content_kib=120_000,
+                                size=300_000_000, driver="overlayfs-snapshotter"))
+    big_inspect = run(fact("ai-worker", "worker", "linux/amd64", workers),
+                      fact("ai-worker", "worker", "linux/arm64", workers, size=300_000_000))
+    light_big = run(fact("web", "web", "linux/amd64", web),
+                    fact("web", "web", "linux/arm64", web, content_kib=200_000))
+    no_content = run(fact("ai-worker", "worker", "linux/amd64", workers),
+                     {k: v for k, v in fact("ai-worker", "worker", "linux/arm64", workers).items()
+                      if k != "content_kib"})
+    zero_content = run(fact("ai-worker", "worker", "linux/amd64", workers),
+                       fact("ai-worker", "worker", "linux/arm64", workers, content_kib=0))
+    other_fs = run(fact("web", "web", "linux/amd64", web),
+                   fact("web", "web", "linux/arm64", web, data_fs="xfs 4096"))
     slow = run(fact("web", "web", "linux/amd64", web), fact("web", "web", "linux/arm64", web, build_seconds=400))
     def light_needs(arm_result="success", arm_outputs=None):
         def pair(platform):
@@ -241,8 +280,28 @@ def self_test():
         ("a 17 % size gap on the worker warns", "::warning::ai-worker: the sizes differ by 17%" in big[0], True),
         ("a 17 % size gap does not fail", big[1], 0),
         ("a 9 % size gap is quiet", "::warning::ai-worker: the sizes" in same_big[0], False),
-        ("two storage drivers mark the sizes", "not comparable" in other_driver[0], True),
-        ("two storage drivers do not warn on size", "::warning::ai-worker: the sizes" in other_driver[0], False),
+        ("two storage drivers mark the inspect sizes", "(not comparable)" in other_driver[0], True),
+        ("two storage drivers mark the inspect size of each platform",
+         other_driver[0].count("(not comparable)"), 2),
+        ("one storage driver leaves the inspect sizes unmarked", "not comparable" in big[0], False),
+        ("two storage drivers do not warn when the content sizes agree",
+         "::warning::ai-worker: the sizes" in other_driver[0], False),
+        ("a 17 % content gap warns whatever the drivers",
+         "::warning::ai-worker: the sizes differ by 17%" in big_other_driver[0], True),
+        ("an inspect size gap alone does not warn",
+         "::warning::ai-worker: the sizes" in big_inspect[0], False),
+        ("a content gap on a light image does not warn",
+         "::warning::web: the sizes" in light_big[0], False),
+        ("the table shows the content size and the inspect size in MiB",
+         "| 98 | 95 |" in good[0], True),
+        ("a missing content size fails", no_content[1], 1),
+        ("a missing content size is named",
+         "::error::ai-worker linux/arm64: no content size in the facts" in no_content[0], True),
+        ("a content size of zero fails", zero_content[1], 1),
+        ("a different file system is reported",
+         "::notice::web: the Docker data is on ext2/ext3 4096 (linux/amd64) and xfs 4096 "
+         "(linux/arm64)" in other_fs[0], True),
+        ("the same file system is not reported", "the Docker data is on" in good[0], False),
         ("a build over budget warns", "over the budget of 300 s" in slow[0], True),
         ("a build over budget does not fail", slow[1], 0),
         ("no facts at all fails", compare([], imf)[1], 1),
