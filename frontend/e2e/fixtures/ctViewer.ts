@@ -42,12 +42,17 @@ export interface CtOptions {
   holdMeshes?: Promise<void>;
   /** The first structure's mesh file is not found. */
   failMesh?: boolean;
+  /** Mesh files of these labels answer 403. The set may change while the page is open. */
+  refusedMeshes?: Set<string>;
+  /** More of the model's labels, listed as meshes of the run with no file behind them. */
+  moreMeshes?: readonly string[];
 }
 
 /** The routes and files of the CT study. */
 function ctApi(options: CtOptions): { api: Record<string, unknown>; files: Map<string, Buffer> } {
   const base = `/medimg/studies/${CT.study}/series/${CT.series}`;
   const structures = options.noStructures ? [] : ct.structures;
+  const more = options.noStructures ? [] : (options.moreMeshes ?? []);
   const prediction = {
     jobId: CT.job,
     studyId: CT.study,
@@ -72,14 +77,24 @@ function ctApi(options: CtOptions): { api: Record<string, unknown>; files: Map<s
     artifacts: {
       heatmaps: {},
       segmentation: `/medimg/predictions/${CT.job}/1/segmentation.nii.gz?${SIGNED}`,
-      meshes: structures.map((s) => ({
-        label: s.label,
-        color: s.color,
-        url: `/medimg/predictions/${CT.job}/1/meshes/${s.label}.glb?${SIGNED}`,
-        triangles: 12,
-        volumeMl: s.volumeMl,
-        centroid: s.centroid,
-      })),
+      meshes: [
+        ...structures.map((s) => ({
+          label: s.label,
+          color: s.color,
+          url: `/medimg/predictions/${CT.job}/1/meshes/${s.label}.glb?${SIGNED}`,
+          triangles: 12,
+          volumeMl: s.volumeMl,
+          centroid: s.centroid,
+        })),
+        ...more.map((label, n) => ({
+          label,
+          color: '#4c9f70',
+          url: `/medimg/predictions/${CT.job}/1/meshes/${label}.glb?${SIGNED}`,
+          triangles: 12,
+          volumeMl: 0.5 - n / 100,
+          centroid: [0, 0, 0],
+        })),
+      ],
     },
     inputCheck: null,
   };
@@ -157,6 +172,8 @@ export async function serve(page: Page, options: CtOptions = {}) {
     if (url.pathname.startsWith('/medimg/')) {
       if (url.searchParams.get('X-Amz-Signature') !== 'e2e') return route.fulfill({ status: 403 });
       if (url.pathname.endsWith('.glb') && holdMeshes) await holdMeshes;
+      const mesh = /\/meshes\/([^/]+)\.glb$/.exec(url.pathname)?.[1];
+      if (mesh && options.refusedMeshes?.has(mesh)) return route.fulfill({ status: 403 });
       const file = files.get(url.pathname);
       if (!file) return route.fulfill({ status: 404 });
       const type = url.pathname.endsWith('.png') ? 'image/png' : 'application/octet-stream';
