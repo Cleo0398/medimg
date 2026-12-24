@@ -566,6 +566,7 @@ export const ja: Messages = {
       },
       clipFrom: '{{axis}}: 開始',
       clipTo: '{{axis}}: 終了',
+      clipActive: 'クリッピング中',
       clipWaiting: 'メッシュの読み込みを待っています…',
       hint: '左ドラッグ: 回転 · 右ドラッグ: パン · ホイール: ズーム · 構造をクリック: MPRで表示',
       noMeshes: 'この実行には3Dメッシュがありません',

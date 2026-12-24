@@ -558,6 +558,7 @@ export const ko: Messages = {
       },
       clipFrom: '{{axis}}: 시작',
       clipTo: '{{axis}}: 끝',
+      clipActive: '클리핑 적용 중',
       clipWaiting: '메시 불러오기를 기다리는 중…',
       hint: '왼쪽 드래그: 회전 · 오른쪽 드래그: 이동 · 휠: 확대/축소 · 구조 클릭: MPR에서 보기',
       noMeshes: '이 실행에는 3D 메시가 없습니다',

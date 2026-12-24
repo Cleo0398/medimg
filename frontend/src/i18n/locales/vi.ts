@@ -559,6 +559,7 @@ export const vi = {
       },
       clipFrom: '{{axis}}: từ',
       clipTo: '{{axis}}: đến',
+      clipActive: 'Đang cắt',
       clipWaiting: 'Đang chờ mô hình tải xong…',
       hint: 'Kéo chuột trái: xoay · Chuột phải: di chuyển · Lăn: thu phóng · Nhấp vào cơ quan: xem trên MPR',
       noMeshes: 'Lần chạy này không có mô hình 3D',

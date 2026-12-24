@@ -11,10 +11,12 @@ import { ctStudy, SEG_JOB_ID, SEG_LABELS, segModel, segPrediction, tokens } from
 import i18n, { setLanguage } from '@/i18n';
 import { ANATOMY } from '@/i18n/glossary';
 import { renderWithProviders } from '@/test/render';
+import { windowOf } from '@/test/viewport';
 import { stubToolbarSize } from '@/test/toolbarSize';
 import { API, server } from '@/test/server';
 import ViewerPage from '../ViewerPage';
-import { VolumeBackendsContext } from './backends';
+import { VolumeBackendsContext, type VolumeBackends } from './backends';
+import { MeshView } from './mesh/MeshView';
 
 const VOLUME_URL = ctStudy.series[0]?.volumeUrl ?? '';
 
@@ -956,5 +958,160 @@ describe('VolumeStudyView', () => {
       await act(() => i18n.changeLanguage('vi'));
       expect(screen.getByTestId('mpr-crosshair')).toHaveTextContent('10,3; -3,0; 40,0');
     });
+  });
+});
+
+describe('VolumeStudyView clipping panel on a phone', () => {
+  let win: ReturnType<typeof windowOf>;
+
+  beforeEach(() => {
+    useAuthStore.getState().setSession(tokens('acc', 'ref'));
+    useWorkspaceStore.getState().resetWorkspace();
+  });
+  afterEach(() => {
+    win.restore();
+  });
+
+  async function openMesh(width: number) {
+    win = windowOf(width);
+    const user = userEvent.setup();
+    serve();
+    await renderVolumeViewer();
+    await user.click(screen.getByRole('tab', { name: '3D' }));
+    await screen.findByTestId('clip-x');
+    return user;
+  }
+
+  const panel = () => {
+    const found = document.querySelector<HTMLElement>('fieldset.mesh-view__clip');
+    if (!found) throw new Error('the clipping panel is not on the page');
+    return found;
+  };
+
+  it('folds the panel behind a bar that names it and says whether it is open', async () => {
+    await openMesh(375);
+
+    const bar = screen.getByRole('button', { name: 'Clipping (LPS, mm)' });
+    expect(bar).toHaveAttribute('aria-expanded', 'false');
+    expect(bar).toHaveAttribute('aria-controls', panel().id);
+    expect(panel()).toHaveAttribute('hidden');
+    expect(within(panel()).queryByRole('slider')).not.toBeInTheDocument();
+  });
+
+  it('opens and closes the panel with the bar, and Escape closes it and returns to the bar', async () => {
+    const user = await openMesh(375);
+    const bar = screen.getByRole('button', { name: 'Clipping (LPS, mm)' });
+
+    await user.click(bar);
+    expect(bar).toHaveAttribute('aria-expanded', 'true');
+    expect(panel()).not.toHaveAttribute('hidden');
+    expect(within(panel()).getAllByRole('slider')).toHaveLength(6);
+
+    await user.click(bar);
+    expect(bar).toHaveAttribute('aria-expanded', 'false');
+    expect(panel()).toHaveAttribute('hidden');
+
+    await user.click(bar);
+    await user.keyboard('{Tab}{Escape}');
+    expect(panel()).toHaveAttribute('hidden');
+    expect(bar).toHaveFocus();
+  });
+
+  it('tags the bar while a clip is set, and Clear clipping removes the tag', async () => {
+    const user = await openMesh(375);
+    const bar = screen.getByRole('button', { name: 'Clipping (LPS, mm)' });
+    expect(bar).not.toHaveAccessibleDescription();
+
+    await user.click(bar);
+    const from = within(screen.getByTestId('clip-x')).getByRole('slider', {
+      name: 'Right → Left (x): from',
+    });
+    fireEvent.keyDown(from, RIGHT_KEY);
+    await user.click(bar);
+    expect(bar).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(bar).toHaveAccessibleDescription('Clipped'));
+    expect(bar).toHaveAccessibleName('Clipping (LPS, mm)');
+
+    await user.click(screen.getByRole('button', { name: /Clear clipping/ }));
+    expect(bar).not.toHaveAccessibleDescription();
+  });
+
+  it.each([
+    [800, true],
+    [375, false],
+  ])(
+    'shows the tag in the legend while a clip is set, unless the panel is folded (%i px)',
+    async (width, shown) => {
+      const user = await openMesh(width);
+      if (width < 576) await user.click(screen.getByRole('button', { name: 'Clipping (LPS, mm)' }));
+      const z = within(screen.getByTestId('clip-z')).getByRole('slider', {
+        name: 'Inferior → Superior (z): from',
+      });
+      fireEvent.keyDown(z, RIGHT_KEY);
+
+      const legendTag = () => panel().querySelector('legend .mesh-view__clip-tag');
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /Clear clipping/ })).toBeEnabled(),
+      );
+      expect(legendTag() !== null).toBe(shown);
+      if (!shown) return;
+      const group = screen.getByRole('group', { name: 'Clipping (LPS, mm)' });
+      expect(group).toHaveAccessibleDescription(/^Clipped/);
+      const [first] = (group.getAttribute('aria-describedby') ?? '').split(' ');
+      expect(document.getElementById(first ?? '')?.querySelector('[role="img"]')).toBeNull();
+
+      await user.click(screen.getByRole('button', { name: /Clear clipping/ }));
+      expect(legendTag()).toBeNull();
+      expect(
+        screen.getByRole('group', { name: 'Clipping (LPS, mm)' }),
+      ).not.toHaveAccessibleDescription(/Clipped/);
+    },
+  );
+
+  it.each([
+    [576, false],
+    [575, true],
+  ])('folds the panel at the bound: %i px wide gives a bar %s', async (width, folded) => {
+    await openMesh(width);
+
+    expect(screen.queryByRole('button', { name: 'Clipping (LPS, mm)' }) !== null).toBe(folded);
+    expect(within(panel()).queryAllByRole('slider').length > 0).toBe(!folded);
+  });
+
+  it('keeps focus when the window turns: the bar in the narrow layout, a slider in the wide one', async () => {
+    const user = await openMesh(800);
+    const first = within(panel()).getAllByRole('slider')[0] as HTMLElement;
+    await user.click(first);
+    first.focus();
+    expect(first).toHaveFocus();
+
+    win.resize(375);
+    const bar = await screen.findByRole('button', { name: 'Clipping (LPS, mm)' });
+    await waitFor(() => expect(bar).toHaveFocus());
+
+    win.resize(800);
+    await waitFor(() => expect(within(panel()).getAllByRole('slider')[0]).toHaveFocus());
+  });
+
+  it('puts focus on the scene when the bar goes away before any slider exists', async () => {
+    win = windowOf(375);
+    const fake = createFakeBackends();
+    const silent: VolumeBackends = { ...fake.backends, MeshScene: () => <div /> };
+    renderWithProviders(
+      <VolumeBackendsContext.Provider value={silent}>
+        <MeshView
+          structures={[]}
+          styles={{}}
+          onPick={() => undefined}
+          onLoadError={() => undefined}
+        />
+      </VolumeBackendsContext.Provider>,
+    );
+    const bar = screen.getByRole('button', { name: 'Clipping (LPS, mm)' });
+    act(() => bar.focus());
+    expect(bar).toHaveFocus();
+
+    win.resize(800);
+    await waitFor(() => expect(screen.getByTestId('mesh-canvas')).toHaveFocus());
   });
 });
