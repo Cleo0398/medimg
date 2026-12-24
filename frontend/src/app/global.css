@@ -3012,14 +3012,16 @@ body {
   }
 }
 
-/* A phone on its side, or a short window: the series beside the image, as on a desktop, and the
-   image area the window less the banner and the header (whose height is measured), so the image and
-   its toolbar are whole on the first view. From 314 px high that is at least the stacked layout's
-   70 %. The AI panel follows below. The thumbnails keep 8 px of scroll margin, so a thumbnail that
+/* A phone on its side, a small tablet held sideways, or a short window: the series beside the
+   image, as on a desktop, and the image area the window less the banner and the header (whose
+   height is measured), so the image and its toolbar are whole on the first view. From 314 px high
+   that is at least the stacked layout's 70 %. From 707 px high the stacked layout's own image
+   area, under its 118 px series strip, already ends above the fold, so the block stops at 706 px.
+   The AI panel follows below. The thumbnails keep 8 px of scroll margin, so a thumbnail that
    keyboard focus scrolls into the column is not flush with its edge and keeps its focus ring. On
    the 3D tab the clipping panel is a 240 px column beside the scene, so the scene keeps the whole
    height of its area. */
-@media (min-width: 576px) and (max-width: 1100px) and (min-height: 314px) and (max-height: 500px) {
+@media (min-width: 576px) and (max-width: 1100px) and (min-height: 314px) and (max-height: 706px) {
   .viewer-page:not(.viewer-page--loading) {
     grid-template-columns: 96px minmax(0, 1fr);
     grid-template-rows: calc(100vh - var(--banner-h) - var(--header-h));
