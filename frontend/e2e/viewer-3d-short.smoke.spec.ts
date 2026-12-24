@@ -940,9 +940,12 @@ test.describe('3D tab on short windows', () => {
     await tabTo(page, sliders(page).first());
     await resizeTo(page, portrait);
     await expect.poll(async () => (await read(page)).fold).toBe(true);
-    await expect(
-      page.getByRole('button', { name: MESSAGES.en.viewer.mesh.clipping }),
-    ).toBeFocused();
+    const bar = page.getByRole('button', { name: MESSAGES.en.viewer.mesh.clipping });
+    await expect(bar).toBeFocused();
+    await expect(bar, 'back in portrait: the focused bar is in the window').toBeInViewport({
+      ratio: 1,
+    });
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expectFolded(page, portrait, 'back in portrait');
     await expectBuffer(page, 'back in portrait');
     await expectDrawn(page, 'back in portrait');
