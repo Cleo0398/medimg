@@ -54,7 +54,7 @@ function depthAt(at: number): number {
 }
 
 const LANDSCAPE =
-  '@media (min-width: 576px) and (max-width: 1100px) and (min-height: 314px) and (max-height: 500px)';
+  '@media (min-width: 576px) and (max-width: 1100px) and (min-height: 314px) and (max-height: 706px)';
 const STACKED = '@media (max-width: 1100px)';
 
 describe('the viewer on a short landscape window', () => {

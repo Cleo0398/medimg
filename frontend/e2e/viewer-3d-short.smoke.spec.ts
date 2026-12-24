@@ -1,6 +1,6 @@
 /**
  * Real-browser check of the CT viewer's 3D tab on short windows (production build, mocked API and
- * storage). In a short landscape window, 576 to 1100 px wide and 314 to 500 px high, the clipping
+ * storage). In a short window, 576 to 1100 px wide and 314 to 706 px high, the clipping
  * panel is the 240 px column beside the scene and the scene is as tall as the 3D area. On a phone,
  * at most 575 px wide, the panel is folded behind a 40 px bar under the scene and opens as a sheet
  * over its lower half, so the scene's box never changes. Everywhere else the layout is the one the
@@ -138,7 +138,10 @@ async function resizeTo(page: Page, size: Size) {
 
 const key = (size: Size) => `${size.width}x${size.height}`;
 
-/** Short landscape windows the panel sits beside the scene in, and the windows at its bounds. */
+/**
+ * Short landscape windows the panel sits beside the scene in, and the windows at the side and
+ * lower bounds.
+ */
 const BESIDE: Size[] = [
   { width: 915, height: 412 },
   { width: 844, height: 390 },
@@ -163,14 +166,14 @@ const FOLDED: Size[] = [
 /** Windows that keep the layout they had: from 1101 px, tablets, and just outside each bound. */
 const KEPT: Size[] = [
   { width: 1101, height: 400 },
+  { width: 1101, height: 600 },
   { width: 1280, height: 720 },
   { width: 1440, height: 900 },
   { width: 768, height: 1024 },
   { width: 1024, height: 768 },
+  { width: 1024, height: 707 },
   { width: 800, height: 313 },
-  { width: 800, height: 501 },
-  { width: 576, height: 501 },
-  { width: 576, height: 667 },
+  { width: 576, height: 707 },
 ];
 
 /** The heights of the 3D area and of the image area that the stacked layout gives, by window. */

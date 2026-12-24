@@ -1,6 +1,6 @@
 /**
  * Real-browser check of the viewer on a short landscape window (production build, mocked API and
- * storage). From 576 to 1100 px wide and from 314 to 500 px high the series sit beside the image
+ * storage). From 576 to 1100 px wide and from 314 to 706 px high the series sit beside the image
  * and the image area fills the window under the header, so the image and its toolbar are whole on
  * the first view; the AI panel follows below and the page scrolls to it. Outside those bounds the
  * layout is the stacked one under 1101 px and the three columns from it. Everything is read from
@@ -46,7 +46,7 @@ const LANDSCAPE: Size[] = [
   { width: 667, height: 375 },
 ];
 
-/** Windows at and just inside each bound, and the 640 x 360 phone, from the widest. */
+/** Windows at and inside the side and lower bounds, and the 640 x 360 phone, from the widest. */
 const INSIDE: Size[] = [
   { width: 1100, height: 400 },
   { width: 1000, height: 450 },
@@ -60,20 +60,26 @@ const INSIDE: Size[] = [
 const OUTSIDE: Size[] = [
   { width: 1440, height: 900 },
   { width: 1280, height: 720 },
+  { width: 1101, height: 600 },
   { width: 1101, height: 400 },
   { width: 1024, height: 768 },
-  { width: 800, height: 501 },
+  { width: 1024, height: 707 },
   { width: 800, height: 313 },
   { width: 768, height: 1024 },
+  { width: 576, height: 707 },
+  { width: 575, height: 600 },
   { width: 575, height: 390 },
   { width: 375, height: 800 },
   { width: 320, height: 800 },
 ];
 
 const CT_OUTSIDE: Size[] = [
+  { width: 1101, height: 600 },
   { width: 1101, height: 400 },
-  { width: 800, height: 501 },
+  { width: 1024, height: 707 },
   { width: 800, height: 313 },
+  { width: 576, height: 707 },
+  { width: 575, height: 600 },
   { width: 575, height: 390 },
 ];
 
@@ -1056,7 +1062,7 @@ test.describe('X-ray viewer', () => {
     await expect(page.locator('.viewer-page__ai')).toBeVisible();
   });
 
-  test('applies from 576 to 1100 px wide and from 314 to 500 px high', async ({ page }) => {
+  test('applies from 576 to 1100 px wide and from 314 to 706 px high', async ({ page }) => {
     await openXray(page, INSIDE[0] as Size);
     for (const size of INSIDE) {
       await page.setViewportSize(size);
