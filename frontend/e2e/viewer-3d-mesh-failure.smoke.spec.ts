@@ -23,7 +23,7 @@ import {
   type Size,
 } from './fixtures/ctViewer';
 import { handleLook, ringsOnPage, tabTo } from './fixtures/focusRing';
-import { LANGS, MESSAGES, type Lang } from './fixtures/languages';
+import { escapeRegExp, LANGS, MESSAGES, type Lang } from './fixtures/languages';
 
 const OPEN = { width: 1024, height: 768 };
 const PHONE = { width: 375, height: 667 };
@@ -214,10 +214,7 @@ test.describe('The 3D tab when a mesh does not load', () => {
     );
     await expect(alert).toHaveText(
       new RegExp(
-        `${message('en', 1, 'Spleen')}\\s*${MESSAGES.en.viewer.mesh.failedOthers}`.replace(
-          /\./g,
-          '\\.',
-        ),
+        `${escapeRegExp(message('en', 1, 'Spleen'))}\\s*${escapeRegExp(MESSAGES.en.viewer.mesh.failedOthers)}`,
       ),
     );
     const text = (await alert.textContent()) ?? '';
@@ -284,7 +281,7 @@ test.describe('The 3D tab when a mesh does not load', () => {
     const before = await alertsAdded(page);
     await openMprTab(page);
     await openMeshTab(page);
-    await expect(alert, 'MPR and back: the same names').toHaveText(new RegExp('Spleen'));
+    await expect(alert, 'MPR and back: the same names').toHaveText(/Spleen/);
     expect(await alertsAdded(page), 'MPR and back: the same alert node').toBe(before);
 
     for (const size of [{ width: 768, height: 1024 }, OPEN, { width: 768, height: 1024 }]) {
