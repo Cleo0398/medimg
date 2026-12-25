@@ -14,6 +14,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fitCamera } from '../../lib/camera';
 import { isKept, unionBounds, type Bounds } from '../../lib/clipping';
 import { artifactKey } from '../structures';
+import { shouldRequest } from './meshLoads';
 import type { MeshSceneProps, SceneStructure } from './MeshScene.types';
 
 const FOV = 35;
@@ -83,7 +84,9 @@ function SceneContent({
   clipPlanes,
   onBoundsChange,
   onPick,
+  onLoad,
   onLoadError,
+  retrySignal,
   fitSignal,
 }: SceneContentProps) {
   // three.js objects are mutated imperatively, so they are read from the store inside effects.
@@ -91,6 +94,8 @@ function SceneContent({
   const invalidate = useThree((s) => s.invalidate);
   const loader = useMemo(() => new GLTFLoader(), []);
   const requested = useRef(new Set<string>());
+  const failedAt = useRef(new Map<string, { url: string; signal: number }>());
+  const latest = useRef({ structures, retrySignal });
   const loaded = useRef(new Map<string, BufferGeometry>());
   const mounted = useRef(false);
   const [geometries, setGeometries] = useState<ReadonlyMap<string, BufferGeometry>>(
@@ -99,7 +104,12 @@ function SceneContent({
   const userMoved = useRef(false);
 
   const reportBounds = useEffectEvent((bounds: Bounds | null) => onBoundsChange(bounds));
-  const reportError = useEffectEvent((label: string) => onLoadError(label));
+  const reportLoad = useEffectEvent((label: string) => onLoad(label));
+  const reportError = useEffectEvent((label: string, url: string) => onLoadError(label, url));
+
+  useEffect(() => {
+    latest.current = { structures, retrySignal };
+  });
 
   // GPU buffers live as long as the scene; loads still in flight at unmount are dropped.
   useEffect(() => {
@@ -114,30 +124,47 @@ function SceneContent({
     };
   }, []);
 
-  // Each GLB is fetched once per object path (a refreshed presigned URL is the same mesh), and a
-  // load is not abandoned when the structures change (e.g. a new colour) while it is in flight.
+  // Each GLB is fetched once per object path (a refreshed presigned URL is the same mesh). A failed
+  // one is asked for again when its link changes or the retry signal does, not on a change of
+  // colour or visibility, and a load is not abandoned when the structures change while it is in
+  // flight.
   useEffect(() => {
-    for (const s of structures) {
+    const ask = (s: SceneStructure) => {
       const key = artifactKey(s.url);
-      if (requested.current.has(key)) continue;
+      if (
+        !shouldRequest(s.url, key, requested.current, failedAt.current, latest.current.retrySignal)
+      ) {
+        return;
+      }
       requested.current.add(key);
       loadGeometry(loader, s.url).then(
         (geometry) => {
-          if (!mounted.current || loaded.current.has(key)) {
+          if (!mounted.current) {
             geometry.dispose();
             return;
           }
-          loaded.current.set(key, geometry);
-          setGeometries(new Map(loaded.current));
+          failedAt.current.delete(key);
+          if (loaded.current.has(key)) {
+            geometry.dispose();
+          } else {
+            loaded.current.set(key, geometry);
+            setGeometries(new Map(loaded.current));
+          }
+          reportLoad(s.label);
         },
         (error: unknown) => {
           console.error('[3D] cannot load mesh', s.label, error);
           requested.current.delete(key);
-          if (mounted.current) reportError(s.label);
+          failedAt.current.set(key, { url: s.url, signal: latest.current.retrySignal });
+          if (!mounted.current) return;
+          const now = latest.current.structures.find((x) => artifactKey(x.url) === key);
+          if (now && now.url !== s.url) ask(now);
+          else reportError(s.label, s.url);
         },
       );
-    }
-  }, [structures, loader]);
+    };
+    for (const s of structures) ask(s);
+  }, [structures, loader, retrySignal]);
 
   const bounds = useMemo(
     () =>

@@ -25,6 +25,7 @@ import { hasText } from '@/shared/lib/hasText';
 import { BAR_LADDER } from '../toolbarMode';
 import { useStudyRun } from '../useStudyRun';
 import { useToolbarMode } from '../useToolbarMode';
+import { meshLinks } from './mesh/meshLoads';
 import { MeshView } from './mesh/MeshView';
 import type { MprLabelmap } from './mpr/MprEngine';
 import { MprView, type FocusRequest } from './mpr/MprView';
@@ -111,6 +112,15 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
     labelmapUrl && !labelOrder && models.isSuccess
       ? t('viewer.mpr.labelOrderUnknown', { model: run?.model.code ?? '' })
       : null;
+
+  const refetchPrediction = prediction.refetch;
+  const refreshMeshLinks = useCallback(
+    () =>
+      refetchPrediction().then((result) =>
+        result.isError ? null : meshLinks(result.data?.artifacts?.meshes),
+      ),
+    [refetchPrediction],
+  );
 
   const runJobId = run?.jobId ?? null;
   const changeStyles = useCallback(
@@ -338,7 +348,8 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
                     structures={structures}
                     styles={styles}
                     onPick={locate}
-                    onLoadError={() => refreshBudget.spend(prediction.refetch)}
+                    onLoadError={() => refreshBudget.spend(refreshMeshLinks)}
+                    onRetry={refreshMeshLinks}
                   />
                 ) : (
                   <Empty

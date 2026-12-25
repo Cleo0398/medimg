@@ -5,15 +5,16 @@ export const MAX_URL_REFRESHES = 3;
 
 /**
  * Shared budget for "a presigned URL failed, refetch to get a fresh one": at most `max` refetches
- * until something loads again (`reset`), so a permanently broken object cannot loop.
+ * until something loads again (`reset`), so a permanently broken object cannot loop. `spend` returns
+ * what the refetch returned, or `undefined` when the budget is used up and nothing was refetched.
  */
 export function useRefreshBudget(max = MAX_URL_REFRESHES) {
   const used = useRef(0);
   const spend = useCallback(
-    (refetch: () => unknown) => {
-      if (used.current >= max) return;
+    <T>(refetch: () => T): T | undefined => {
+      if (used.current >= max) return undefined;
       used.current += 1;
-      void refetch();
+      return refetch();
     },
     [max],
   );
