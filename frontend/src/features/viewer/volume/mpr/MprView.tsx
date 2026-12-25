@@ -71,6 +71,8 @@ export interface MprViewProps {
   focus: FocusRequest | null;
   /** The volume failed to load: the caller should fetch a fresh presigned URL. */
   onVolumeError: () => void;
+  /** The volume loaded. */
+  onVolumeLoad?: () => void;
   /** Offers the measurement tools (rectangle / ellipse ROI, length). */
   canAnnotate?: boolean;
   /** Measurements to show (memoised by the caller). */
@@ -134,6 +136,7 @@ export function MprView({
   notice,
   focus,
   onVolumeError,
+  onVolumeLoad,
   canAnnotate = false,
   annotations = NO_ANNOTATIONS,
   selectedAnnotation = null,
@@ -188,6 +191,7 @@ export function MprView({
   const handleCrosshair = useEffectEvent((point: Vec3) => setCrosshair(point));
   const handleWindow = useEffectEvent((next: CtWindow) => setCtWindow(next));
   const handleVolumeError = useEffectEvent(() => onVolumeError());
+  const handleVolumeLoad = useEffectEvent(() => onVolumeLoad?.());
   const handleAnnotationChange = useEffectEvent((change: MprAnnotationChange) =>
     onAnnotationChange?.(change),
   );
@@ -234,6 +238,7 @@ export function MprView({
       ({ range }) => {
         if (!current) return;
         setStatus('ready');
+        handleVolumeLoad();
         if (!hounsfield) {
           const initial = windowFromRange(range);
           setDataWindow(initial);

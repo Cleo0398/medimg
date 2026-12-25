@@ -49,6 +49,8 @@ export interface MeshViewProps {
   onLoadError: (label: string) => Promise<MeshLinks | null> | undefined;
   /** The user's Retry: fetches fresh links, whatever the budget for automatic refreshes says. */
   onRetry?: () => Promise<MeshLinks | null>;
+  /** Every mesh of the scene has loaded; called once per scene. */
+  onAllLoaded?: () => void;
 }
 
 interface ClipState {
@@ -62,7 +64,14 @@ const AXIS_KEY: Record<Axis, 'x' | 'y' | 'z'> = { 0: 'x', 1: 'y', 2: 'z' };
  * 3D tab: the segmented structures as meshes (lazy react-three-fiber scene) with a clipping box.
  * Everything here is in LPS millimetres, the world space of the MPR viewer and of the GLB files.
  */
-export function MeshView({ structures, styles, onPick, onLoadError, onRetry }: MeshViewProps) {
+export function MeshView({
+  structures,
+  styles,
+  onPick,
+  onLoadError,
+  onRetry,
+  onAllLoaded,
+}: MeshViewProps) {
   const { t } = useTranslation();
   const structureName = useStructureName();
   const { MeshScene } = useVolumeBackends();
@@ -83,6 +92,16 @@ export function MeshView({ structures, styles, onPick, onLoadError, onRetry }: M
   const retryRef = useRef<HTMLButtonElement>(null);
   const retryHadFocus = useRef(false);
   const loads = useMeshLoads(structures, onLoadError, onRetry);
+  const drawn = useRef(new Set<string>());
+  const allReported = useRef(false);
+  // The scene can report a mesh again (a duplicate load in flight): the signal goes out once.
+  const handleLoad = (label: string) => {
+    loads.onLoad(label);
+    drawn.current.add(label);
+    if (allReported.current || structures.some((s) => !drawn.current.has(s.label))) return;
+    allReported.current = true;
+    onAllLoaded?.();
+  };
   const hasNotice = loads.shown.length > 0;
   const allFailed = hasNotice && loads.shown.length === structures.length && clip.bounds === null;
 
@@ -213,7 +232,7 @@ export function MeshView({ structures, styles, onPick, onLoadError, onRetry }: M
                 clipPlanes={planes}
                 onBoundsChange={onBoundsChange}
                 onPick={onPick}
-                onLoad={loads.onLoad}
+                onLoad={handleLoad}
                 onLoadError={loads.onLoadError}
                 retrySignal={loads.retrySignal}
                 fitSignal={fitSignal}

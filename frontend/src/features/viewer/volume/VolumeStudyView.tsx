@@ -298,6 +298,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
                   notice={notice}
                   focus={focus}
                   onVolumeError={() => refreshBudget.spend(refetchStudy)}
+                  onVolumeLoad={refreshBudget.reset}
                   canAnnotate={can('annotate')}
                   annotations={notes.inputs}
                   selectedAnnotation={notes.selectedUid}
@@ -350,6 +351,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
                     onPick={locate}
                     onLoadError={() => refreshBudget.spend(refreshMeshLinks)}
                     onRetry={refreshMeshLinks}
+                    onAllLoaded={refreshBudget.reset}
                   />
                 ) : (
                   <Empty
