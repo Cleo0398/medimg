@@ -594,9 +594,16 @@ test.describe('The 3D tab on stacked windows', () => {
     await openCt(page, size, { holdMeshes: held });
     await page.getByRole('tab').nth(1).click();
     await expect(
-      page.locator('.mesh-view__canvas [role="status"]'),
-      'the scene waits for the meshes',
+      page.getByTestId('mesh-canvas').locator('canvas'),
+      'the 3D viewer has loaded',
     ).toBeVisible({ timeout: 30_000 });
+    await expect(
+      page.locator('.mesh-view__clip'),
+      'the clipping panel waits for the held meshes',
+    ).toContainText(MESSAGES.en.viewer.mesh.clipWaiting);
+    await expect(page.getByTestId('clip-x'), 'no clipping slider while they are held').toHaveCount(
+      0,
+    );
     const waiting = await layoutOf(page);
     record('waiting', waiting);
     expectShare(waiting, 'waiting');
