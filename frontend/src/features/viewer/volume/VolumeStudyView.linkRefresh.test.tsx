@@ -10,7 +10,7 @@ import type { PredictionArtifacts, PredictionDto, StudyDto } from '@/api/types';
 import { useAuthStore } from '@/features/auth/authStore';
 import { useWorkspaceStore } from '@/features/layout/workspaceStore';
 import i18n, { setLanguage } from '@/i18n';
-import { createFakeBackends, FAKE_BOUNDS } from '@/test/fakeVolumeBackends';
+import { createFakeBackends, FAKE_BOUNDS, type FakeMprEngine } from '@/test/fakeVolumeBackends';
 import { ctStudy, SEG_JOB_ID, segModel, segPrediction, tokens } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
 import { API, server } from '@/test/server';
@@ -235,6 +235,12 @@ async function pick(user: UserEvent, state: Run, id: string) {
 
 const mprError = () => document.querySelector<HTMLElement>('.mpr-view__status--error');
 const retryOf = () => within(mprError() ?? document.body).getByRole('button', { name: /Retry/ });
+const loadingShown = () => screen.queryByText('Loading CT volume…');
+
+/** The newest engine, the one of the series on show. */
+const engineOf = (fake: ReturnType<typeof createFakeBackends>) =>
+  fake.engines[fake.engines.length - 1] as FakeMprEngine;
+
 /** Uses the page's refresh budget up, as three failures in a row would. */
 function exhaustBudget() {
   const current = budget.current;
@@ -270,7 +276,7 @@ describe('the volume view and its fresh links', () => {
     expect(budget.refetches).toBe(4);
   });
 
-  it('gives nothing back for a series that fails or a tab change', async () => {
+  it('gives nothing back for a refetch, a series that fails, a tab change or a failed Retry', async () => {
     const state = prepare();
     state.order = ['s1', GOOD, 's2'];
     state.failing.add('spleen');
@@ -284,8 +290,11 @@ describe('the volume view and its fresh links', () => {
     state.gate.release();
     await settle();
     await toTab(user, 'MPR');
+    await user.click(retryOf());
+    await waitFor(() => expect(state.studyCalls).toBe(calls + 1));
+    await waitFor(() => expect(mprError()).not.toBeNull());
     await pick(user, state, 's2');
-    expect(state.studyCalls, 'a later failure asks for nothing').toBe(calls);
+    expect(state.studyCalls, 'a later failure asks for nothing').toBe(calls + 1);
     expect(budget.refetches).toBe(spent);
   });
 
@@ -370,5 +379,101 @@ describe('the volume view and its fresh links', () => {
       fake.engines.slice(1).map((engine) => engine.loads.length),
       'each volume loaded once, whatever was refetched',
     ).toEqual(Array.from({ length: fake.engines.length - 1 }, () => 1));
+  });
+
+  describe('Retry on the MPR error', () => {
+    /** Opens on a series that fails, with the budget used up and the next study answer fresh. */
+    async function usedUp() {
+      const state = prepare();
+      state.order = ['s1', GOOD, 's2'];
+      const view = await open(state);
+      await waitFor(() => expect(mprError()).not.toBeNull());
+      exhaustBudget();
+      const spent = budget.refetches;
+      const calls = state.studyCalls;
+      return { state, ...view, spent, calls };
+    }
+
+    it('loads the fresh link, spends nothing, and gives the budget back on the load', async () => {
+      const { state, user, fake, spent, calls } = await usedUp();
+      state.bad = (url) => idOf(url) === 's2' || !url.endsWith(`Signature=${calls + 1}`);
+      await user.click(retryOf());
+      await waitFor(() => expect(mprError()).toBeNull());
+      await settle();
+      expect(state.studyCalls).toBe(calls + 1);
+      const loads = engineOf(fake).loads;
+      expect(loads[loads.length - 1]).toBe(
+        `/medimg/studies/ct/series/s1/volume.nii.gz?X-Amz-Signature=${calls + 1}`,
+      );
+      expect(loadingShown()).toBeNull();
+      expect(budget.refetches).toBe(spent);
+
+      await pick(user, state, 's2');
+      await waitFor(() => expect(state.studyCalls).toBe(calls + 2));
+    });
+
+    it('shows the loading state while the study is fetched, and sends one request for two presses', async () => {
+      const { state, calls } = await usedUp();
+      state.bad = (url) => !url.endsWith(`Signature=${calls + 1}`);
+      state.hold = deferred();
+      const button = retryOf();
+      act(() => {
+        button.click();
+        button.click();
+      });
+      await waitFor(() => expect(state.studyCalls).toBe(calls + 1));
+      await settle();
+      expect(state.studyCalls, 'two presses before a render send one request').toBe(calls + 1);
+      expect(loadingShown()).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
+      expect(mprError()).toBeNull();
+
+      state.hold.release();
+      await waitFor(() => expect(loadingShown()).toBeNull());
+      expect(mprError()).toBeNull();
+      expect(state.studyCalls).toBe(calls + 1);
+    });
+
+    it('comes back with the error and Retry when the study request fails', async () => {
+      const { state, user, spent, calls } = await usedUp();
+      state.broken = true;
+      await user.click(retryOf());
+      await waitFor(() => expect(state.studyCalls).toBe(calls + 1));
+      await waitFor(() => expect(mprError()).not.toBeNull());
+      expect(retryOf()).toBeEnabled();
+      await settle();
+      expect(state.studyCalls, 'no automatic request follows').toBe(calls + 1);
+      expect(budget.refetches).toBe(spent);
+    });
+
+    it('starts no automatic refresh when the fresh link fails and the budget is not used up', async () => {
+      const state = prepare();
+      state.order = ['s1', GOOD];
+      const { user } = await open(state);
+      await waitFor(() => expect(mprError()).not.toBeNull());
+      const spent = budget.refetches;
+      const calls = state.studyCalls;
+      await user.click(retryOf());
+      await waitFor(() => expect(state.studyCalls).toBe(calls + 1));
+      await waitFor(() => expect(mprError()).not.toBeNull());
+      await settle();
+      expect(state.studyCalls, 'one request for the press and none after it').toBe(calls + 1);
+      expect(budget.refetches).toBe(spent);
+    });
+
+    it('comes back with the error and Retry when the fresh link fails too, on every press', async () => {
+      const { state, user, fake, spent, calls } = await usedUp();
+      const before = engineOf(fake).loads.length;
+      for (let press = 1; press <= 2; press += 1) {
+        await user.click(retryOf());
+        await waitFor(() => expect(state.studyCalls).toBe(calls + press));
+        await waitFor(() => expect(mprError()).not.toBeNull());
+        await settle();
+        expect(engineOf(fake).loads.length, 'one load for the press').toBe(before + press);
+        expect(retryOf()).toBeEnabled();
+        expect(budget.refetches).toBe(spent);
+      }
+      expect(state.studyCalls, 'one request for each press, none of their own').toBe(calls + 2);
+    });
   });
 });

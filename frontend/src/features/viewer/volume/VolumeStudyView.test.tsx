@@ -834,7 +834,7 @@ describe('VolumeStudyView', () => {
     expect(fake.engines).toHaveLength(1);
     expect(engine.loads.map((u) => u.split('?')[1])).toEqual([
       'X-Amz-Signature=1',
-      'X-Amz-Signature=2',
+      'X-Amz-Signature=3',
     ]);
   });
 

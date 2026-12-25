@@ -45,10 +45,16 @@ import type { RefreshBudget } from './lib/useRefreshBudget';
 import { useStudyRun } from './useStudyRun';
 import { useToolbarMode } from './useToolbarMode';
 
+/** What refetching the study answers with: the fresh study, or that the request failed. */
+export interface StudyRefetch {
+  data?: StudyDto;
+  isError: boolean;
+}
+
 export interface StudyViewProps {
   study: StudyDto;
   /** Refetches the study to get fresh presigned URLs. */
-  refetchStudy: () => unknown;
+  refetchStudy: () => Promise<StudyRefetch> | undefined;
   /** Shared cap on URL refreshes (see `useRefreshBudget`). */
   refreshBudget: RefreshBudget;
 }
