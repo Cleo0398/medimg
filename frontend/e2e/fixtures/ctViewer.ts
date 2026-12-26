@@ -46,6 +46,11 @@ export interface CtOptions {
   refusedMeshes?: Set<string>;
   /** More of the model's labels, listed as meshes of the run with no file behind them. */
   moreMeshes?: readonly string[];
+  /**
+   * While `expired` is true the study answers with links that storage refuses, as after their 15
+   * minutes, new ones for each answer. The object may change while the page is open.
+   */
+  expiredStudyLinks?: { expired: boolean };
 }
 
 /** The routes and files of the CT study. */
@@ -161,12 +166,21 @@ export async function serve(page: Page, options: CtOptions = {}) {
     user,
   };
   api['GET /api/v1/me'] = user;
+  let expiredAnswers = 0;
   await page.route('**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.pathname.startsWith('/api/')) {
       const body = api[`${request.method()} ${url.pathname}`];
       if (body === undefined) return route.fulfill({ status: 404, json: { status: 404 } });
+      if (options.expiredStudyLinks?.expired && url.pathname === `/api/v1/studies/${CT.study}`) {
+        expiredAnswers += 1;
+        const expired = JSON.stringify(body).replaceAll(
+          'X-Amz-Signature=e2e',
+          `X-Amz-Signature=expired${expiredAnswers}`,
+        );
+        return route.fulfill({ body: expired, contentType: 'application/json' });
+      }
       return route.fulfill({ json: body });
     }
     if (url.pathname.startsWith('/medimg/')) {

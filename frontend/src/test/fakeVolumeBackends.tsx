@@ -33,6 +33,8 @@ export class FakeMprEngine implements MprEngine {
   resets = 0;
   destroyed = 0;
   failLoad = false;
+  /** Rejects every load of a link it answers `true` for; off by default. */
+  refuses: (url: string) => boolean = () => false;
   /** Holds every load until `releaseLoad()` (the centre is still reported at once). */
   holdLoad = false;
   /** The crosshair centre the engine reports for every volume it loads (LPS mm). */
@@ -48,6 +50,7 @@ export class FakeMprEngine implements MprEngine {
 
   loadVolume(url: string): Promise<VolumeStats> {
     this.loads.push(url);
+    if (this.refuses(url)) return Promise.reject(new Error('load refused'));
     if (this.failLoad) {
       this.failLoad = false;
       return Promise.reject(new Error('load failed'));
@@ -151,7 +154,13 @@ export function createFakeBackends({
   failFirstLoad = false,
   holdLoad = false,
   range,
-}: { failFirstLoad?: boolean; holdLoad?: boolean; range?: [number, number] } = {}) {
+  refuses,
+}: {
+  failFirstLoad?: boolean;
+  holdLoad?: boolean;
+  range?: [number, number];
+  refuses?: (url: string) => boolean;
+} = {}) {
   const engines: FakeMprEngine[] = [];
   let next: { center?: Vec3 } | null = null;
   const backends: VolumeBackends = {
@@ -167,6 +176,7 @@ export function createFakeBackends({
           next = null;
         }
         if (range) engine.range = range;
+        if (refuses) engine.refuses = refuses;
         engines.push(engine);
         return engine;
       }),

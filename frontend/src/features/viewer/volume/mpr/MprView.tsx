@@ -71,6 +71,13 @@ export interface MprViewProps {
   focus: FocusRequest | null;
   /** The volume failed to load: the caller should fetch a fresh presigned URL. */
   onVolumeError: () => void;
+  /** The volume loaded. */
+  onVolumeLoad?: () => void;
+  /**
+   * The user's Retry: fetches a fresh link for the volume, whatever the budget for automatic
+   * refreshes says; `null` when it could not.
+   */
+  onRetry?: () => Promise<string | null>;
   /** Offers the measurement tools (rectangle / ellipse ROI, length). */
   canAnnotate?: boolean;
   /** Measurements to show (memoised by the caller). */
@@ -134,6 +141,8 @@ export function MprView({
   notice,
   focus,
   onVolumeError,
+  onVolumeLoad,
+  onRetry,
   canAnnotate = false,
   annotations = NO_ANNOTATIONS,
   selectedAnnotation = null,
@@ -161,7 +170,9 @@ export function MprView({
 
   const [engine, setEngine] = useState<MprEngine | null>(null);
   const [status, setStatus] = useState<Status>('loading');
-  const [attempt, setAttempt] = useState(0);
+  // The link of the user's Retry; `null` loads the link the view was given.
+  const [attempt, setAttempt] = useState<{ url: string | null }>({ url: null });
+  const retrying = useRef(false);
   const [overlay, setOverlay] = useState<OverlayState>({ key: null, state: 'ready' });
   const [tool, setTool] = useState<MprTool>('crosshairs');
   // A CT starts on soft tissue; other data waits for its range, then shows all of it.
@@ -188,6 +199,7 @@ export function MprView({
   const handleCrosshair = useEffectEvent((point: Vec3) => setCrosshair(point));
   const handleWindow = useEffectEvent((next: CtWindow) => setCtWindow(next));
   const handleVolumeError = useEffectEvent(() => onVolumeError());
+  const handleVolumeLoad = useEffectEvent(() => onVolumeLoad?.());
   const handleAnnotationChange = useEffectEvent((change: MprAnnotationChange) =>
     onAnnotationChange?.(change),
   );
@@ -230,10 +242,11 @@ export function MprView({
   useEffect(() => {
     if (!engine) return;
     let current = true;
-    engine.loadVolume(volumeUrlRef.current).then(
+    engine.loadVolume(attempt.url ?? volumeUrlRef.current).then(
       ({ range }) => {
         if (!current) return;
         setStatus('ready');
+        handleVolumeLoad();
         if (!hounsfield) {
           const initial = windowFromRange(range);
           setDataWindow(initial);
@@ -244,7 +257,7 @@ export function MprView({
         console.error('[MPR] cannot load the volume', error);
         if (!current) return;
         setStatus('error');
-        handleVolumeError();
+        if (attempt.url === null) handleVolumeError();
       },
     );
     return () => {
@@ -311,9 +324,20 @@ export function MprView({
   }, [engine]);
 
   const retry = () => {
+    if (retrying.current) return;
     setStatus('loading');
     setCrosshair(null);
-    setAttempt((n) => n + 1);
+    if (!onRetry) {
+      setAttempt({ url: null });
+      return;
+    }
+    retrying.current = true;
+    const done = (url: string | null) => {
+      retrying.current = false;
+      if (url === null) setStatus('error');
+      else setAttempt({ url });
+    };
+    onRetry().then(done, () => done(null));
   };
 
   const onViewportKey = (orientation: MprOrientation) => (e: ReactKeyboardEvent) => {

@@ -122,6 +122,16 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
     [refetchPrediction],
   );
 
+  const refreshVolumeUrl = useCallback(
+    (seriesId: string) =>
+      Promise.resolve(refetchStudy()).then((result) =>
+        !result || result.isError
+          ? null
+          : (result.data?.series.find((s) => s.id === seriesId)?.volumeUrl ?? null),
+      ),
+    [refetchStudy],
+  );
+
   const runJobId = run?.jobId ?? null;
   const changeStyles = useCallback(
     (update: (current: Structure) => Partial<StructureStyle> | null) =>
@@ -298,6 +308,8 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
                   notice={notice}
                   focus={focus}
                   onVolumeError={() => refreshBudget.spend(refetchStudy)}
+                  onVolumeLoad={refreshBudget.reset}
+                  onRetry={() => refreshVolumeUrl(series.id)}
                   canAnnotate={can('annotate')}
                   annotations={notes.inputs}
                   selectedAnnotation={notes.selectedUid}
@@ -350,6 +362,7 @@ export function VolumeStudyView({ study, refetchStudy, refreshBudget }: StudyVie
                     onPick={locate}
                     onLoadError={() => refreshBudget.spend(refreshMeshLinks)}
                     onRetry={refreshMeshLinks}
+                    onAllLoaded={refreshBudget.reset}
                   />
                 ) : (
                   <Empty
