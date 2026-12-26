@@ -68,7 +68,7 @@ const OUTSIDE: Size[] = [
   { width: 768, height: 1024 },
   { width: 576, height: 707 },
   { width: 575, height: 600 },
-  { width: 575, height: 390 },
+  { width: 551, height: 390 },
   { width: 375, height: 800 },
   { width: 320, height: 800 },
 ];
@@ -80,7 +80,7 @@ const CT_OUTSIDE: Size[] = [
   { width: 800, height: 313 },
   { width: 576, height: 707 },
   { width: 575, height: 600 },
-  { width: 575, height: 390 },
+  { width: 551, height: 390 },
 ];
 
 /** The canvas heights the stacked layout gives at 640 x 360 and 576 x 390. */

@@ -53,6 +53,8 @@ function depthAt(at: number): number {
   return depth;
 }
 
+const PHONE_LANDSCAPE =
+  '@media (min-width: 552px) and (max-width: 575px) and (min-height: 314px) and (max-height: 500px)';
 const LANDSCAPE =
   '@media (min-width: 576px) and (max-width: 1100px) and (min-height: 314px) and (max-height: 706px)';
 const STACKED = '@media (max-width: 1100px)';
@@ -61,7 +63,7 @@ describe('the viewer on a short landscape window', () => {
   it('has its bounds in one media query, and no other query reads a height or an orientation', () => {
     const preludes = Array.from(css.matchAll(/@media[^{]*/g), (m) => m[0].trim());
     expect(preludes.filter((p) => p === LANDSCAPE)).toHaveLength(1);
-    const others = preludes.filter((p) => p !== LANDSCAPE);
+    const others = preludes.filter((p) => p !== LANDSCAPE && p !== PHONE_LANDSCAPE);
     expect(others.filter((p) => /min-height|max-height|orientation/.test(p))).toEqual([]);
   });
 
@@ -125,7 +127,7 @@ describe('the series column on a desktop', () => {
     const margins = css.match(/\.series-thumb \{[^{}]*scroll-margin[^{}]*\}/g) ?? [];
     expect(
       margins,
-      'the desktop rule and the short-landscape rule, nothing in the base',
-    ).toHaveLength(2);
+      'the desktop rule and the two short-landscape rules, nothing in the base',
+    ).toHaveLength(3);
   });
 });
