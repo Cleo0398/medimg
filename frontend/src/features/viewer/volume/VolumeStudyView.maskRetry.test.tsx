@@ -173,6 +173,9 @@ const maskAlert = () => maskText()?.closest<HTMLElement>('.ant-alert') ?? null;
 const maskWrap = () => maskAlert()?.closest<HTMLElement>('.mpr-view__notice-wrap') ?? null;
 const maskButton = () => within(maskWrap() ?? document.body).getByRole('button', { name: /Retry/ });
 const badge = () => screen.queryByText('Loading segmentation…');
+const volumeBlock = () => document.querySelector<HTMLElement>('.mpr-view__status--error');
+const volumeButton = () =>
+  within(volumeBlock() ?? document.body).getByRole('button', { name: /Retry/ });
 /** The labelmaps the engine was given, without the empty one it gets while there is none. */
 const masksOf = (engine: FakeMprEngine) => engine.labelmaps.filter((l) => l !== null);
 const axial = () => screen.getByTestId('mpr-axial');
@@ -518,6 +521,109 @@ describe('the MPR segmentation mask and its Retry', () => {
       await settle();
       expect(state.predictionCalls).toBe(calls + 2);
       expect(masksOf(engine).length, 'the first link was tried already').toBe(loads);
+    });
+  });
+
+  describe('the volume Retry', () => {
+    async function openFailedVolume() {
+      const state = prepare();
+      state.badVolume = () => true;
+      const view = await open(state);
+      await waitFor(() => expect(volumeBlock()).not.toBeNull());
+      await settle();
+      return { state, ...view };
+    }
+
+    it('stays the same button through a press, keeps its focus, and hands it to the active view', async () => {
+      const { state, user, fake } = await openFailedVolume();
+      const calls = state.studyCalls;
+      const button = volumeButton();
+      state.holdStudy = deferred();
+      act(() => button.focus());
+
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(state.studyCalls).toBe(calls + 1));
+      expect(button.isConnected).toBe(true);
+      expect(button).toHaveClass('ant-btn-loading');
+      expect(button).toHaveFocus();
+
+      state.holdStudy.release();
+      await waitFor(() => expect(button).not.toHaveClass('ant-btn-loading'));
+      await settle();
+      expect(volumeBlock()).not.toBeNull();
+      expect(button.isConnected).toBe(true);
+      expect(button, 'after a failed press').toHaveFocus();
+
+      state.holdStudy = null;
+      state.badVolume = () => false;
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(volumeBlock()).toBeNull());
+      await waitFor(() => expect(axial()).toHaveFocus());
+      expect(engineOf(fake).loads.length).toBeGreaterThan(1);
+    });
+
+    it('moves no focus when the error first appears', async () => {
+      const state = prepare();
+      state.badVolume = () => true;
+      const gate = deferred();
+      state.engineGate = gate.promise;
+      await open(state);
+      const thumb = document.querySelector<HTMLElement>('.series-thumb');
+      act(() => thumb?.focus());
+      expect(thumb).toHaveFocus();
+      gate.release();
+      await waitFor(() => expect(volumeBlock()).not.toBeNull());
+      await settle();
+      expect(thumb).toHaveFocus();
+    });
+
+    it('is one alert block through two failed presses, with a new message at each change', async () => {
+      const { state, user } = await openFailedVolume();
+      const block = volumeBlock() as HTMLElement;
+      let message: Element | null = screen.getByText('Could not load the CT volume');
+      expect(block).toHaveAttribute('role', 'alert');
+      expect(block.querySelector('[role="status"]')).toBeNull();
+
+      for (let press = 1; press <= 2; press += 1) {
+        state.holdStudy = deferred();
+        await user.click(volumeButton());
+        await waitFor(() => expect(block).not.toHaveClass('mpr-view__status--error'));
+        expect(block.isConnected).toBe(true);
+        expect(block).toHaveAttribute('role', 'alert');
+        expect(block.querySelector('[role="status"]')).toBeNull();
+        const loading = screen.getByText('Loading CT volume…');
+        expect(block).toContainElement(loading);
+        expect(loading, `press ${press}: a new node for the loading message`).not.toBe(message);
+
+        state.holdStudy.release();
+        await waitFor(() => expect(block).toHaveClass('mpr-view__status--error'));
+        await settle();
+        expect(block.isConnected).toBe(true);
+        expect(block).toHaveAttribute('role', 'alert');
+        const again = screen.getByText('Could not load the CT volume');
+        expect(again, `press ${press}: a new node for the error`).not.toBe(message);
+        expect(again).not.toBe(loading);
+        expect(loading.isConnected).toBe(false);
+        message = again;
+      }
+    });
+
+    it('shows the badge and then the error, never both, when the first mask load after the Retry is refused', async () => {
+      const { state, user, fake } = await openFailedVolume();
+      state.badMask = () => true;
+      state.badVolume = () => false;
+      const calls = state.predictionCalls;
+      const engine = engineOf(fake);
+      engine.holdLabelmap = true;
+      await user.click(volumeButton());
+      await waitFor(() => expect(badge()).toBeInTheDocument());
+      expect(maskAlert()).toBeNull();
+      act(() => engine.releaseLabelmap());
+      await waitFor(() => expect(maskAlert()).not.toBeNull());
+      await settle();
+      expect(badge()).toBeNull();
+      expect(state.predictionCalls, 'no prediction request for the volume Retry').toBe(calls);
+      expect(masksOf(engine).length).toBe(1);
     });
   });
 });

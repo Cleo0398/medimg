@@ -192,6 +192,9 @@ export function MprView({
   // The link of the user's Retry; `null` loads the link the view was given.
   const [attempt, setAttempt] = useState<{ url: string | null }>({ url: null });
   const retrying = useRef(false);
+  // The user pressed Retry on the volume at least once.
+  const [retried, setRetried] = useState(false);
+  const volumeMessageId = useId();
   const [overlay, setOverlay] = useState<OverlayState>({
     attempt: null,
     key: null,
@@ -205,7 +208,6 @@ export function MprView({
   const [maskFailures, setMaskFailures] = useState(0);
   const maskBusy = useRef(false);
   const maskMessageId = useId();
-  const maskRetryRef = useRef<HTMLButtonElement>(null);
   const retryHadFocus = useRef(false);
   const [tool, setTool] = useState<MprTool>('crosshairs');
   // A CT starts on soft tissue; other data waits for its range, then shows all of it.
@@ -377,6 +379,7 @@ export function MprView({
 
   const retry = () => {
     if (retrying.current) return;
+    setRetried(true);
     setStatus('loading');
     setCrosshair(null);
     if (!onRetry) {
@@ -454,15 +457,18 @@ export function MprView({
     sagittal: sagittalRef,
   };
 
+  // After the user's Retry the volume keeps one block, with the same button, through the wait.
+  const volumeFailed = status === 'error';
+  const volumeBlockShown = volumeFailed || (status === 'loading' && retried);
   const focusActiveView = useEffectEvent(() => refs[active].current?.focus());
-  // The Retry that had the focus is gone once the segmentation loads: the focus goes to the view.
+  // A Retry that had the focus is gone once its error is: the focus goes to the view.
   useEffect(() => {
     if (!retryHadFocus.current) return;
     const held = document.activeElement;
     if (held && held !== document.body) return;
     retryHadFocus.current = false;
     focusActiveView();
-  }, [overlayFailed]);
+  }, [overlayFailed, volumeBlockShown]);
 
   return (
     <div className="mpr-view">
@@ -599,7 +605,6 @@ export function MprView({
           />
           {onMaskRetry && (
             <Button
-              ref={maskRetryRef}
               size="small"
               className="mpr-view__notice-retry"
               icon={<ReloadOutlined aria-hidden />}
@@ -665,7 +670,7 @@ export function MprView({
           </div>
         ))}
 
-        {status === 'loading' && (
+        {status === 'loading' && !retried && (
           <div className="mpr-view__status" role="status">
             <Spin />
             <span>{t(hounsfield ? 'viewer.mpr.loading' : 'viewer.mpr.loadingVolume')}</span>
@@ -676,11 +681,32 @@ export function MprView({
             <Spin size="small" /> {t('viewer.mpr.overlayLoading')}
           </div>
         )}
-        {status === 'error' && (
-          <div className="mpr-view__status mpr-view__status--error" role="alert">
-            <WarningOutlined />
-            <span>{t(hounsfield ? 'viewer.mpr.loadError' : 'viewer.mpr.loadErrorVolume')}</span>
-            <Button size="small" icon={<ReloadOutlined />} onClick={retry}>
+        {volumeBlockShown && (
+          <div
+            className={`mpr-view__status${volumeFailed ? ' mpr-view__status--error' : ''}`}
+            role="alert"
+          >
+            {volumeFailed ? <WarningOutlined /> : <Spin />}
+            <span key={volumeFailed ? 'error' : 'loading'} id={volumeMessageId}>
+              {volumeFailed
+                ? t(hounsfield ? 'viewer.mpr.loadError' : 'viewer.mpr.loadErrorVolume')
+                : t(hounsfield ? 'viewer.mpr.loading' : 'viewer.mpr.loadingVolume')}
+            </span>
+            <Button
+              size="small"
+              icon={<ReloadOutlined aria-hidden />}
+              loading={!volumeFailed}
+              aria-describedby={volumeMessageId}
+              onClick={retry}
+              onFocus={() => {
+                retryHadFocus.current = true;
+              }}
+              onBlur={(event) => {
+                if (event.relatedTarget || event.currentTarget.isConnected) {
+                  retryHadFocus.current = false;
+                }
+              }}
+            >
               {t('common.retry')}
             </Button>
           </div>
