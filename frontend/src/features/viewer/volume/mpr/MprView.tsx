@@ -14,6 +14,7 @@ import { Alert, Button, Segmented, Select, Spin, Tooltip, Typography } from 'ant
 import {
   useEffect,
   useEffectEvent,
+  useId,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -78,6 +79,11 @@ export interface MprViewProps {
    * refreshes says; `null` when it could not.
    */
   onRetry?: () => Promise<string | null>;
+  /**
+   * The user's Retry on the segmentation: fetches a fresh link for it, whatever the budget for
+   * automatic refreshes says; `null` when it could not. Without it the error has no button.
+   */
+  onMaskRetry?: () => Promise<string | null>;
   /** Offers the measurement tools (rectangle / ellipse ROI, length). */
   canAnnotate?: boolean;
   /** Measurements to show (memoised by the caller). */
@@ -115,7 +121,17 @@ const ANNOTATION_TOOL_ICONS: Record<MprAnnotationTool, ReactNode> = {
 };
 
 type Status = 'loading' | 'ready' | 'error' | 'unsupported';
-type OverlayState = { key: string | null; state: 'ready' | 'error' };
+/** The link a labelmap load uses: `url` is a fresh link of the user's Retry, `null` the view's own. */
+type MaskAttempt = { url: string | null; key: string | null; press: boolean };
+type OverlayState = {
+  /** The attempt this outcome belongs to. */
+  attempt: MaskAttempt | null;
+  key: string | null;
+  state: 'ready' | 'error';
+  /** The links tried for `key`. */
+  tried: readonly string[];
+};
+const NO_MASK_ATTEMPT: MaskAttempt = { url: null, key: null, press: false };
 
 const SCROLL_KEYS: Record<string, number> = {
   ArrowUp: -1,
@@ -132,7 +148,9 @@ const SCROLL_KEYS: Record<string, number> = {
  * `MprEngine`, created once per mount and destroyed on unmount.
  *
  * Presigned URLs change on every refetch (new signature) for the same object, so loads are keyed
- * by the object path: a refetch neither reloads the volume nor the labelmap.
+ * by the object path: a refetch neither reloads the volume nor a labelmap that is shown. A labelmap
+ * that failed is tried once more with each link it has not tried yet, and the user's Retry loads the
+ * link its own request returned.
  */
 export function MprView({
   volumeUrl,
@@ -143,6 +161,7 @@ export function MprView({
   onVolumeError,
   onVolumeLoad,
   onRetry,
+  onMaskRetry,
   canAnnotate = false,
   annotations = NO_ANNOTATIONS,
   selectedAnnotation = null,
@@ -173,7 +192,23 @@ export function MprView({
   // The link of the user's Retry; `null` loads the link the view was given.
   const [attempt, setAttempt] = useState<{ url: string | null }>({ url: null });
   const retrying = useRef(false);
-  const [overlay, setOverlay] = useState<OverlayState>({ key: null, state: 'ready' });
+  // The user pressed Retry on the volume at least once.
+  const [retried, setRetried] = useState(false);
+  const volumeMessageId = useId();
+  const [overlay, setOverlay] = useState<OverlayState>({
+    attempt: null,
+    key: null,
+    state: 'ready',
+    tried: [],
+  });
+  const [maskAttempt, setMaskAttempt] = useState<MaskAttempt>(NO_MASK_ATTEMPT);
+  // The user's Retry is asking for a link.
+  const [maskAsking, setMaskAsking] = useState(false);
+  // Counts the failed Retry presses, so that each one is announced.
+  const [maskFailures, setMaskFailures] = useState(0);
+  const maskBusy = useRef(false);
+  const maskMessageId = useId();
+  const retryHadFocus = useRef(false);
   const [tool, setTool] = useState<MprTool>('crosshairs');
   // A CT starts on soft tissue; other data waits for its range, then shows all of it.
   const [dataWindow, setDataWindow] = useState<CtWindow | null>(null);
@@ -190,10 +225,12 @@ export function MprView({
 
   const ready = status === 'ready';
   const labelmapKey = labelmap ? artifactKey(labelmap.url) : null;
+  const labelmapKeyRef = useRef(labelmapKey);
 
   useEffect(() => {
     volumeUrlRef.current = volumeUrl;
     labelmapRef.current = labelmap;
+    labelmapKeyRef.current = labelmapKey;
   });
 
   const handleCrosshair = useEffectEvent((point: Vec3) => setCrosshair(point));
@@ -268,19 +305,36 @@ export function MprView({
   useEffect(() => {
     if (!engine || !ready) return;
     let current = true;
-    engine.setLabelmap(labelmapRef.current).then(
-      () => {
-        if (current) setOverlay({ key: labelmapKey, state: 'ready' });
-      },
+    let settled = false;
+    const base = labelmapRef.current;
+    const own = maskAttempt.key === labelmapKey ? maskAttempt.url : null;
+    const given = base && own !== null ? { ...base, url: own } : base;
+    const link = given?.url ?? null;
+    const settle = (state: OverlayState['state']) => {
+      if (!current) return;
+      settled = true;
+      setOverlay((previous) => ({
+        attempt: maskAttempt,
+        key: labelmapKey,
+        state,
+        tried: [...(previous.key === labelmapKey ? previous.tried : []), ...(link ? [link] : [])],
+      }));
+      if (!maskAttempt.press) return;
+      maskBusy.current = false;
+      if (state === 'error') setMaskFailures((n) => n + 1);
+    };
+    engine.setLabelmap(given).then(
+      () => settle('ready'),
       (error: unknown) => {
         console.error('[MPR] cannot load the segmentation', error);
-        if (current) setOverlay({ key: labelmapKey, state: 'error' });
+        settle('error');
       },
     );
     return () => {
       current = false;
+      if (maskAttempt.press && !settled) maskBusy.current = false;
     };
-  }, [engine, ready, labelmapKey]);
+  }, [engine, ready, labelmapKey, maskAttempt]);
 
   useEffect(() => {
     if (engine && labelmap) engine.styleLabelmap(labelmap.colorLut, labelmap.hidden);
@@ -325,6 +379,7 @@ export function MprView({
 
   const retry = () => {
     if (retrying.current) return;
+    setRetried(true);
     setStatus('loading');
     setCrosshair(null);
     if (!onRetry) {
@@ -340,6 +395,23 @@ export function MprView({
     onRetry().then(done, () => done(null));
   };
 
+  const retryMask = () => {
+    if (maskBusy.current || !onMaskRetry) return;
+    maskBusy.current = true;
+    setMaskAsking(true);
+    const done = (url: string | null) => {
+      setMaskAsking(false);
+      const key = url === null ? null : artifactKey(url);
+      if (url !== null && key === labelmapKeyRef.current) {
+        setMaskAttempt({ url, key, press: true });
+        return;
+      }
+      maskBusy.current = false;
+      setMaskFailures((n) => n + 1);
+    };
+    onMaskRetry().then(done, () => done(null));
+  };
+
   const onViewportKey = (orientation: MprOrientation) => (e: ReactKeyboardEvent) => {
     if ((e.key === 'Delete' || e.key === 'Backspace') && onDeleteSelected && selectedAnnotation) {
       e.preventDefault();
@@ -352,9 +424,24 @@ export function MprView({
     engine.scroll(orientation, delta);
   };
 
-  const overlayLoading = labelmapKey !== null && overlay.key !== labelmapKey;
+  const maskSettled = overlay.attempt === maskAttempt && overlay.key === labelmapKey;
+  const maskPressing =
+    labelmapKey !== null &&
+    (maskAsking || (maskAttempt.press && maskAttempt.key === labelmapKey && !maskSettled));
+  const overlayLoading = labelmapKey !== null && !maskSettled && !maskPressing;
   const overlayFailed =
-    labelmapKey !== null && overlay.key === labelmapKey && overlay.state === 'error';
+    labelmapKey !== null && (maskPressing || (maskSettled && overlay.state === 'error'));
+  // A labelmap that failed is tried again with a link it has not tried; the user's Retry loads
+  // the link of its own request instead.
+  if (
+    maskSettled &&
+    overlay.state === 'error' &&
+    !maskAsking &&
+    labelmap &&
+    !overlay.tried.includes(labelmap.url)
+  ) {
+    setMaskAttempt({ url: null, key: labelmapKey, press: false });
+  }
   const preset: CtPresetId | 'custom' = (ctWindow && matchPreset(ctWindow)) ?? 'custom';
   const applyPreset = (id: CtPresetId | 'custom') => {
     const next = CT_WINDOW_PRESETS.find((p) => p.id === id);
@@ -369,6 +456,19 @@ export function MprView({
     coronal: coronalRef,
     sagittal: sagittalRef,
   };
+
+  // After the user's Retry the volume keeps one block, with the same button, through the wait.
+  const volumeFailed = status === 'error';
+  const volumeBlockShown = volumeFailed || (status === 'loading' && retried);
+  const focusActiveView = useEffectEvent(() => refs[active].current?.focus());
+  // A Retry that had the focus is gone once its error is: the focus goes to the view.
+  useEffect(() => {
+    if (!retryHadFocus.current) return;
+    const held = document.activeElement;
+    if (held && held !== document.body) return;
+    retryHadFocus.current = false;
+    focusActiveView();
+  }, [overlayFailed, volumeBlockShown]);
 
   return (
     <div className="mpr-view">
@@ -495,12 +595,35 @@ export function MprView({
 
       {notice && <Alert className="mpr-view__notice" type="warning" showIcon title={notice} />}
       {overlayFailed && (
-        <Alert
-          className="mpr-view__notice"
-          type="error"
-          showIcon
-          title={t('viewer.mpr.overlayError')}
-        />
+        <div className="mpr-view__notice mpr-view__notice-wrap">
+          <Alert
+            key={maskFailures}
+            type="error"
+            showIcon
+            aria-busy={maskPressing || undefined}
+            title={<span id={maskMessageId}>{t('viewer.mpr.overlayError')}</span>}
+          />
+          {onMaskRetry && (
+            <Button
+              size="small"
+              className="mpr-view__notice-retry"
+              icon={<ReloadOutlined aria-hidden />}
+              loading={maskPressing}
+              aria-describedby={maskMessageId}
+              onClick={retryMask}
+              onFocus={() => {
+                retryHadFocus.current = true;
+              }}
+              onBlur={(event) => {
+                if (event.relatedTarget || event.currentTarget.isConnected) {
+                  retryHadFocus.current = false;
+                }
+              }}
+            >
+              {t('common.retry')}
+            </Button>
+          )}
+        </div>
       )}
 
       <div className="mpr-view__grid" ref={containerRef}>
@@ -547,7 +670,7 @@ export function MprView({
           </div>
         ))}
 
-        {status === 'loading' && (
+        {status === 'loading' && !retried && (
           <div className="mpr-view__status" role="status">
             <Spin />
             <span>{t(hounsfield ? 'viewer.mpr.loading' : 'viewer.mpr.loadingVolume')}</span>
@@ -558,11 +681,32 @@ export function MprView({
             <Spin size="small" /> {t('viewer.mpr.overlayLoading')}
           </div>
         )}
-        {status === 'error' && (
-          <div className="mpr-view__status mpr-view__status--error" role="alert">
-            <WarningOutlined />
-            <span>{t(hounsfield ? 'viewer.mpr.loadError' : 'viewer.mpr.loadErrorVolume')}</span>
-            <Button size="small" icon={<ReloadOutlined />} onClick={retry}>
+        {volumeBlockShown && (
+          <div
+            className={`mpr-view__status${volumeFailed ? ' mpr-view__status--error' : ''}`}
+            role="alert"
+          >
+            {volumeFailed ? <WarningOutlined /> : <Spin />}
+            <span key={volumeFailed ? 'error' : 'loading'} id={volumeMessageId}>
+              {volumeFailed
+                ? t(hounsfield ? 'viewer.mpr.loadError' : 'viewer.mpr.loadErrorVolume')
+                : t(hounsfield ? 'viewer.mpr.loading' : 'viewer.mpr.loadingVolume')}
+            </span>
+            <Button
+              size="small"
+              icon={<ReloadOutlined aria-hidden />}
+              loading={!volumeFailed}
+              aria-describedby={volumeMessageId}
+              onClick={retry}
+              onFocus={() => {
+                retryHadFocus.current = true;
+              }}
+              onBlur={(event) => {
+                if (event.relatedTarget || event.currentTarget.isConnected) {
+                  retryHadFocus.current = false;
+                }
+              }}
+            >
               {t('common.retry')}
             </Button>
           </div>

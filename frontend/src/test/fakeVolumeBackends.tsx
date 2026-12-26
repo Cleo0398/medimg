@@ -35,6 +35,11 @@ export class FakeMprEngine implements MprEngine {
   failLoad = false;
   /** Rejects every load of a link it answers `true` for; off by default. */
   refuses: (url: string) => boolean = () => false;
+  /** Rejects every labelmap load of a link it answers `true` for; off by default. */
+  refusesLabelmap: (url: string) => boolean = () => false;
+  /** Holds every labelmap load until `releaseLabelmap()`; off by default. */
+  holdLabelmap = false;
+  private heldLabelmaps: Array<() => void> = [];
   /** Holds every load until `releaseLoad()` (the centre is still reported at once). */
   holdLoad = false;
   /** The crosshair centre the engine reports for every volume it loads (LPS mm). */
@@ -69,7 +74,18 @@ export class FakeMprEngine implements MprEngine {
   }
   setLabelmap(labelmap: MprLabelmap | null): Promise<void> {
     this.labelmaps.push(labelmap);
-    return Promise.resolve();
+    const refused = labelmap !== null && this.refusesLabelmap(labelmap.url);
+    if (!this.holdLabelmap) {
+      return refused ? Promise.reject(new Error('labelmap refused')) : Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      this.heldLabelmaps.push(() => (refused ? reject(new Error('labelmap refused')) : resolve()));
+    });
+  }
+  /** Lets the held labelmap loads settle. */
+  releaseLabelmap(): void {
+    this.holdLabelmap = false;
+    this.heldLabelmaps.splice(0).forEach((settle) => settle());
   }
   styleLabelmap(colorLut: Rgba[], hidden: number[]): void {
     this.styles.push({ colorLut, hidden });
@@ -155,11 +171,13 @@ export function createFakeBackends({
   holdLoad = false,
   range,
   refuses,
+  refusesLabelmap,
 }: {
   failFirstLoad?: boolean;
   holdLoad?: boolean;
   range?: [number, number];
   refuses?: (url: string) => boolean;
+  refusesLabelmap?: (url: string) => boolean;
 } = {}) {
   const engines: FakeMprEngine[] = [];
   let next: { center?: Vec3 } | null = null;
@@ -177,6 +195,7 @@ export function createFakeBackends({
         }
         if (range) engine.range = range;
         if (refuses) engine.refuses = refuses;
+        if (refusesLabelmap) engine.refusesLabelmap = refusesLabelmap;
         engines.push(engine);
         return engine;
       }),

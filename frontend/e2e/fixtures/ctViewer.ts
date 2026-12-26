@@ -51,6 +51,11 @@ export interface CtOptions {
    * minutes, new ones for each answer. The object may change while the page is open.
    */
   expiredStudyLinks?: { expired: boolean };
+  /**
+   * While `expired` is true the answers about the run carry a segmentation link that storage
+   * refuses, a new one for each answer. The object may change while the page is open.
+   */
+  expiredMaskLinks?: { expired: boolean };
 }
 
 /** The routes and files of the CT study. */
@@ -167,6 +172,7 @@ export async function serve(page: Page, options: CtOptions = {}) {
   };
   api['GET /api/v1/me'] = user;
   let expiredAnswers = 0;
+  let expiredMaskAnswers = 0;
   await page.route('**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -178,6 +184,17 @@ export async function serve(page: Page, options: CtOptions = {}) {
         const expired = JSON.stringify(body).replaceAll(
           'X-Amz-Signature=e2e',
           `X-Amz-Signature=expired${expiredAnswers}`,
+        );
+        return route.fulfill({ body: expired, contentType: 'application/json' });
+      }
+      const aboutRun =
+        url.pathname === `/api/v1/predictions/${CT.job}` ||
+        url.pathname === `/api/v1/studies/${CT.study}/predictions`;
+      if (options.expiredMaskLinks?.expired && aboutRun) {
+        expiredMaskAnswers += 1;
+        const expired = JSON.stringify(body).replaceAll(
+          `segmentation.nii.gz?${SIGNED}`,
+          `segmentation.nii.gz?${SIGNED.replace('=e2e', `=expired${expiredMaskAnswers}`)}`,
         );
         return route.fulfill({ body: expired, contentType: 'application/json' });
       }

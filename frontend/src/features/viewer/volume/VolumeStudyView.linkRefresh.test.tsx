@@ -425,7 +425,7 @@ describe('the volume view and its fresh links', () => {
       await settle();
       expect(state.studyCalls, 'two presses before a render send one request').toBe(calls + 1);
       expect(loadingShown()).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
+      expect(screen.getByRole('button', { name: /Retry/ })).toHaveClass('ant-btn-loading');
       expect(mprError()).toBeNull();
 
       state.hold.release();
