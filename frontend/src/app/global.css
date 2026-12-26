@@ -2055,6 +2055,20 @@ body {
   margin: 8px 12px 0;
 }
 
+.mpr-view__notice-wrap {
+  position: relative;
+}
+
+.mpr-view__notice-wrap .ant-alert {
+  padding-right: 100px;
+}
+
+.mpr-view__notice-retry {
+  position: absolute;
+  top: 7px;
+  right: 12px;
+}
+
 .mpr-view__grid {
   position: relative;
   flex: 1;
