@@ -8,7 +8,7 @@ requires-python = ">=3.12,<3.13"
 # (https://download.pytorch.org/whl/cpu); the pins below must stay in sync with it.
 dependencies = [
     "redis~=8.2.0",
-    "boto3~=1.44.10",
+    "boto3>=1.44.10,<1.46.0",
     "numpy~=2.5.5",
     "pillow~=13.0.0",
     "pydantic-settings~=2.16.3",
