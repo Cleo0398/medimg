@@ -1,7 +1,7 @@
 plugins {
     java
     jacoco
-    id("org.springframework.boot") version "4.2.0"
+    id("org.springframework.boot") version "4.2.1"
     id("io.spring.dependency-management") version "1.1.7"
 }
 
@@ -18,10 +18,10 @@ repositories {
     mavenCentral()
 }
 
-val awsSdkVersion = "2.61.3"
-val springdocVersion = "3.3.0"
+val awsSdkVersion = "2.61.7"
+val springdocVersion = "3.3.1"
 val archunitVersion = "1.5.1"
-val openHtmlToPdfVersion = "1.2.8"
+val openHtmlToPdfVersion = "1.4.1"
 
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
